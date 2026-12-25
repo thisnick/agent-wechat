@@ -1,12 +1,29 @@
-//! Structured formatting helpers for incoming service notifications
-//! (`notifymessage`), including due message-reminder cards.
+//! Structured formatting helpers for incoming reminder and service-notification
+//! cards (`gh_245d55d57927`, `notifymessage`, `notification_messages`).
 use serde_json::Value;
 
+/// Built-in WeChat Reminders service account (standalone native delivery).
+pub(super) const REMINDERS_SERVICE_THREAD: &str = "gh_245d55d57927";
+/// Built-in Service Notifications aggregate threads (official-client clustering).
 pub(super) const SERVICE_NOTIFICATIONS_THREAD: &str = "notifymessage";
+pub(super) const SERVICE_NOTIFICATIONS_ALT_THREAD: &str = "notification_messages";
 pub(super) const MSG_TYPE_APP: u64 = 49;
 
+pub(super) fn is_reminder_or_service_thread(thread_id: &str) -> bool {
+    matches!(
+        thread_id,
+        REMINDERS_SERVICE_THREAD | SERVICE_NOTIFICATIONS_THREAD | SERVICE_NOTIFICATIONS_ALT_THREAD
+    )
+}
+
+pub(super) fn is_reminders_thread(message: &Value) -> bool {
+    message["threadId"].as_str() == Some(REMINDERS_SERVICE_THREAD)
+}
+
 pub(super) fn is_service_notification_thread(message: &Value) -> bool {
-    message["threadId"].as_str() == Some(SERVICE_NOTIFICATIONS_THREAD)
+    message["threadId"]
+        .as_str()
+        .is_some_and(is_reminder_or_service_thread)
 }
 
 pub(super) fn clean_notification_text(raw: &str, max_chars: usize) -> Option<String> {
@@ -51,11 +68,11 @@ fn template_notification_body(summary: &Value) -> Option<String> {
         .flatten()
 }
 
-/// Structured fields from a service-notifications (`notifymessage`) app card.
+/// Structured fields from a reminder or service-notifications app card.
 /// Builds on `#1493`'s `summary.kind == "template_notification"` when present,
 /// falling back to parsed `message["link"]` fields (`title`, `description`,
-/// `sourceName`). Never reads raw `message["body"]` XML and never branches on
-/// display text.
+/// `sourceName`), which remain populated on live due-reminder cards. Never
+/// reads raw `message["body"]` XML and never branches on display text.
 pub(super) fn service_notification_card(
     message: &Value,
 ) -> Option<(Option<String>, Option<String>)> {

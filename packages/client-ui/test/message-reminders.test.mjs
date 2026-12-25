@@ -31,19 +31,21 @@ registerHooks({
 });
 
 const {
+  activeUpcomingReminders,
   buildReminderPresets,
   canRemindMessage,
-  findMessageIdByServerId,
   formatDateInputValue,
   formatReminderWhen,
   formatTimeInputValue,
   isUncertainReminderError,
   MessageRemindersStore,
+  nextReminderDueDelayMs,
   parseLocalDateTime,
   toRfc3339Utc,
   validateReminderTime,
 } = await import("../src/message-reminders-helpers.ts");
-const { SetReminderDialog } = await import("../src/message-reminders.tsx");
+const { RemindersHeaderButton, SetReminderDialog } = await import("../src/message-reminders.tsx");
+const { HubSession } = await import("../src/session.ts");
 const { readableError } = await import("../src/readable-error.ts");
 
 function makeMsg(overrides = {}) {
@@ -117,9 +119,12 @@ test("reminder time parsing, presets, validation (>5 min), and formatting work r
   assert.match(toRfc3339Utc(parsed), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
   assert.equal(parseLocalDateTime("2026-02-30", "09:00"), null);
 
-  // Uncertain error classification and readableError mappings.
+  // Uncertain error classification (decided by error code before HTTP status) and readableError mappings.
   assert.equal(isUncertainReminderError(new NativeApiError(502, "reminder_uncertain", false)), true);
+  assert.equal(isUncertainReminderError(new NativeApiError(502, "reminder_refused", false)), false);
+  assert.equal(isUncertainReminderError(new NativeApiError(503, "service_stopping", true)), false);
   assert.equal(isUncertainReminderError(new NativeApiError(504, "request_failed", true)), true);
+  assert.equal(isUncertainReminderError(new NativeApiError(408, "request_timeout", true)), true);
   assert.equal(isUncertainReminderError(new TypeError("network down")), true);
   assert.equal(isUncertainReminderError(new NativeApiError(400, "invalid_reminder_time", false)), false);
   assert.equal(isUncertainReminderError(new NativeApiError(403, "forbidden", false)), false);
@@ -127,6 +132,7 @@ test("reminder time parsing, presets, validation (>5 min), and formatting work r
 
   assert.match(readableError(new NativeApiError(400, "invalid_reminder_time", false)), /5 minutes/i);
   assert.match(readableError(new NativeApiError(409, "reminder_message_unsupported", false)), /support reminders/i);
+  assert.match(readableError(new NativeApiError(502, "reminder_refused", false)), /refused/i);
   assert.match(readableError(new NativeApiError(502, "reminder_uncertain", false)), /Check Reminders/i);
 
   const todayIso = new Date(2026, 11, 25, 17, 0, 0).toISOString();
@@ -196,26 +202,231 @@ test("MessageRemindersStore refreshes soonest-first, adds, removes, handles erro
   store.close();
 });
 
-test("findMessageIdByServerId pages older history until the target serverId is found", async () => {
-  let page = 0;
-  const session = {
-    snapshot() {
+test("HubSession.revealMessageByServerId waits for slow history loads, pages older history, and stops on switch or load failure", async (t) => {
+  const page = (items, nextCursor = null) => ({
+    items,
+    nextCursor,
+    asOfEventCursor: "10",
+    coverage: {},
+    sourceGeneration: "1",
+  });
+  let resolveSlowLoad;
+  let slowMode = false;
+  let failLoad = false;
+  const hub = new HubSession({
+    threads: async () =>
+      page([
+        { id: "other", accountId: "alex", peerId: "other", kind: "direct", displayName: "Other", unreadCount: 0, readStateVersion: "1", history: {} },
+        { id: "mei", accountId: "alex", peerId: "mei", kind: "direct", displayName: "Mei", unreadCount: 0, readStateVersion: "1", history: {} },
+      ]),
+    thread: async (_account, id) => ({
+      id,
+      accountId: "alex",
+      peerId: id,
+      kind: "direct",
+      displayName: id,
+      unreadCount: 0,
+      readStateVersion: "1",
+      history: {},
+    }),
+    contacts: async () => page([]),
+    capabilities: async () => ({ mediaKinds: [] }),
+    accounts: async () => ({ items: [{ id: "alex", authenticated: true }] }),
+    messages: async (_account, thread, query = {}, signal) => {
+      if (failLoad) throw new Error("Hub offline");
+      if (thread === "other") return page([makeMsg({ id: "m-other", threadId: "other", serverId: "500" })]);
+      if (query.cursor === "older-1") {
+        return page([makeMsg({ id: "m-old", serverId: "100", createdAt: "2026-12-25T09:00:00Z" })], null);
+      }
+      if (!slowMode) {
+        return page([makeMsg({ id: "m-new", serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1");
+      }
+      return new Promise((resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+        resolveSlowLoad = () => resolve(page([makeMsg({ id: "m-new", serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1"));
+      });
+    },
+    async *watch(_account, _after, signal) {
+      await new Promise((done) => {
+        if (signal.aborted) done();
+        else signal.addEventListener("abort", done, { once: true });
+      });
+    },
+  });
+  t.after(() => hub.close());
+  await hub.activate("alex");
+
+  // Waits across a slow initial load, then pages older history to locate serverId "100".
+  slowMode = true;
+  const selectPromise = hub.select("mei");
+  const controller = new AbortController();
+  const revealPromise = hub.revealMessageByServerId("100", controller.signal);
+  await new Promise((r) => setTimeout(r, 80));
+  resolveSlowLoad();
+  await selectPromise;
+  const found = await revealPromise;
+  assert.equal(found?.id, "m-old");
+
+  // Missing serverId returns undefined once history is exhausted.
+  assert.equal(await hub.revealMessageByServerId("999", controller.signal), undefined);
+
+  // Switching to another chat cancels a pending cold reveal immediately.
+  const selectSlowAgain = hub.select("slow-thread");
+  const cancelledReveal = hub.revealMessageByServerId("100", new AbortController().signal);
+  await hub.select("other");
+  assert.equal(await cancelledReveal, undefined);
+  await selectSlowAgain;
+
+  // Loading failure stops a cold reveal instead of hanging.
+  failLoad = true;
+  const selectFail = hub.select("fail-thread");
+  const failedReveal = hub.revealMessageByServerId("100", new AbortController().signal);
+  await selectFail;
+  assert.equal(await failedReveal, undefined);
+});
+
+test("MessageRemindersStore filters due items from badge count, fires one-shot due refresh, and connect() refreshes on due reminder card arrival", async (t) => {
+  const pastIso = new Date(Date.now() - 60_000).toISOString();
+  const futureIso = new Date(Date.now() + 600_000).toISOString();
+  assert.equal(
+    activeUpcomingReminders([
+      { id: "past", threadId: "mei", threadName: null, serverId: "1", text: "Old", remindAt: pastIso, createdAt: null },
+      { id: "future", threadId: "mei", threadName: null, serverId: "2", text: "Ahead", remindAt: futureIso, createdAt: null },
+    ]).length,
+    1,
+  );
+  assert.equal(
+    nextReminderDueDelayMs([{ id: "past", threadId: "mei", threadName: null, serverId: "1", text: "Old", remindAt: pastIso, createdAt: null }]),
+    null,
+  );
+
+  // Badge renders only upcoming reminders (excluding already-due ones).
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  const badgeStore = new MessageRemindersStore({
+    async messageReminders() {
       return {
-        account: "alex",
-        selected: "mei",
-        loading: false,
-        messages:
-          page === 0 ? [makeMsg({ id: "m-new", serverId: "200" })] : [makeMsg({ id: "m-old", serverId: "100" }), makeMsg({ id: "m-new", serverId: "200" })],
-        nextMessages: page === 0 ? "cursor-1" : null,
+        items: [
+          { id: "past", threadId: "mei", threadName: "Mei", serverId: "1", text: "Old", remindAt: pastIso, createdAt: null },
+          { id: "future", threadId: "mei", threadName: "Mei", serverId: "2", text: "Ahead", remindAt: futureIso, createdAt: null },
+        ],
       };
     },
-    async older() {
-      page += 1;
+    async addMessageReminder() {
+      throw new Error("unused");
     },
-  };
-  const controller = new AbortController();
-  assert.equal(await findMessageIdByServerId(session, "alex", "mei", "100", controller.signal), "m-old");
-  assert.equal(await findMessageIdByServerId(session, "alex", "mei", "999", controller.signal), null);
+    async removeMessageReminder() {
+      throw new Error("unused");
+    },
+  });
+  await badgeStore.refresh("alex");
+  try {
+    await act(async () => {
+      root.render(
+        createElement(RemindersHeaderButton, {
+          connection: { messageReminders: badgeStore },
+          accountId: "alex",
+          open: false,
+          onOpenChange: () => {},
+          resolveName: (id) => id,
+          onSelectReminder: () => {},
+        }),
+      );
+    });
+    const btn = container.childNodes.find((n) => n.tagName === "BUTTON");
+    assert.ok(btn);
+    assert.equal(btn.getAttribute("aria-label"), "Message reminders (1)");
+  } finally {
+    badgeStore.close();
+    await act(async () => {
+      root.unmount();
+    });
+    container.parentNode?.removeChild(container);
+  }
+
+  // One-shot due timer prunes a newly due reminder and triggers one refresh (no polling).
+  let dueRefreshCount = 0;
+  const dueSoonIso = new Date(Date.now() + 20).toISOString();
+  const dueStore = new MessageRemindersStore(
+    {
+      async messageReminders() {
+        dueRefreshCount += 1;
+        return dueRefreshCount === 1
+          ? {
+              items: [
+                {
+                  id: "r-soon",
+                  threadId: "mei",
+                  threadName: "Mei",
+                  serverId: "42",
+                  text: "Soon",
+                  remindAt: dueSoonIso,
+                  createdAt: null,
+                },
+              ],
+            }
+          : { items: [] };
+      },
+      async addMessageReminder() {
+        throw new Error("unused");
+      },
+      async removeMessageReminder() {
+        throw new Error("unused");
+      },
+    },
+    Date.now,
+    5,
+  );
+  await dueStore.refresh("alex");
+  assert.equal(dueStore.state("alex").items.length, 1);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(dueRefreshCount, 2);
+  assert.equal(dueStore.state("alex").items.length, 0);
+  // Confirm no periodic polling happens after the single due refresh.
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(dueRefreshCount, 2);
+  dueStore.close();
+
+  // connect() refreshes reminders when a live incoming due reminder card arrives in gh_245d55d57927.
+  const { connect } = await import("../src/connection.ts");
+  let reminderListCalls = 0;
+  const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const conn = await connect("http://127.0.0.1:4199", "token", false, async (input, init = {}) => {
+    const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+    if (url.pathname === "/v1/status") return jsonResponse({ serverId: "srv-rem", version: { version: "4.16.0", backend: "native" } });
+    if (url.pathname === "/v1/accounts") return jsonResponse({ items: [{ id: "alex", authenticated: true, ownUsername: "me" }] });
+    if (url.pathname === "/v1/accounts/alex/capabilities") return jsonResponse({ mediaKinds: [] });
+    if (url.pathname === "/v1/accounts/alex/threads")
+      return jsonResponse({ items: [], nextCursor: null, asOfEventCursor: "10", coverage: {}, sourceGeneration: "1" });
+    if (url.pathname === "/v1/accounts/alex/contacts")
+      return jsonResponse({ items: [], nextCursor: null, asOfEventCursor: "10", coverage: {}, sourceGeneration: "1" });
+    if (url.pathname === "/v1/accounts/alex/message-reminders") {
+      reminderListCalls += 1;
+      return jsonResponse({ items: [] });
+    }
+    if (url.pathname === "/v1/accounts/alex/events/stream") {
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    }
+    return jsonResponse({ error: { code: "not_found" } }, 404);
+  });
+  t.after(() => conn.close());
+  await conn.session.activate("alex");
+  const before = reminderListCalls;
+  await conn.session.consume(
+    {
+      cursor: "11",
+      kind: "message.committed",
+      data: { origin: "live", direction: "incoming", threadId: "gh_245d55d57927", messageId: "m-due-1" },
+    },
+    "alex",
+  );
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(reminderListCalls, before + 1);
 });
 
 function walk(node, visit) {
@@ -304,6 +515,67 @@ test("SetReminderDialog locks Save and offers Check reminders after reminder_unc
     });
     assert.equal(closed, 1);
     assert.equal(openedReminders, 1);
+  } finally {
+    store.close();
+    await act(async () => {
+      root.unmount();
+    });
+    container.parentNode?.removeChild(container);
+  }
+});
+
+test("SetReminderDialog shows definite refusal for reminder_refused (HTTP 502) without locking Save", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+
+  let addCalls = 0;
+  const store = new MessageRemindersStore({
+    async messageReminders() {
+      return { items: [] };
+    },
+    async addMessageReminder() {
+      addCalls += 1;
+      throw new NativeApiError(502, "reminder_refused", false);
+    },
+    async removeMessageReminder(_account, id) {
+      return { id };
+    },
+  });
+
+  try {
+    await act(async () => {
+      root.render(
+        createElement(SetReminderDialog, {
+          connection: { messageReminders: store },
+          accountId: "alex",
+          message: makeMsg(),
+          senderName: "Mei",
+          onClose: () => {},
+          onSaved: () => {},
+          onOpenReminders: () => {},
+        }),
+      );
+    });
+
+    const findButton = (label) => {
+      let found = null;
+      walk(doc.body, (node) => {
+        if (node.tagName === "BUTTON" && textContent(node).trim() === label) found = node;
+      });
+      return found;
+    };
+
+    await act(async () => {
+      clickNode(findButton("Set reminder"));
+    });
+    assert.equal(addCalls, 1);
+    assert.match(textContent(doc.body), /WeChat refused that reminder change\./);
+    assert.doesNotMatch(textContent(doc.body), /response was lost/i);
+    assert.equal(findButton("Check reminders"), null);
+    assert.equal(findButton("Set reminder")?.getAttribute("disabled"), null);
   } finally {
     store.close();
     await act(async () => {

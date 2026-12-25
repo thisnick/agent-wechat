@@ -88,7 +88,9 @@ test("batch recall helpers validate selection, classify per-message outcomes, pa
   const keyB = batchRecallAttemptKey("alex", "mei", [{ messageId: "m-1", serverId: "1001" }]);
   assert.equal(keyA, keyB);
   assert.equal(shouldResetBatchRecallKey(new NativeApiError(409, "recall_window_expired", false), false), true);
+  assert.equal(shouldResetBatchRecallKey(new NativeApiError(503, "service_stopping", true), false), true);
   assert.equal(shouldResetBatchRecallKey(new NativeApiError(502, "request_failed", true), false), false);
+  assert.equal(parseBatchRecallError(new NativeApiError(503, "service_stopping", true)).uncertain, false);
   assert.equal(shouldResetBatchRecallKey(new NativeApiError(408, "request_timeout", true), false), false);
   assert.equal(shouldResetBatchRecallKey(new NativeApiError(429, "rate_limited", true), false), false);
   assert.equal(shouldResetBatchRecallKey(new NativeApiError(409, "operation_in_progress", false), false), false);
@@ -304,4 +306,90 @@ test("BatchRecallDialog polls operations and Check status reuses operationIds wi
     });
     container.parentNode?.removeChild(container);
   }
+});
+
+test("BatchRecallDialog uses neutral uncertain title when POST fails with 5xx/timeout or all rows end as needs_review", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  if (!globalThis.HTMLElement.prototype.focus) globalThis.HTMLElement.prototype.focus = () => {};
+
+  const own1 = makeMsg({ id: "m-1", serverId: "1001", body: "First draft" });
+  const own2 = makeMsg({ id: "m-2", serverId: "1002", body: "Second draft" });
+
+  async function runScenario(clientImpl) {
+    const container = doc.createElement("div");
+    doc.body.appendChild(container);
+    const root = createRoot(container);
+    const findButton = (label) => {
+      let found = null;
+      walk(doc.body, (node) => {
+        if (node.tagName === "BUTTON" && textContent(node).trim() === label) found = node;
+      });
+      return found;
+    };
+    try {
+      await act(async () => {
+        root.render(
+          createElement(BatchRecallDialog, {
+            connection: { session: { client: clientImpl, async refresh() {} } },
+            accountId: "alex",
+            sourceThreadId: "mei",
+            messages: [own1, own2],
+            onClose: () => {},
+            onCompleted: () => {},
+          }),
+        );
+      });
+      await act(async () => {
+        clickNode(findButton("Recall 2 messages"));
+      });
+      return textContent(doc.body);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      container.parentNode?.removeChild(container);
+    }
+  }
+
+  // Case 1: POST returns 502 (uncertain whether recalls were admitted).
+  const postUncertainText = await runScenario({
+    async recallMessages() {
+      throw new NativeApiError(502, "request_failed", true);
+    },
+    async operation() {
+      throw new Error("unused");
+    },
+  });
+  assert.match(postUncertainText, /Recall not confirmed/);
+  assert.doesNotMatch(postUncertainText, /Couldn’t recall messages/);
+
+  // Case 2: All operations settle as needs_review (0 confirmed recalled).
+  const allNeedsReviewText = await runScenario({
+    async recallMessages() {
+      return {
+        items: [
+          { id: "op-1", accountId: "alex", kind: "message_recall", state: "needs_review", createdAt: "", updatedAt: "" },
+          { id: "op-2", accountId: "alex", kind: "message_recall", state: "needs_review", createdAt: "", updatedAt: "" },
+        ],
+      };
+    },
+    async operation(_account, opId) {
+      return { id: opId, accountId: "alex", kind: "message_recall", state: "needs_review", createdAt: "", updatedAt: "" };
+    },
+  });
+  assert.match(allNeedsReviewText, /Recall not confirmed/);
+  assert.doesNotMatch(allNeedsReviewText, /Couldn’t recall messages/);
+
+  // Case 3: Definite pre-admission refusal keeps "Couldn't recall messages".
+  const definiteRefusalText = await runScenario({
+    async recallMessages() {
+      throw new NativeApiError(409, "recall_window_expired", false);
+    },
+    async operation() {
+      throw new Error("unused");
+    },
+  });
+  assert.match(definiteRefusalText, /Couldn’t recall messages/);
+  assert.doesNotMatch(definiteRefusalText, /Recall not confirmed/);
 });

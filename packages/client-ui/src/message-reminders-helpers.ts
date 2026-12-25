@@ -5,6 +5,25 @@ import { readableError } from "./readable-error.ts";
 /** WeChat requires reminders to be strictly more than five minutes ahead. */
 export const MIN_REMINDER_LEAD_SECONDS = 300;
 const MIN_REMINDER_LEAD_MS = MIN_REMINDER_LEAD_SECONDS * 1000;
+const MAX_TIMER_MS = 0x7fff_ffff;
+const DUE_REFRESH_BUFFER_MS = 1000;
+
+/** Threads where WeChat delivers due message reminder cards (standalone native + official clustering). */
+export const REMINDER_NOTIFICATION_THREADS: ReadonlySet<string> = new Set(["gh_245d55d57927", "notifymessage", "notification_messages"]);
+
+const DEFINITE_REMINDER_REFUSAL_CODES: ReadonlySet<string> = new Set([
+  "reminder_refused",
+  "service_stopping",
+  "auth_required",
+  "session_superseded",
+  "forbidden",
+  "unauthorized",
+  "invalid_reminder_time",
+  "invalid_reminder_id",
+  "reminder_message_unsupported",
+  "message_not_found",
+  "message_recalled",
+]);
 
 export type ReminderPresetId = "in_15m" | "in_1h" | "tonight_8pm" | "tomorrow_9am";
 
@@ -101,10 +120,32 @@ export function validateReminderTime(date: Date | null, now = new Date()): strin
 /** Whether a create-reminder error leaves the outcome uncertain (never auto-retry; check the list first). */
 export function isUncertainReminderError(error: unknown): boolean {
   if (error instanceof NativeApiError) {
-    return error.code === "reminder_uncertain" || error.status >= 500;
+    if (error.code === "reminder_uncertain") return true;
+    if (DEFINITE_REMINDER_REFUSAL_CODES.has(error.code)) return false;
+    return error.status >= 500 || error.status === 408;
   }
   if (error instanceof DOMException && error.name === "AbortError") return false;
   return true;
+}
+
+/** Reminders whose scheduled time is still in the future (or unparseable, kept defensively). */
+export function activeUpcomingReminders(items: readonly MessageReminder[], nowMs = Date.now()): MessageReminder[] {
+  return items.filter((item) => {
+    const dueMs = Date.parse(item.remindAt);
+    return Number.isNaN(dueMs) || dueMs > nowMs;
+  });
+}
+
+/** Delay in milliseconds until the soonest upcoming reminder falls due, or `null` when none are ahead. */
+export function nextReminderDueDelayMs(items: readonly MessageReminder[], nowMs = Date.now(), bufferMs = DUE_REFRESH_BUFFER_MS): number | null {
+  let soonest: number | null = null;
+  for (const item of items) {
+    const dueMs = Date.parse(item.remindAt);
+    if (Number.isNaN(dueMs) || dueMs <= nowMs) continue;
+    if (soonest === null || dueMs < soonest) soonest = dueMs;
+  }
+  if (soonest === null) return null;
+  return Math.min(Math.max(1, soonest - nowMs + bufferMs), MAX_TIMER_MS);
 }
 
 /** Format an upcoming reminder timestamp concisely (e.g. "Today, 8:00 PM · In 3h", "Tomorrow, 9:00 AM", "Dec 27, 6:00 PM"). */
@@ -173,15 +214,20 @@ function sortReminders(items: MessageReminder[]): MessageReminder[] {
 /** Per-connection reactive store for upcoming message reminders across accounts. */
 export class MessageRemindersStore {
   private readonly client: RemindersClient;
+  private readonly now: () => number;
+  private readonly dueBufferMs: number;
   private readonly states = new Map<string, MessageRemindersState>();
   private readonly refreshControllers = new Map<string, { controller: AbortController; seq: number }>();
+  private readonly dueTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly generation = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private seq = 0;
   private closed = false;
 
-  constructor(client: RemindersClient) {
+  constructor(client: RemindersClient, now: () => number = Date.now, dueBufferMs = DUE_REFRESH_BUFFER_MS) {
     this.client = client;
+    this.now = now;
+    this.dueBufferMs = dueBufferMs;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -203,6 +249,40 @@ export class MessageRemindersStore {
     for (const listener of this.listeners) listener();
   }
 
+  private clearDueTimer(accountId: string): void {
+    const existing = this.dueTimers.get(accountId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      this.dueTimers.delete(accountId);
+    }
+  }
+
+  /** Schedule a single one-shot timer for the soonest upcoming reminder; never polls. */
+  private scheduleDueCheck(accountId: string, items: readonly MessageReminder[]): void {
+    this.clearDueTimer(accountId);
+    if (this.closed) return;
+    const delay = nextReminderDueDelayMs(items, this.now(), this.dueBufferMs);
+    if (delay === null) return;
+    const gen = this.gen(accountId);
+    const timer = setTimeout(() => {
+      this.dueTimers.delete(accountId);
+      if (this.closed || this.gen(accountId) !== gen) return;
+      const current = this.state(accountId);
+      const remaining = activeUpcomingReminders(current.items, this.now());
+      if (remaining.length < current.items.length) {
+        this.update(accountId, { items: remaining });
+        this.scheduleDueCheck(accountId, remaining);
+        void this.refresh(accountId);
+      } else {
+        // Reminder was >24.8 days out and hit the 32-bit timer clamp; arm the remainder.
+        this.scheduleDueCheck(accountId, current.items);
+      }
+    }, delay);
+    const maybeUnref = (timer as unknown as { unref?: () => void } | null)?.unref;
+    if (typeof maybeUnref === "function") maybeUnref.call(timer);
+    this.dueTimers.set(accountId, timer);
+  }
+
   private update(accountId: string, patch: Partial<MessageRemindersState>): MessageRemindersState {
     const current = this.states.get(accountId) ?? EMPTY_REMINDERS_STATE;
     const next: MessageRemindersState = { ...current, ...patch };
@@ -222,13 +302,15 @@ export class MessageRemindersStore {
     try {
       const list = await this.client.messageReminders(accountId, controller.signal);
       if (this.closed || this.gen(accountId) !== gen || this.refreshControllers.get(accountId)?.seq !== seq) return;
+      const sorted = sortReminders(list.items);
       this.update(accountId, {
-        items: sortReminders(list.items),
+        items: sorted,
         loading: false,
         loaded: true,
         error: "",
         permissionDenied: false,
       });
+      this.scheduleDueCheck(accountId, sorted);
     } catch (error) {
       if (this.closed || this.gen(accountId) !== gen || this.refreshControllers.get(accountId)?.seq !== seq || isAbortError(error)) return;
       const denied = error instanceof NativeApiError && error.status === 403;
@@ -250,6 +332,7 @@ export class MessageRemindersStore {
       const current = this.state(accountId);
       const nextItems = sortReminders([...current.items.filter((item) => item.id !== created.id), created]);
       this.update(accountId, { items: nextItems, loaded: true, error: "", removeError: "" });
+      this.scheduleDueCheck(accountId, nextItems);
     }
     return created;
   }
@@ -268,11 +351,13 @@ export class MessageRemindersStore {
       await this.client.removeMessageReminder(accountId, reminderId);
       if (this.closed || this.gen(accountId) !== gen) return false;
       const after = this.state(accountId);
+      const nextItems = after.items.filter((item) => item.id !== reminderId);
       this.update(accountId, {
-        items: after.items.filter((item) => item.id !== reminderId),
+        items: nextItems,
         removingIds: after.removingIds.filter((id) => id !== reminderId),
         removeError: "",
       });
+      this.scheduleDueCheck(accountId, nextItems);
       return true;
     } catch (error) {
       if (this.closed || this.gen(accountId) !== gen) return false;
@@ -288,6 +373,7 @@ export class MessageRemindersStore {
 
   clearAccount(accountId: string): void {
     this.generation.set(accountId, this.gen(accountId) + 1);
+    this.clearDueTimer(accountId);
     this.refreshControllers.get(accountId)?.controller.abort();
     this.refreshControllers.delete(accountId);
     if (this.states.delete(accountId)) this.emit();
@@ -295,75 +381,10 @@ export class MessageRemindersStore {
 
   close(): void {
     this.closed = true;
+    for (const timer of this.dueTimers.values()) clearTimeout(timer);
+    this.dueTimers.clear();
     for (const item of this.refreshControllers.values()) item.controller.abort();
     this.refreshControllers.clear();
     this.states.clear();
   }
-}
-
-/**
- * Locate a message by `serverId` inside an open thread by checking loaded history and paging
- * older messages up to `maxPages`. Returns its local `id` if found, or `null` otherwise.
- */
-export async function findMessageIdByServerId(
-  session: {
-    snapshot: () => { account: string | null; selected: string | null; loading: boolean; messages: NativeMessage[]; nextMessages?: string | null };
-    older: () => Promise<void>;
-  },
-  accountId: string,
-  threadId: string,
-  serverId: string,
-  signal: AbortSignal,
-  maxPages = 8,
-): Promise<string | null> {
-  const sleep = (ms: number) =>
-    new Promise<void>((resolve) => {
-      if (signal.aborted) {
-        resolve();
-        return;
-      }
-      const timer = setTimeout(resolve, ms);
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        { once: true },
-      );
-    });
-
-  let waitedForLoad = 0;
-  for (let page = 0; page <= maxPages; page += 1) {
-    if (signal.aborted) return null;
-    const snap = session.snapshot();
-    if (snap.account !== accountId || snap.selected !== threadId) {
-      if (waitedForLoad < 20) {
-        waitedForLoad += 1;
-        await sleep(50);
-        page -= 1;
-        continue;
-      }
-      return null;
-    }
-    const found = snap.messages.find((m) => m.serverId === serverId);
-    if (found) return found.id;
-    if (snap.loading) {
-      if (waitedForLoad >= 40) return null;
-      waitedForLoad += 1;
-      await sleep(50);
-      page -= 1;
-      continue;
-    }
-    const cursor = snap.nextMessages;
-    if (!cursor || page >= maxPages) return null;
-    await session.older();
-    const after = session.snapshot();
-    if (after.account !== accountId || after.selected !== threadId) return null;
-    if (after.nextMessages === cursor) {
-      const retryFound = after.messages.find((m) => m.serverId === serverId);
-      return retryFound ? retryFound.id : null;
-    }
-  }
-  return null;
 }

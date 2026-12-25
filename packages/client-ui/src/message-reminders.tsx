@@ -19,9 +19,9 @@ import { forwardMessagePreviewText } from "./forward-helpers.ts";
 import { t } from "./i18n.ts";
 import { InfoPopover } from "./info-popover.tsx";
 import {
+  activeUpcomingReminders,
   buildReminderPresets,
   EMPTY_REMINDERS_STATE,
-  findMessageIdByServerId,
   formatDateInputValue,
   formatReminderWhen,
   formatTimeInputValue,
@@ -56,19 +56,23 @@ export function useReminderActions(): ReminderContextValue | null {
   return useContext(ReminderContext);
 }
 
-/** Manages reminder popover visibility, target message dialog, and abortable jump-to-message navigation. */
+/** Manages reminder popover visibility, initial/reconnect loading, target message dialog, and abortable jump-to-message navigation. */
 export function useReminderWorkflow({
   connection,
   session,
   accountId,
+  connected = true,
   here,
   select,
+  onMessageNotFound,
 }: {
   connection: Connection;
   session: HubSession;
   accountId: string | null;
+  connected?: boolean;
   here: { server: string; account: string };
   select: (id: string) => void;
+  onMessageNotFound?: (threadId: string) => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dialogMessage, setDialogMessage] = useState<NativeMessage | null>(null);
@@ -83,6 +87,12 @@ export function useReminderWorkflow({
     jumpAbortRef.current?.abort();
   }, [accountId, connection]);
 
+  // Load reminders once at app start, account switch, and reconnect (never polling).
+  useEffect(() => {
+    if (!accountId || !connected || !connection.messageReminders) return;
+    void connection.messageReminders.refresh(accountId);
+  }, [accountId, connected, connection]);
+
   useEffect(() => {
     return () => {
       jumpAbortRef.current?.abort();
@@ -96,16 +106,21 @@ export function useReminderWorkflow({
       const controller = new AbortController();
       jumpAbortRef.current = controller;
       select(reminder.threadId);
-      void findMessageIdByServerId(session, accountId, reminder.threadId, reminder.serverId, controller.signal)
-        .then((messageId) => {
-          if (controller.signal.aborted || !messageId) return;
+      void session
+        .revealMessageByServerId(reminder.serverId, controller.signal)
+        .then((found) => {
+          if (controller.signal.aborted) return;
           const snap = session.snapshot();
           if (snap.account !== accountId || snap.selected !== reminder.threadId) return;
-          router.replace({ name: "message", ...here, thread: reminder.threadId, message: messageId });
+          if (found) {
+            router.replace({ name: "message", ...here, thread: reminder.threadId, message: found.id });
+          } else if (!snap.error) {
+            onMessageNotFound?.(reminder.threadId);
+          }
         })
         .catch(() => {});
     },
-    [accountId, here, select, session],
+    [accountId, here, onMessageNotFound, select, session],
   );
 
   const actions = useMemo<ReminderContextValue>(
@@ -227,7 +242,8 @@ export function RemindersHeaderButton({
 
   if (!store || !accountId) return null;
 
-  const count = state.items.length;
+  const activeItems = activeUpcomingReminders(state.items);
+  const count = activeItems.length;
   const buttonLabel = count > 0 ? t("messageReminders.headerLabelCount", { count }) : t("messageReminders.headerLabel");
   const canPortal = typeof document !== "undefined" && Boolean(document.body) && typeof window !== "undefined" && typeof window.getComputedStyle === "function";
 
@@ -270,12 +286,12 @@ export function RemindersHeaderButton({
             {state.removeError}
           </p>
         )}
-        {state.loading && state.items.length === 0 ? (
+        {state.loading && activeItems.length === 0 ? (
           <div className="reminders-status-row" role="status">
             <Spinner size="xs" tone="accent" />
             <span>{t("messageReminders.loading")}</span>
           </div>
-        ) : state.error && state.items.length === 0 ? (
+        ) : state.error && activeItems.length === 0 ? (
           <div className="reminders-error-box" role="alert">
             <p>{state.error}</p>
             {!state.permissionDenied && (
@@ -284,7 +300,7 @@ export function RemindersHeaderButton({
               </button>
             )}
           </div>
-        ) : state.items.length === 0 ? (
+        ) : activeItems.length === 0 ? (
           <p className="reminders-empty">{t("messageReminders.empty")}</p>
         ) : (
           <>
@@ -293,7 +309,7 @@ export function RemindersHeaderButton({
                 {state.error}
               </p>
             )}
-            {state.items.map((item) => {
+            {activeItems.map((item) => {
               const chatLabel = item.threadName?.trim() || resolveName(item.threadId);
               const removing = state.removingIds.includes(item.id);
               return (

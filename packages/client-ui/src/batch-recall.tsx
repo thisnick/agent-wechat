@@ -246,6 +246,8 @@ export function BatchRecallDialog({
     title = t("batchRecall.recallingTitle", { count });
   } else if (rows && recalledCount > 0) {
     title = t("batchRecall.partialTitle", { recalled: recalledCount, total: count });
+  } else if (hasNeedsReview) {
+    title = t("batchRecall.uncertainTitle");
   } else {
     title = t("batchRecall.failedTitle");
   }

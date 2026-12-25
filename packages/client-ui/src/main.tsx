@@ -886,8 +886,10 @@ function Chats({
     connection,
     session,
     accountId: state.account,
+    connected: account?.authenticated !== false && state.connected && !state.reconnecting && !state.signInRequired,
     here,
     select,
+    onMessageNotFound: (threadId) => fallBack(t("messageReminders.messageNotFound"), chatRoute(threadId)),
   });
   const supportHardInterrupt =
     !state.connected ||

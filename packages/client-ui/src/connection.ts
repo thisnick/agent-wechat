@@ -21,7 +21,7 @@ import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { applyTranscriptPatch, applyTranslationPatch } from "./message-patch.ts";
 import { MessageReadingStore } from "./message-reading.ts";
-import { MessageRemindersStore } from "./message-reminders-helpers.ts";
+import { MessageRemindersStore, REMINDER_NOTIFICATION_THREADS } from "./message-reminders-helpers.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
@@ -237,6 +237,16 @@ export async function connect(
     invalidateCardAvatar(client, account, messageId);
   });
   const stopOwnProfileAvatar = session.onEvent((event, account) => {
+    if (
+      event.kind === "message.committed" &&
+      event.data.origin === "live" &&
+      event.data.direction === "incoming" &&
+      typeof event.data.threadId === "string" &&
+      REMINDER_NOTIFICATION_THREADS.has(event.data.threadId)
+    ) {
+      void messageReminders.refresh(account);
+      return;
+    }
     if (event.kind !== "contact.updated" || event.data.source !== "remote_sync") return;
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername && event.data.contactId === ownUsername) {
@@ -245,6 +255,7 @@ export async function connect(
   });
   const stopOwnProfileAvatarGap = session.onEventGap((account) => {
     messageReading.clearAccount(account);
+    void messageReminders.refresh(account);
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername) void avatars.revalidateOwn(account, ownUsername).catch(() => {});
   });

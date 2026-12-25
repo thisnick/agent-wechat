@@ -736,42 +736,49 @@ export class HubSession {
         } else this.publish({ loading: false, error: readableError(error) });
     }
   }
-  async revealMessage(id: string, signal: AbortSignal): Promise<boolean> {
+  private async revealWhere(
+    match: (messages: NativeMessage[], account: string, selected: string | null) => NativeMessage | undefined,
+    signal: AbortSignal,
+  ): Promise<NativeMessage | undefined> {
     const { account, selected } = this.value;
+    if (!account) return undefined;
     const generation = this.generation,
       threadGeneration = this.threadGeneration;
-    const current = () => !signal.aborted && !!account && this.current(account, generation) && threadGeneration === this.threadGeneration;
+    const current = () => !signal.aborted && this.current(account, generation) && threadGeneration === this.threadGeneration;
     while (current()) {
-      if (this.value.messages.some((message) => message.id === id && message.accountId === account && message.threadId === selected)) return true;
+      const found = match(this.value.messages, account, selected);
+      if (found) return found;
       if (this.value.loading) {
         await pause(50, signal);
         continue;
       }
+      if (this.value.error) return undefined;
       const cursor = this.value.nextMessages;
-      if (!cursor) return false;
+      if (!cursor) return undefined;
       await this.older();
-      if (this.value.nextMessages === cursor) return false;
+      if (this.value.error || this.value.nextMessages === cursor) return undefined;
     }
-    return false;
+    return undefined;
+  }
+  async revealMessage(id: string, signal: AbortSignal): Promise<boolean> {
+    return Boolean(
+      await this.revealWhere((messages, account, selected) => messages.find((m) => m.id === id && m.accountId === account && m.threadId === selected), signal),
+    );
+  }
+  async revealMessageByServerId(serverId: string, signal: AbortSignal): Promise<NativeMessage | undefined> {
+    if (!serverId) return undefined;
+    return this.revealWhere(
+      (messages, account, selected) => messages.find((m) => m.serverId === serverId && m.accountId === account && m.threadId === selected),
+      signal,
+    );
   }
   async revealQuote(parent: NativeMessage, signal: AbortSignal): Promise<NativeMessage | undefined> {
     const { account, selected } = this.value;
-    const generation = this.generation,
-      threadGeneration = this.threadGeneration;
     if (!parent.quote || parent.accountId !== account || parent.threadId !== selected) return;
-    const current = () => !signal.aborted && !!account && this.current(account, generation) && threadGeneration === this.threadGeneration;
-    while (current()) {
-      const matches = this.value.messages.filter((message) => quoteTargetMatches(parent, message));
-      if (matches.length) return matches.length === 1 ? matches[0] : undefined;
-      if (this.value.loading) {
-        await pause(50, signal);
-        continue;
-      }
-      const cursor = this.value.nextMessages;
-      if (!cursor) return;
-      await this.older();
-      if (this.value.nextMessages === cursor) return;
-    }
+    return this.revealWhere((messages) => {
+      const matches = messages.filter((message) => quoteTargetMatches(parent, message));
+      return matches.length === 1 ? matches[0] : undefined;
+    }, signal);
   }
   private async refreshThread(account: string, threadId: string, generation: number, signal?: AbortSignal): Promise<NativeThread> {
     const key = JSON.stringify([account, threadId]);

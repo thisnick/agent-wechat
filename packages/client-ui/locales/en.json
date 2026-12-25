@@ -151,6 +151,7 @@
     "previewVideo": "Video",
     "previewVoiceMessage": "Voice message",
     "quitStillStopping": "The hub is still stopping. Wait and try Quit again.",
+    "reminderNotification": "Reminder",
     "repliedNotMarkedRead": "Replied, but not marked as read",
     "replyNotSent": "Reply not sent",
     "serviceNotification": "Service Notification",
@@ -2533,6 +2534,7 @@
     "headerLabelCount": "Message reminders ({{count}})",
     "invalidTime": "Choose a valid future date and time.",
     "loading": "Loading reminders from WeChat…",
+    "messageNotFound": "Couldn’t find that message in this chat’s history.",
     "permissionDeniedAdmin": "This access key needs admin permission to add or remove reminders.",
     "permissionDeniedRead": "This access key can’t read message reminders.",
     "popoverLabel": "Message reminders",
@@ -2585,6 +2587,7 @@
     "statusRecalled": "Recalled",
     "statusUncertainDetail": "WeChat didn’t confirm this recall. Check status before trying again.",
     "tooManySelected": "Select at most {{max}} messages to recall together.",
+    "uncertainTitle": "Recall not confirmed",
     "working": "Recalling…"
   }
 }

@@ -89,13 +89,17 @@ export function classifyRecallOperation(messageId: string, serverId: string, ope
   return { messageId, serverId, operationId: operation.id, state: "pending" };
 }
 
+function isDefiniteBatchRecallRefusal(error: unknown): boolean {
+  return isDefiniteAdmissionRefusal(error) || (error instanceof NativeApiError && error.code === "service_stopping");
+}
+
 /**
  * Only clear the saved idempotency key when the daemon definitively rejected the batch
- * before admitting any recalls (never on 408/429, idempotency/in-flight conflicts, 5xx, or network uncertainty).
+ * before admitting any recalls (never on 408/429, idempotency/in-flight conflicts, other 5xx, or network uncertainty).
  */
 export function shouldResetBatchRecallKey(error: unknown, submitted: boolean): boolean {
   if (submitted) return false;
-  return isDefiniteAdmissionRefusal(error);
+  return isDefiniteBatchRecallRefusal(error);
 }
 
 /** Format a whole-batch pre-submission error into a clear user message plus any per-message expired map. */
@@ -125,6 +129,6 @@ export function parseBatchRecallError(error: unknown): {
   if (error instanceof NativeApiError && error.status === 403) {
     return { summary: t("batchRecall.permissionDenied"), expiredByMessageId, uncertain: false };
   }
-  const uncertain = !isDefiniteAdmissionRefusal(error);
+  const uncertain = !isDefiniteBatchRecallRefusal(error);
   return { summary: readableError(error), expiredByMessageId, uncertain };
 }

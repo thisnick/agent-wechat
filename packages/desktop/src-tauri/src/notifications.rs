@@ -230,8 +230,8 @@ fn live(event: &Value) -> bool {
 #[path = "service_notifications.rs"]
 mod service_notifications;
 use self::service_notifications::{
-    is_service_notification_thread, notification_reply_server_id, service_notification_card,
-    MSG_TYPE_APP,
+    is_reminder_or_service_thread, is_reminders_thread, is_service_notification_thread,
+    notification_reply_server_id, service_notification_card, MSG_TYPE_APP,
 };
 
 fn preview_in(message: &Value, language: &str) -> Option<String> {
@@ -250,13 +250,12 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
         47 => label("previewSticker"),
         // A pat is a system line, which the official client never notifies.
         MSG_TYPE_APP if message["summary"]["kind"] == "pat" => return None,
-        MSG_TYPE_APP if message["appMessageType"] == 57 || message["quote"].is_object() => {
-            message["body"]
-                .as_str()
-                .filter(|body| !body.trim().is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| label("previewReply"))
-        }
+        MSG_TYPE_APP if message["appMessageType"] == 57 || message["quote"].is_object() => message
+            ["body"]
+            .as_str()
+            .filter(|body| !body.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| label("previewReply")),
         MSG_TYPE_APP if is_service_notification_thread(message) => {
             label("previewServiceNotification")
         }
@@ -366,7 +365,9 @@ fn notification_heading_in(
     if let Some((Some(card_title), _)) = service_notification_card(message) {
         return (card_title, None);
     }
-    let fallback = if is_service_notification_thread(message) {
+    let fallback = if is_reminders_thread(message) {
+        crate::i18n::text_in(language, "reminderNotification")
+    } else if is_service_notification_thread(message) {
         crate::i18n::text_in(language, "serviceNotification")
     } else {
         crate::i18n::text_in(language, "newMessage")
@@ -407,8 +408,18 @@ fn notification_target(
         message_id: Some(message_id.into()),
     }
 }
+fn thread_muted_for_alert(thread: &Value, thread_id: &str) -> bool {
+    if is_reminder_or_service_thread(thread_id) {
+        // Built-in reminder and service-notification threads are unfollowed system
+        // accounts whose normal profile row reports `muted: null`; suppress only
+        // when explicitly muted.
+        thread["muted"].as_bool() == Some(true)
+    } else {
+        thread["muted"].as_bool() != Some(false)
+    }
+}
 fn muted_or_read(thread: &Value, focus: Option<&Focus>, target: &Target, reading: bool) -> bool {
-    thread["muted"].as_bool() != Some(false)
+    thread_muted_for_alert(thread, &target.thread_id)
         || reading
             && focus.is_some_and(|focus| {
                 focus.connection_id == target.connection_id
@@ -809,7 +820,7 @@ async fn alert(
         api(active, &["v1", "accounts", account, "threads", thread_id])?,
     )
     .await?;
-    if thread["muted"].as_bool() != Some(false) {
+    if thread_muted_for_alert(&thread, thread_id) {
         return Ok(());
     }
     let sender = group_sender(active, account, thread_id, &thread, &message).await;
