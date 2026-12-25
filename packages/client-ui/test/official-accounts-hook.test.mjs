@@ -314,6 +314,53 @@ test("useOfficialAccounts ignores unrelated chat events, preserves paged tail on
   );
   assert.equal(latest.feedNextCursor, "c2");
 
+  // 2b. A non-overlapping silent refresh with nextCursor replaces the list & cursor,
+  // clears paged state, and cancels any in-flight loadMoreFeed targeting the old cursor.
+  const staleLoadMore = deferred();
+  const prevFeedFn = client.officialAccountsFeed;
+  client.officialAccountsFeed = async (_account, query) => {
+    if (query.cursor === "c2") return staleLoadMore.promise;
+    return prevFeedFn(_account, query);
+  };
+  const nonOverlapSilent = deferred();
+  silentDeferred = nonOverlapSilent;
+  let staleLoadPromise;
+  await act(async () => {
+    staleLoadPromise = latest.loadMoreFeed();
+  });
+  assert.equal(latest.feedLoadingMore, true);
+  await act(async () => {
+    connection.emitEvent({
+      kind: "message.committed",
+      data: { threadId: "gh_alpha", messageId: "m_burst_31", direction: "inbound", origin: "live" },
+    });
+  });
+  await act(async () => {
+    nonOverlapSilent.resolve({
+      items: [makeFeedItem("m_burst_31", "gh_alpha", "Burst 31"), makeFeedItem("m_burst_30", "gh_alpha", "Burst 30")],
+      nextCursor: "c_burst",
+    });
+  });
+  assert.equal(latest.feedLoadingMore, false);
+  assert.equal(latest.feedNextCursor, "c_burst");
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_burst_31", "m_burst_30"],
+  );
+  await act(async () => {
+    staleLoadMore.resolve({
+      items: [makeFeedItem("m_stale_tail", "gh_alpha", "Stale Tail")],
+      nextCursor: "c3",
+    });
+    await staleLoadPromise;
+  });
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_burst_31", "m_burst_30"],
+  );
+  assert.equal(latest.feedNextCursor, "c_burst");
+  client.officialAccountsFeed = prevFeedFn;
+
   // 3. A failed silent refresh must keep the already-loaded feed visible instead of replacing it with feedError.
   failNextSilent = true;
   await act(async () => {
@@ -325,7 +372,7 @@ test("useOfficialAccounts ignores unrelated chat events, preserves paged tail on
   assert.equal(latest.feedError, null);
   assert.deepEqual(
     latest.feedItems.map((item) => item.messageId),
-    ["m_newest", "m_new", "m_1", "m_old_2"],
+    ["m_burst_31", "m_burst_30"],
   );
 
   // 4. Switching selectedId clears previous feedItems before the new selection resolves.

@@ -110,7 +110,7 @@ async function prepareNativeLink(params: NativePrepareMediaParams, summaryBody?:
     prepared = await prepareNativeAttachment({
       ...params,
       quality: "thumbnail",
-      message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined },
+      message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined, summary: undefined },
     });
   } catch (error) {
     params.signal?.throwIfAborted();
@@ -135,7 +135,7 @@ async function prepareNativeLink(params: NativePrepareMediaParams, summaryBody?:
  * sticker the daemon can't plan is an unavailable image rather than a failed turn.
  */
 async function prepareNativeSharedSticker(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
-  const sticker = { ...params.message, type: WECHAT_MESSAGE_TYPE.STICKER, appMessageType: undefined, quote: undefined, link: undefined };
+  const sticker = { ...params.message, type: WECHAT_MESSAGE_TYPE.STICKER, appMessageType: undefined, quote: undefined, link: undefined, summary: undefined };
   try {
     return await prepareNativeAttachment({ ...params, message: sticker });
   } catch (error) {
@@ -174,7 +174,7 @@ async function prepareNativeQuote(params: NativePrepareMediaParams): Promise<Nat
   // The received parent owns the descriptor, cache identity and transfer plan.
   const prepared = await prepareNativeAttachment({
     ...params,
-    message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined },
+    message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined, summary: undefined },
     beforeMediaAccess,
   });
   if (prepared.reason === "message_recalled" || terminalIdentityErrors.has(prepared.reason ?? "")) return prepared;
