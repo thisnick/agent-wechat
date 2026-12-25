@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { OfficialAccountActionError, shouldResetFollowAttemptKey } from "../src/official-accounts/official-account-error.ts";
 import { useOfficialAccounts } from "../src/official-accounts/use-official-accounts.ts";
 
 class FakeNode {
@@ -491,21 +492,39 @@ test("useOfficialAccounts handles follow, unfollow, star, rejected serviceCode, 
   assert.deepEqual(followKeys, ["stable-follow-key"]);
   assert.ok(latest.accounts.some((a) => a.id === "gh_new"));
 
-  // 2. Rejected follow reports translated message with serviceCode instead of bare "failed".
+  // 2. Rejected follow reports translated message with serviceCode and marks
+  // definitive failed state so a subsequent retry generates a fresh key.
   nextOpResult = { state: "failed", result: { remoteOutcome: "rejected", serviceCode: -44 } };
-  await assert.rejects(async () => {
+  let rejectedError = null;
+  try {
     await act(async () => {
       await latest.followAccount({ targetRef: "ref-new-1" }, "stable-follow-key");
     });
-  }, /code -44/i);
+  } catch (err) {
+    rejectedError = err;
+  }
+  assert.ok(rejectedError instanceof OfficialAccountActionError);
+  assert.match(rejectedError.message, /code -44/i);
+  assert.equal(rejectedError.operationState, "failed");
+  assert.equal(shouldResetFollowAttemptKey(rejectedError), true);
 
-  // 3. Uncertain follow (needs_review) explains the change may have already gone through.
+  // 3. Uncertain follow (needs_review) explains the change may have already gone through
+  // and keeps the retained key (as do timeouts and dropped network errors).
   nextOpResult = { state: "needs_review", result: {} };
-  await assert.rejects(async () => {
+  let uncertainError = null;
+  try {
     await act(async () => {
       await latest.followAccount({ id: "gh_other" });
     });
-  }, /may already have gone through/i);
+  } catch (err) {
+    uncertainError = err;
+  }
+  assert.ok(uncertainError instanceof OfficialAccountActionError);
+  assert.match(uncertainError.message, /may already have gone through/i);
+  assert.equal(uncertainError.operationState, "needs_review");
+  assert.equal(shouldResetFollowAttemptKey(uncertainError), false);
+  assert.equal(shouldResetFollowAttemptKey(new OfficialAccountActionError("Timed out")), false);
+  assert.equal(shouldResetFollowAttemptKey(new Error("network drop")), false);
 
   // 4. Star & unstar succeed and update account list.
   nextOpResult = { state: "succeeded", result: {} };
