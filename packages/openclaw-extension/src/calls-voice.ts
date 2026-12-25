@@ -1,15 +1,19 @@
 import type { OpenClawConfig, PluginRuntime } from "openclaw/plugin-sdk/core";
+import type * as RealtimeVoiceSdkModule from "openclaw/plugin-sdk/realtime-voice";
+import type * as RealtimeVoiceProviderSdkModule from "openclaw/plugin-sdk/realtime-voice-provider";
 import { createHash } from "node:crypto";
 import { prepareCallAgentProvider } from "./calls-agent.ts";
 import { resolveCallVoiceApiKey } from "./calls-secrets.ts";
 import { isCallRealtimeProvider, resolveConferenceGroupConfig, type ResolvedWeChatVoiceCallsConfig } from "./calls-config.ts";
 import { resolveCallVoiceContext } from "./calls-voice-context.ts";
 import {
-  callSessionExists,
-  callSessionKey,
+  buildCallConsultScope,
   canonicalCallSessionKey,
   currentCallParentKey,
+  raceAbort,
+  resolveCallConsultScope,
   resolveCallParentSession,
+  type CallConsultScope,
   type CallParentSession,
 } from "./calls-session.ts";
 import { createCallForcedConsult } from "./calls-forced-consult.ts";
@@ -28,6 +32,15 @@ import { callRosterInstructions, callContextMessage, type CallContextSnapshot, t
 import { createCallControl, type VoiceCallControl } from "./calls-control.ts";
 import { SUMMARY_INSTRUCTIONS, callConsultGuidance, callVoiceInstructions, fastContextEscape, fastContextMessage } from "./calls-voice-instructions.ts";
 
+export type RealtimeVoiceSdk = typeof RealtimeVoiceSdkModule;
+export type RealtimeVoiceAudioSdk = typeof RealtimeVoiceProviderSdkModule;
+export type PrepareOpenClawCallVoiceDependencies = {
+  voiceSdk?: Partial<RealtimeVoiceSdk>;
+  audioSdk?: Partial<RealtimeVoiceAudioSdk>;
+  transcriptionSdk?: Record<string, unknown>;
+  meetingSdk?: Record<string, unknown>;
+  signal?: AbortSignal;
+};
 export type StreamingPcmResampler = { process(chunk: Buffer): Buffer; flush(): Buffer };
 export type VoiceCallbacks = {
   audio(audio: Buffer, metadata?: { itemId: string }): void;
@@ -201,38 +214,57 @@ export async function prepareOpenClawCallVoice(
   config: ResolvedWeChatVoiceCallsConfig,
   cfg: unknown,
   runtime: PluginRuntime,
-  dependencies?: { voiceSdk: Record<string, any>; audioSdk: Record<string, any>; transcriptionSdk?: Record<string, any>; meetingSdk?: Record<string, any> },
+  dependencies?: PrepareOpenClawCallVoiceDependencies,
 ): Promise<PreparedCallVoice> {
+  const startupSignal = dependencies?.signal;
+  startupSignal?.throwIfAborted();
   const voicePath: string = "openclaw/plugin-sdk/realtime-voice";
   const audioPath: string = "openclaw/plugin-sdk/realtime-voice-provider";
-  const [sdk, audioSdk] = dependencies ? [dependencies.voiceSdk, dependencies.audioSdk] : await Promise.all([import(voicePath), import(audioPath)]);
-  for (const name of [
-    "createRealtimeVoiceBridgeSession",
-    "resolveConfiguredRealtimeVoiceProvider",
-    "resolveRealtimeVoiceAgentConsultTools",
-    "resolveRealtimeVoiceAgentConsultToolsAllow",
-  ]) {
-    if (typeof sdk[name] !== "function") throw Error("Calling realtime SDK unavailable");
-  }
-  if (typeof audioSdk.createStreamingPcmResampler !== "function") throw Error("Calling streaming resampler unavailable");
+  const [sdk, audioSdk] = (await raceAbort(
+    Promise.all([
+      dependencies && "voiceSdk" in dependencies ? dependencies.voiceSdk : import(voicePath),
+      dependencies && "audioSdk" in dependencies ? dependencies.audioSdk : import(audioPath),
+    ]),
+    startupSignal,
+  )) as [Partial<RealtimeVoiceSdk> | undefined, Partial<RealtimeVoiceAudioSdk> | undefined];
+  startupSignal?.throwIfAborted();
+  const createBridgeSession = sdk?.createRealtimeVoiceBridgeSession;
+  const resolveConsultTools = sdk?.resolveRealtimeVoiceAgentConsultTools;
+  const resolveConsultToolsAllow = sdk?.resolveRealtimeVoiceAgentConsultToolsAllow;
+  const resolveProviderAsync = sdk?.resolveConfiguredRealtimeVoiceProviderAsync;
+  const resolveProviderSync = sdk?.resolveConfiguredRealtimeVoiceProvider;
+  const legacyRunStartHook = typeof resolveProviderAsync !== "function";
+  const createResampler = audioSdk?.createStreamingPcmResampler;
+  if (
+    !sdk ||
+    typeof createBridgeSession !== "function" ||
+    typeof resolveConsultTools !== "function" ||
+    typeof resolveConsultToolsAllow !== "function" ||
+    (typeof resolveProviderAsync !== "function" && typeof resolveProviderSync !== "function")
+  )
+    throw Error("Calling realtime SDK unavailable");
+  if (typeof createResampler !== "function") throw Error("Calling streaming resampler unavailable");
   const agentMode = config.mode === "agent";
   const ownerMode = config.toolPolicy === "owner";
   const consultationAvailable = agentMode || config.toolPolicy !== "none";
   const alwaysConsult = !agentMode && consultationAvailable && config.realtime.consultPolicy === "always";
   const reply = runtime.channel?.reply;
+  const buildConsultPolicyInstructions = sdk.buildRealtimeVoiceAgentConsultPolicyInstructions;
+  const buildSpeakExactMessage = sdk.buildRealtimeVoiceSpeakExactMessage;
   if (
     consultationAvailable &&
-    (typeof sdk.buildRealtimeVoiceAgentConsultPolicyInstructions !== "function" ||
+    (typeof buildConsultPolicyInstructions !== "function" ||
       typeof reply?.dispatchReplyWithBufferedBlockDispatcher !== "function" ||
       typeof reply.finalizeInboundContext !== "function" ||
       !config.allowConsultSessionPersistence)
   )
     throw Error("Calling consultation unavailable");
-  if (consultationAvailable && typeof sdk.buildRealtimeVoiceSpeakExactMessage !== "function") throw Error("Calling consultation unavailable");
+  if (consultationAvailable && typeof buildSpeakExactMessage !== "function") throw Error("Calling consultation unavailable");
   // Agent mode runs the agent for every turn; fast context only shortcuts realtime
   // consultations, and only the verified owner's direct calls (see consult()).
   const fastContext = !agentMode && consultationAvailable && config.realtime.fastContext.enabled;
-  if (fastContext && typeof sdk.resolveRealtimeVoiceFastContextConsult !== "function") throw Error("Calling consultation unavailable");
+  const resolveFastContext = sdk.resolveRealtimeVoiceFastContextConsult;
+  if (fastContext && typeof resolveFastContext !== "function") throw Error("Calling consultation unavailable");
   if (
     alwaysConsult &&
     (typeof sdk.createRealtimeVoiceForcedConsultCoordinator !== "function" || typeof sdk.classifySkippableRealtimeVoiceConsultTranscript !== "function")
@@ -240,36 +272,55 @@ export async function prepareOpenClawCallVoice(
     throw Error("Calling consultation unavailable");
   const hostCfg = cfg as OpenClawConfig;
   const inbound = config.consultation.inboundSessionKey;
-  if (inbound && !(await canonicalCallSessionKey(hostCfg, config.agentId, inbound))) throw Error("Invalid calling consultation session");
+  if (inbound && !(await raceAbort(canonicalCallSessionKey(hostCfg, config.agentId, inbound), startupSignal)))
+    throw Error("Invalid calling consultation session");
+  startupSignal?.throwIfAborted();
   const agent = agentMode
-    ? await prepareCallAgentProvider(config, cfg, runtime, {
-        voiceSdk: sdk,
-        transcriptionSdk: dependencies?.transcriptionSdk,
-        meetingSdk: dependencies?.meetingSdk,
-      })
+    ? await raceAbort(
+        prepareCallAgentProvider(config, cfg, runtime, {
+          voiceSdk: sdk,
+          transcriptionSdk: dependencies?.transcriptionSdk,
+          meetingSdk: dependencies?.meetingSdk,
+        }),
+        startupSignal,
+      )
     : undefined;
+  startupSignal?.throwIfAborted();
   // An unsupported provider fails preflight below; it never receives a key.
-  const apiKey = agentMode || !isCallRealtimeProvider(config.realtime.provider) ? undefined : await resolveCallVoiceApiKey(config, cfg);
-  let selected: { provider: unknown; providerConfig: unknown; capabilities?: ProviderCapabilities };
+  const apiKey =
+    agentMode || !isCallRealtimeProvider(config.realtime.provider) ? undefined : await raceAbort(resolveCallVoiceApiKey(config, cfg), startupSignal);
+  startupSignal?.throwIfAborted();
+  const providerParams: RealtimeVoiceSdkModule.ResolveConfiguredRealtimeVoiceProviderParams = {
+    cfg: hostCfg,
+    configuredProviderId: config.realtime.provider,
+    agentId: config.agentId,
+    surface: "gateway-relay",
+    providerConfigs: apiKey === undefined ? undefined : { [config.realtime.provider]: { apiKey } },
+    providerConfigOverrides: {
+      ...(config.realtime.model ? { model: config.realtime.model } : {}),
+      ...(config.realtime.voice ? { voice: config.realtime.voice } : {}),
+    },
+    useProviderDefaultModel: true,
+    autoRespondToAudio: true,
+  };
+  let selected: { provider: unknown; providerConfig: Record<string, unknown>; capabilities?: ProviderCapabilities };
   try {
     selected = agent
       ? { provider: { id: "openclaw-agent", createBridge() {} }, providerConfig: {}, capabilities: agent.capabilities }
-      : sdk.resolveConfiguredRealtimeVoiceProvider({
-          cfg,
-          configuredProviderId: config.realtime.provider,
-          agentId: config.agentId,
-          surface: "gateway-relay",
-          providerConfigs: apiKey === undefined ? undefined : { [config.realtime.provider]: { apiKey } },
-          providerConfigOverrides: {
-            ...(config.realtime.model ? { model: config.realtime.model } : {}),
-            ...(config.realtime.voice ? { voice: config.realtime.voice } : {}),
-          },
-          useProviderDefaultModel: true,
-          autoRespondToAudio: true,
-        });
+      : await raceAbort(
+          Promise.resolve(
+            typeof resolveProviderAsync === "function"
+              ? resolveProviderAsync(providerParams)
+              : (resolveProviderSync as NonNullable<typeof resolveProviderSync>)(providerParams),
+          ),
+          startupSignal,
+        );
+    if (!selected) throw Error("Calling realtime provider configuration unavailable");
   } catch {
+    startupSignal?.throwIfAborted();
     throw Error("Calling realtime provider configuration unavailable");
   }
+  startupSignal?.throwIfAborted();
   const capabilities = selected.capabilities;
   // Response models label reply items, so interrupted output can be fenced,
   // and consult through a tool. Continuous models such as GPT-Live stream
@@ -296,7 +347,7 @@ export async function prepareOpenClawCallVoice(
     sampleRate: PCM.sampleRateHz,
     continuous,
     callControl,
-    resampler: (inputRate, outputRate) => audioSdk.createStreamingPcmResampler(inputRate, outputRate) as StreamingPcmResampler,
+    resampler: (inputRate, outputRate) => createResampler(inputRate, outputRate) as StreamingPcmResampler,
     async open(callbacks, context) {
       // Google Live labels no reply items: each unlabeled reply gets its own label, and
       // every clear starts a new one, so a clear fences only the audio it cut off.
@@ -317,23 +368,50 @@ export async function prepareOpenClawCallVoice(
       const alwaysConsult = !agentMode && consultationEnabled && config.realtime.consultPolicy === "always";
       if (context.conference && consultationEnabled && !hasCallConsultAuthority(runtime)) throw Error("Conference consultation authority unavailable");
       const initialOwner = ownerMode && admissionAccess.owner && permission === "owner";
-      const [persona, parent] = await Promise.all([
-        agentMode ? undefined : resolveCallVoiceContext(hostCfg, config.agentId, config.realtime.agentContext.enabled),
-        consultationEnabled && context.parentSession && (!ownerMode || initialOwner)
-          ? resolveCallParentSession(hostCfg, runtime, config.agentId, context.parentSession)
-          : undefined,
-      ]);
+      const [persona, parent] = await raceAbort(
+        Promise.all([
+          agentMode ? undefined : resolveCallVoiceContext(hostCfg, config.agentId, config.realtime.agentContext.enabled),
+          consultationEnabled && context.parentSession && (!ownerMode || initialOwner)
+            ? resolveCallParentSession(hostCfg, runtime, config.agentId, context.parentSession)
+            : undefined,
+        ]),
+        signal,
+      );
       signal.throwIfAborted();
-      const afterContext = currentOwnerAccess(runtime, config.agentId, context);
-      if (context.conference || agentMode) {
-        const reduced = restrictCallPolicy(permission, afterContext.toolPolicy);
-        if (reduced !== permission) policyReason = "permission_reduced";
-        permission = reduced;
-      }
-      const owner = initialOwner && afterContext.owner;
+      const conferenceScope = context.conference
+        ? { ...context.conference, accountId: context.channelAccountId ?? DEFAULT_ACCOUNT_ID, nativeAccountId: context.nativeAccountId }
+        : undefined;
+      const resolvedScope = await resolveCallConsultScope({
+        cfg: hostCfg,
+        runtime,
+        agentId: config.agentId,
+        sessionScope: config.sessionScope,
+        senderId: context.senderId,
+        conference: conferenceScope,
+        agentMode,
+        initialOwner,
+        permission,
+        policyReason,
+        signal,
+        currentAccess: () => currentOwnerAccess(runtime, config.agentId, context),
+      });
+      permission = resolvedScope.permission;
+      policyReason = resolvedScope.policyReason;
+      const owner = resolvedScope.owner;
+      let scope = resolvedScope.scope;
+      const seedable = new Set(resolvedScope.sessionExists ? [] : [scope.sessionKey]);
+      const makeScope = (isOwner: boolean): CallConsultScope =>
+        buildCallConsultScope({
+          agentId: config.agentId,
+          sessionScope: config.sessionScope,
+          senderId: context.senderId,
+          isOwner,
+          conference: conferenceScope,
+          noTools: agentMode && permission === "none",
+        });
       const toolPolicy = owner ? "owner" : agentMode ? permission : consultationEnabled ? "safe-read-only" : "none";
       const toolConsult = !agentMode && consultationEnabled && !continuous;
-      const tools = toolConsult ? sdk.resolveRealtimeVoiceAgentConsultTools(toolPolicy) : [];
+      const tools = toolConsult ? resolveConsultTools(toolPolicy) : [];
       if (
         toolConsult &&
         (!Array.isArray(tools) ||
@@ -347,7 +425,8 @@ export async function prepareOpenClawCallVoice(
         consultationEnabled,
         consultPolicy: config.realtime.consultPolicy,
         toolConsult,
-        hostPolicy: () => sdk.buildRealtimeVoiceAgentConsultPolicyInstructions({ toolPolicy, consultPolicy: config.realtime.consultPolicy }),
+        hostPolicy: () =>
+          (buildConsultPolicyInstructions as NonNullable<typeof buildConsultPolicyInstructions>)({ toolPolicy, consultPolicy: config.realtime.consultPolicy }),
       });
       let liveContext = context.callContext;
       const control = createCallControl({
@@ -428,25 +507,7 @@ export async function prepareOpenClawCallVoice(
       };
       signal.throwIfAborted();
       signal.addEventListener("abort", abort, { once: true });
-      const makeScope = (isOwner: boolean) => ({
-        isOwner,
-        sessionKey:
-          callSessionKey(
-            config.agentId,
-            config.sessionScope,
-            context.senderId,
-            isOwner,
-            context.conference
-              ? { ...context.conference, accountId: context.channelAccountId ?? DEFAULT_ACCOUNT_ID, nativeAccountId: context.nativeAccountId }
-              : undefined,
-          ) + (agentMode && permission === "none" ? ":no-tools" : ""),
-      });
-      type ConsultScope = ReturnType<typeof makeScope>;
-      let scope = makeScope(owner);
-      // A parent seeds a call session when it is created. A session kept from
-      // earlier calls with this contact already has its own history.
-      const seedable = new Set([scope.sessionKey].filter((key) => !callSessionExists(hostCfg, runtime, config.agentId, key)));
-      const currentAccess = (): { scope: ConsultScope; cfg: OpenClawConfig; allowed: boolean } => {
+      const currentAccess = (): { scope: CallConsultScope; cfg: OpenClawConfig; allowed: boolean } => {
         const access =
           ownerMode || context.conference || agentMode
             ? currentOwnerAccess(runtime, config.agentId, context)
@@ -517,24 +578,29 @@ export async function prepareOpenClawCallVoice(
           if (!access.allowed || closed || signal.aborted) throw Error("Calling consultation not admitted");
           const { isOwner, sessionKey } = access.scope;
           const mode = isOwner ? "owner" : agentMode ? permission : "safe-read-only";
-          const parentKey =
-            (!ownerMode || isOwner) && seedable.has(sessionKey)
-              ? currentCallParentKey(
-                  access.cfg,
-                  runtime,
-                  config.agentId,
-                  parent,
-                  isOwner || context.conference
-                    ? { senderId: context.senderId, accountId: context.channelAccountId ?? DEFAULT_ACCOUNT_ID, group: !!context.conference }
-                    : undefined,
-                )
-              : undefined;
-          dispatched = mode;
-          traceConsult(mode, "started");
           const assertCurrent = () => {
             requestSignal?.throwIfAborted();
             if (epoch !== providerEpoch || !scopeIsCurrent(access.scope)) throw Error("Calling consultation authority changed");
           };
+          const consultSignal = AbortSignal.any([signal, providerAbort.signal, ...(requestSignal ? [requestSignal] : [])]);
+          const parentKey =
+            (!ownerMode || isOwner) && seedable.has(sessionKey)
+              ? await raceAbort(
+                  currentCallParentKey(
+                    access.cfg,
+                    runtime,
+                    config.agentId,
+                    parent,
+                    isOwner || context.conference
+                      ? { senderId: context.senderId, accountId: context.channelAccountId ?? DEFAULT_ACCOUNT_ID, group: !!context.conference }
+                      : undefined,
+                  ),
+                  consultSignal,
+                )
+              : undefined;
+          assertCurrent();
+          dispatched = mode;
+          traceConsult(mode, "started");
           // Snippets skip the agent's caller-specific rules, so only the verified owner of a
           // direct call gets them; other callers and conference rooms always run the agent.
           const fastEligible = fastContext && isOwner && !context.conference && !turn?.contextOnly;
@@ -544,7 +610,7 @@ export async function prepareOpenClawCallVoice(
           if (fastEligible && !bypassFast) {
             // OpenClaw searches as this call's session and authorizes session hits for it.
             // Its debug messages can carry private values, so only the outcome is traced.
-            const fast = await sdk.resolveRealtimeVoiceFastContextConsult({
+            const fast = await (resolveFastContext as NonNullable<typeof resolveFastContext>)({
               cfg: access.cfg,
               agentId: config.agentId,
               sessionKey,
@@ -552,7 +618,7 @@ export async function prepareOpenClawCallVoice(
               args: { question },
               logger: {},
               labels: { audienceLabel: context.conference ? "group" : "caller", contextName: "OpenClaw memory or session context" },
-              liveness: { signal: AbortSignal.any([signal, providerAbort.signal, ...(requestSignal ? [requestSignal] : [])]), assertCurrent },
+              liveness: { signal: consultSignal, assertCurrent },
             });
             assertCurrent();
             const text = fast?.handled ? fast.result?.text : undefined;
@@ -596,9 +662,10 @@ export async function prepareOpenClawCallVoice(
             ]
               .filter(Boolean)
               .join("\n\n"),
-            toolsAllow: turn?.contextOnly ? [] : sdk.resolveRealtimeVoiceAgentConsultToolsAllow(mode),
+            toolsAllow: turn?.contextOnly ? [] : resolveConsultToolsAllow(mode),
             thinking: config.realtime.consultThinkingLevel,
             fastMode: config.realtime.consultFastMode,
+            legacyRunStartHook,
             signal: AbortSignal.any([
               signal,
               providerAbort.signal,
@@ -623,12 +690,12 @@ export async function prepareOpenClawCallVoice(
           consulting = false;
         }
       };
-      const scopeIsCurrent = (expected: ConsultScope): boolean => {
+      const scopeIsCurrent = (expected: CallConsultScope): boolean => {
         if (!ready || closed || signal.aborted) return false;
         const current = currentAccess();
         return current.allowed && current.scope === expected;
       };
-      const createForced = (expected: ConsultScope): ReturnType<typeof createCallForcedConsult> =>
+      const createForced = (expected: CallConsultScope): ReturnType<typeof createCallForcedConsult> =>
         createCallForcedConsult(sdk as Parameters<typeof createCallForcedConsult>[0], {
           consult: (question, requestSignal) =>
             inBackground(async () => {
@@ -643,13 +710,13 @@ export async function prepareOpenClawCallVoice(
                 session!.sendUserMessage!(
                   fastContextResult
                     ? fastContextMessage(text.slice(0, 8000))
-                    : sdk.buildRealtimeVoiceSpeakExactMessage({ surfaceLabel: "the WeChat caller", text: text.slice(0, 8000) }),
+                    : (buildSpeakExactMessage as NonNullable<typeof buildSpeakExactMessage>)({ surfaceLabel: "the WeChat caller", text: text.slice(0, 8000) }),
                 );
             }),
         });
       try {
         if (alwaysConsult) forced = createForced(scope);
-        session = sdk.createRealtimeVoiceBridgeSession({
+        session = createBridgeSession({
           cfg,
           agentId: config.agentId,
           provider: withCloneableAudioFormat(
@@ -661,20 +728,20 @@ export async function prepareOpenClawCallVoice(
                   return { ...result, isCurrent: () => !request.signal.aborted && epoch === providerEpoch && scopeIsCurrent(expected) };
                 }, inBackground)
               : selected.provider,
-          ),
+          ) as RealtimeVoiceSdkModule.ResolvedRealtimeVoiceProvider["provider"],
           providerConfig: selected.providerConfig,
           capabilities,
           audioFormat: PCM,
           autoRespondToAudio: true,
           interruptResponseOnInputAudio: !continuous,
           instructions,
-          tools: [...tools, ...control.tools],
+          tools: [...tools, ...control.tools] as RealtimeVoiceSdkModule.RealtimeVoiceBridgeSessionParams["tools"],
           triggerGreetingOnReady: false,
           markStrategy: "ignore",
           audioSink: {
             isOpen: () => ready && !closed && !signal.aborted,
             sendAudio: continuous
-              ? callbacks.audio
+              ? (audio: Buffer, metadata?: { itemId?: string }) => callbacks.audio(audio, metadata?.itemId ? { itemId: metadata.itemId } : undefined)
               : (audio: Buffer, metadata?: { itemId?: string }) => callbacks.audio(audio, { itemId: metadata?.itemId || `reply-${unlabeledReply}` }),
             clearAudio: (reason?: string) => {
               // Speech over the goodbye ends the hang-up's wait for it; an output-budget cut does not.
@@ -733,48 +800,49 @@ export async function prepareOpenClawCallVoice(
                   }),
               }
             : {}),
-          onToolCall: async (event: { name: string; callId: string; args: unknown }) => {
+          onToolCall: async (event) => {
             if (closed || signal.aborted) return;
             return inBackground(async () => {
               if (closed || signal.aborted || !session) return;
-              if (typeof event.callId !== "string" || !event.callId || event.callId.length > 200) throw Error("Invalid call consultation identity");
+              const callId = event.callId;
+              if (typeof callId !== "string" || !callId || callId.length > 200) throw Error("Invalid call consultation identity");
               if (control.handles(event.name)) {
                 const host = session;
-                return control.run(event.callId, event.name, event.args, (result, options) => host.submitToolResult(event.callId, result, options));
+                return control.run(callId, event.name, event.args, (result, options) => host.submitToolResult(callId, result, options));
               }
               if (event.name !== sdk.REALTIME_VOICE_AGENT_CONSULT_TOOL_NAME || !consultationEnabled) {
-                await session.submitToolResult(event.callId, { error: "Tool is not permitted for this call" });
+                await session.submitToolResult(callId, { error: "Tool is not permitted for this call" });
                 return;
               }
               const access = currentAccess();
               const epoch = providerEpoch;
               if (closed || signal.aborted) return;
               if (!access.allowed) {
-                await session.submitToolResult(event.callId, { error: "Calling consultation not admitted" });
+                await session.submitToolResult(callId, { error: "Calling consultation not admitted" });
                 return;
               }
-              if (consults.has(event.callId)) return;
+              if (consults.has(callId)) return;
               if (consults.size >= 32) throw Error("Calling consultation limit reached");
               const question = event.args && typeof event.args === "object" ? (event.args as { question?: unknown }).question : undefined;
               if (typeof question !== "string" || !question.trim() || question.length > 4000) {
-                await session.submitToolResult(event.callId, { error: "Question required" });
+                await session.submitToolResult(callId, { error: "Question required" });
                 return;
               }
               if (toolConsulting) {
-                await session.submitToolResult(event.callId, {
+                await session.submitToolResult(callId, {
                   status: "busy",
                   message: "A consultation is already in progress. Keep listening and wait for its result.",
                 });
                 return;
               }
-              consults.add(event.callId);
+              consults.add(callId);
               toolConsulting = true;
               try {
                 // Complete the tool acknowledgment without requesting speech where the
                 // provider allows it (Google Live doesn't). Input remains responsive
                 // while the result arrives separately.
                 await session.submitToolResult(
-                  event.callId,
+                  callId,
                   {
                     status: "working",
                     message:
@@ -790,7 +858,7 @@ export async function prepareOpenClawCallVoice(
                 .then(() =>
                   inBackground(async () => {
                     if (epoch !== providerEpoch || !scopeIsCurrent(access.scope)) return;
-                    const answer = await (forced ? forced.native(question, event.callId) : consult(question)).catch(() => ({
+                    const answer = await (forced ? forced.native(question, callId) : consult(question)).catch(() => ({
                       error: "Call consultation failed",
                     }));
                     if (epoch !== providerEpoch || !scopeIsCurrent(access.scope) || ("alreadyDelivered" in answer && answer.alreadyDelivered)) return;
@@ -798,7 +866,10 @@ export async function prepareOpenClawCallVoice(
                     session!.sendUserMessage!(
                       "fastContext" in answer && answer.fastContext
                         ? fastContextMessage(text.slice(0, 8000))
-                        : sdk.buildRealtimeVoiceSpeakExactMessage({ surfaceLabel: "the WeChat caller", text: text.slice(0, 8000) }),
+                        : (buildSpeakExactMessage as NonNullable<typeof buildSpeakExactMessage>)({
+                            surfaceLabel: "the WeChat caller",
+                            text: text.slice(0, 8000),
+                          }),
                     );
                   }),
                 )
@@ -808,7 +879,7 @@ export async function prepareOpenClawCallVoice(
                 });
             });
           },
-        }) as HostSession;
+        }) as unknown as HostSession;
         if (
           !session ||
           typeof session.connect !== "function" ||
@@ -932,6 +1003,7 @@ export async function prepareOpenClawCallVoice(
         toolsAllow: [],
         thinking: config.realtime.consultThinkingLevel,
         fastMode: config.realtime.consultFastMode,
+        legacyRunStartHook,
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(Math.max(config.consultation.timeoutMs, 60_000))]),
         assertCurrent,
         onRunStarted: () => {},

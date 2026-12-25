@@ -6,7 +6,7 @@ use crate::{
     keys::verify_first_page,
     schema::{inspect, inspect_named_table, message_table, quote_identifier},
     snapshot::configure_cipher,
-    KeyFile, ProfileError, ProfileLocation, ReadOptions, Result, SourceMessageId,
+    KeyFile, ProfileError, ProfileLocation, Result, SourceMessageId,
 };
 use md5::{Digest, Md5};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -307,9 +307,15 @@ pub(crate) fn find_database_if_present(
     }
     Ok(found.pop())
 }
-/// Refuse implicit rotation/routing when another ordinary shard is present.
-pub(crate) fn require_single_message_shard(location: &ProfileLocation) -> Result<()> {
-    fn visit(path: &Path, depth: usize, count: &mut usize, entries: &mut usize) -> Result<()> {
+/// Count numbered shard files with `prefix` (`<prefix><digits>.db`) under `db_storage`.
+pub(crate) fn count_message_shards(location: &ProfileLocation, prefix: &str) -> Result<usize> {
+    fn visit(
+        path: &Path,
+        prefix: &str,
+        depth: usize,
+        count: &mut usize,
+        entries: &mut usize,
+    ) -> Result<()> {
         if depth > 16 {
             return Err(ProfileError::ResourceLimit);
         }
@@ -324,13 +330,9 @@ pub(crate) fn require_single_message_shard(location: &ProfileLocation) -> Result
                 return Err(ProfileError::UnsupportedFile);
             }
             if metadata.is_dir() {
-                visit(&entry.path(), depth + 1, count, entries)?;
+                visit(&entry.path(), prefix, depth + 1, count, entries)?;
             } else if let Some(name) = entry.file_name().to_str() {
-                if name
-                    .strip_prefix("message_")
-                    .and_then(|s| s.strip_suffix(".db"))
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                {
+                if crate::message_routing::is_numbered_shard(name, prefix) {
                     *count += 1;
                 }
             }
@@ -338,12 +340,97 @@ pub(crate) fn require_single_message_shard(location: &ProfileLocation) -> Result
         Ok(())
     }
     let (mut count, mut entries) = (0, 0);
-    visit(&location.storage, 0, &mut count, &mut entries)?;
-    if count == 1 {
+    visit(&location.storage, prefix, 0, &mut count, &mut entries)?;
+    Ok(count)
+}
+
+/// Refuse implicit rotation/routing when another shard exists in `prefix`'s family.
+pub(crate) fn require_single_shard_family(location: &ProfileLocation, prefix: &str) -> Result<()> {
+    if count_message_shards(location, prefix)? == 1 {
         Ok(())
     } else {
         Err(ProfileError::WritesUnsupported)
     }
+}
+
+/// Refuse writes when `prefix`'s shard family has rotated past one shard.
+pub(crate) fn require_unrotated_shard_family(
+    location: &ProfileLocation,
+    prefix: &str,
+) -> Result<()> {
+    if count_message_shards(location, prefix)? <= 1 {
+        Ok(())
+    } else {
+        Err(ProfileError::WritesUnsupported)
+    }
+}
+
+/// The single writable message database for `peer`, refusing writes if its
+/// shard family has rotated past ordinal zero (or, for a business peer, if the
+/// ordinary shard family it may also read legacy rows from has rotated).
+pub(crate) fn require_writable_message_shard(
+    location: &ProfileLocation,
+    peer: &str,
+) -> Result<String> {
+    let prefix = crate::message_routing::message_shard_prefix(peer);
+    require_single_shard_family(location, prefix)?;
+    if crate::message_routing::is_business_message_peer(peer) {
+        require_unrotated_shard_family(location, crate::message_routing::ORDINARY_SHARD_PREFIX)?;
+    }
+    find_database(
+        location,
+        crate::message_routing::primary_message_basename(peer),
+    )
+}
+
+/// Every readable primary shard that may hold rows for `peer`, with `peer`'s
+/// canonical shard first. Business peers also include `message_0.db` when
+/// present so older rows written there remain visible to lookups, recalls,
+/// expansions and replay reconciliation without being rewritten.
+pub(crate) fn message_lookup_databases(
+    location: &ProfileLocation,
+    peer: &str,
+) -> Result<Vec<String>> {
+    if crate::message_routing::is_business_message_peer(peer) {
+        require_unrotated_shard_family(location, crate::message_routing::BIZ_SHARD_PREFIX)?;
+        require_unrotated_shard_family(location, crate::message_routing::ORDINARY_SHARD_PREFIX)?;
+        let mut dbs = Vec::with_capacity(2);
+        if let Some(biz) =
+            find_database_if_present(location, crate::message_routing::BIZ_SHARD_BASENAME)?
+        {
+            dbs.push(biz);
+        }
+        if let Some(ordinary) =
+            find_database_if_present(location, crate::message_routing::ORDINARY_SHARD_BASENAME)?
+        {
+            dbs.push(ordinary);
+        }
+        if dbs.is_empty() {
+            return Err(ProfileError::UnsupportedSchema(
+                crate::message_routing::BIZ_SHARD_BASENAME.into(),
+            ));
+        }
+        Ok(dbs)
+    } else {
+        require_single_shard_family(location, crate::message_routing::ORDINARY_SHARD_PREFIX)?;
+        Ok(vec![find_database(
+            location,
+            crate::message_routing::ORDINARY_SHARD_BASENAME,
+        )?])
+    }
+}
+
+/// The legacy ordinary message database for a business peer when present, so
+/// writers can check for older rows without moving them.
+pub(crate) fn legacy_ordinary_message_database(
+    location: &ProfileLocation,
+    peer: &str,
+) -> Result<Option<String>> {
+    if !crate::message_routing::is_business_message_peer(peer) {
+        return Ok(None);
+    }
+    require_unrotated_shard_family(location, crate::message_routing::ORDINARY_SHARD_PREFIX)?;
+    find_database_if_present(location, crate::message_routing::ORDINARY_SHARD_BASENAME)
 }
 /// Supports only the verified existing direct-chat incoming text family. It does
 /// not allocate new chats/maps, infer sort collisions, update FTS or project
@@ -392,34 +479,8 @@ pub fn apply_incoming_text(
         .create_time
         .checked_mul(1000)
         .ok_or(ProfileError::InvalidQuery)?;
-    let message_db = find_database(location, "message_0.db")?;
+    let message_db = require_writable_message_shard(location, &input.peer)?;
     let session_db = find_database(location, "session.db")?;
-    // Other shards make write routing unknown; do not silently always use zero.
-    let view = crate::ProfileReader::open(
-        location.clone(),
-        keys.clone(),
-        ReadOptions {
-            stopped_or_consistent_snapshot: true,
-            allow_plaintext: options.allow_plaintext,
-            ..Default::default()
-        },
-    )?;
-    if view
-        .inventory()
-        .iter()
-        .filter(|d| {
-            let n = d.relative_path.rsplit('/').next().unwrap_or("");
-            n.starts_with("message_")
-                && n.trim_start_matches("message_")
-                    .strip_suffix(".db")
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        })
-        .count()
-        != 1
-    {
-        return Err(ProfileError::WritesUnsupported);
-    }
-    drop(view);
     let mut messages = open_write(location, &message_db, keys, options.allow_plaintext)?;
     let mut sessions = open_write(location, &session_db, keys, options.allow_plaintext)?;
     let table = format!("Msg_{:x}", Md5::digest(input.peer.as_bytes()));
@@ -502,62 +563,118 @@ pub fn apply_incoming_text(
     let packed = packed(sender, recipient)?;
     let source = crate::compression::compress(input.source_xml.as_bytes())?;
     let q = quote_identifier(&table);
-    let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let existing=tx.query_row(&format!("SELECT local_id,local_type,sort_seq,real_sender_id,create_time,status,upload_status,download_status,server_seq,origin_source,source,message_content,compress_content,packed_info_data,WCDB_CT_message_content,WCDB_CT_source FROM {q} WHERE server_id=?1"),[signed],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?,r.get::<_,Vec<u8>>(10)?,r.get::<_,String>(11)?,r.get::<_,String>(12)?,r.get::<_,Vec<u8>>(13)?,r.get::<_,i64>(14)?,r.get::<_,i64>(15)?))).optional()?;
-    let (local, inserted) = if let Some(r) = existing {
-        let duplicates: i64 = tx.query_row(
-            &format!("SELECT count(*) FROM {q} WHERE server_id=?1"),
-            [signed],
-            |r| r.get(0),
-        )?;
-        if duplicates != 1
-            || (r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9)
-                != (
-                    1,
+    let primary_has_sid: i64 = messages.query_row(
+        &format!("SELECT count(*) FROM {q} WHERE server_id=?1"),
+        [signed],
+        |r| r.get(0),
+    )?;
+    let legacy = if primary_has_sid == 0 {
+        check_legacy_incoming_text(location, keys, input, &table, signed, sort, options)?
+    } else {
+        None
+    };
+    let (result_db, local, inserted) = if let Some((legacy_db, legacy_local)) = legacy {
+        (legacy_db, legacy_local, false)
+    } else {
+        let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let existing=tx.query_row(&format!("SELECT local_id,local_type,sort_seq,real_sender_id,create_time,status,upload_status,download_status,server_seq,origin_source,source,message_content,compress_content,packed_info_data,WCDB_CT_message_content,WCDB_CT_source FROM {q} WHERE server_id=?1"),[signed],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,i64>(3)?,r.get::<_,i64>(4)?,r.get::<_,i64>(5)?,r.get::<_,i64>(6)?,r.get::<_,i64>(7)?,r.get::<_,i64>(8)?,r.get::<_,i64>(9)?,r.get::<_,Vec<u8>>(10)?,r.get::<_,String>(11)?,r.get::<_,String>(12)?,r.get::<_,Vec<u8>>(13)?,r.get::<_,i64>(14)?,r.get::<_,i64>(15)?))).optional()?;
+        let (local, inserted) = if let Some(r) = existing {
+            let duplicates: i64 = tx.query_row(
+                &format!("SELECT count(*) FROM {q} WHERE server_id=?1"),
+                [signed],
+                |r| r.get(0),
+            )?;
+            if duplicates != 1
+                || (r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9)
+                    != (
+                        1,
+                        sort,
+                        sender,
+                        input.create_time,
+                        3,
+                        0,
+                        0,
+                        input.server_sequence,
+                        2,
+                    )
+                || crate::compression::decompress(&r.10).as_deref()
+                    != Some(input.source_xml.as_bytes())
+                || r.11 != input.content
+                || !r.12.is_empty()
+                || r.13 != packed
+                || r.14 != 0
+                || r.15 != 4
+            {
+                return Err(ProfileError::InvalidMetadata);
+            }
+            (r.0, false)
+        } else {
+            let collisions: i64 = tx.query_row(
+                &format!("SELECT count(*) FROM {q} WHERE sort_seq=?1"),
+                [sort],
+                |r| r.get(0),
+            )?;
+            if collisions != 0
+                || crate::projection::shards::legacy_sort_seq_exists(
+                    location,
+                    keys,
+                    &input.peer,
+                    &table,
                     sort,
-                    sender,
+                    options,
+                )?
+            {
+                return Err(ProfileError::WritesUnsupported);
+            }
+            tx.execute(&format!("INSERT INTO {q}(server_id,local_type,sort_seq,real_sender_id,create_time,status,upload_status,download_status,server_seq,origin_source,source,message_content,compress_content,packed_info_data,WCDB_CT_message_content,WCDB_CT_source)VALUES(?1,1,?2,?3,?4,3,0,0,?5,2,?6,?7,'',?8,0,4)"),params![signed,sort,sender,input.create_time,input.server_sequence,source,input.content,packed])?;
+            (tx.last_insert_rowid(), true)
+        };
+        tx.commit()?;
+        (message_db, local, inserted)
+    };
+    let tx = sessions.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let unread_existing=tx.query_row("SELECT local_id,create_time FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",params![session_name,signed],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
+    if let Some((unread_local, unread_created)) = unread_existing {
+        if unread_created != input.create_time
+            || (unread_local != local
+                && !crate::projection::shards::paired_shard_has_server_row(
+                    location,
+                    keys,
+                    &input.peer,
+                    &result_db,
+                    &table,
+                    unread_local,
+                    signed,
                     input.create_time,
-                    3,
-                    0,
-                    0,
-                    input.server_sequence,
-                    2,
-                )
-            || crate::compression::decompress(&r.10).as_deref() != Some(input.source_xml.as_bytes())
-            || r.11 != input.content
-            || !r.12.is_empty()
-            || r.13 != packed
-            || r.14 != 0
-            || r.15 != 4
+                    options,
+                )?)
         {
             return Err(ProfileError::InvalidMetadata);
         }
-        (r.0, false)
-    } else {
-        let collisions: i64 = tx.query_row(
-            &format!("SELECT count(*) FROM {q} WHERE sort_seq=?1"),
-            [sort],
-            |r| r.get(0),
-        )?;
-        if collisions != 0 {
-            return Err(ProfileError::WritesUnsupported);
-        }
-        tx.execute(&format!("INSERT INTO {q}(server_id,local_type,sort_seq,real_sender_id,create_time,status,upload_status,download_status,server_seq,origin_source,source,message_content,compress_content,packed_info_data,WCDB_CT_message_content,WCDB_CT_source)VALUES(?1,1,?2,?3,?4,3,0,0,?5,2,?6,?7,'',?8,0,4)"),params![signed,sort,sender,input.create_time,input.server_sequence,source,input.content,packed])?;
-        (tx.last_insert_rowid(), true)
-    };
-    tx.commit()?;
-    let tx = sessions.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let unread_existing=tx.query_row("SELECT local_id,create_time FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",params![session_name,signed],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))).optional()?;
-    if unread_existing.is_some_and(|(l, t)| l != local || t != input.create_time) {
-        return Err(ProfileError::InvalidMetadata);
     }
     // Never resurrect an unread entry already consumed by a later official read.
     // The summary ID is the durable evidence that this exact projection completed.
-    let already_projected=tx.query_row("SELECT last_msg_locald_id,last_timestamp,last_clear_unread_timestamp FROM SessionTable WHERE username=?1",[&input.peer],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?)))?;
-    if input.unread
-        && unread_existing.is_none()
-        && !(already_projected.0 == local && already_projected.1 == input.create_time)
-    {
+    let already_projected=tx.query_row("SELECT last_msg_locald_id,last_timestamp,last_clear_unread_timestamp,summary FROM SessionTable WHERE username=?1",[&input.peer],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?)))?;
+    let mut done = already_projected.0 == local && already_projected.1 == input.create_time;
+    if done {
+        if let Some(other_db) =
+            crate::projection::shards::paired_message_database(location, &input.peer, &result_db)?
+        {
+            if paired_shard_competes_for_text(
+                location,
+                keys,
+                &tx,
+                &other_db,
+                &table,
+                (session_name, local, input.create_time, signed, sort),
+                already_projected.3 != input.content,
+                options,
+            )? {
+                done = false;
+            }
+        }
+    }
+    if input.unread && unread_existing.is_none() && !done {
         if already_projected.1 > input.create_time || already_projected.2 >= input.create_time {
             return Err(ProfileError::WritesUnsupported);
         }
@@ -570,7 +687,7 @@ pub fn apply_incoming_text(
     tx.commit()?;
     Ok(AppliedText {
         source_id: SourceMessageId {
-            database: message_db,
+            database: result_db,
             table,
             local_id: local.to_string(),
         },
@@ -578,6 +695,159 @@ pub fn apply_incoming_text(
         session_projected: true,
         cross_database_atomic: false,
     })
+}
+
+fn check_legacy_incoming_text(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    input: &IncomingText,
+    table: &str,
+    signed: i64,
+    sort: i64,
+    options: &WriteOptions,
+) -> Result<Option<(String, i64)>> {
+    let Some(legacy_db) = legacy_ordinary_message_database(location, &input.peer)? else {
+        return Ok(None);
+    };
+    let legacy = open_read(location, &legacy_db, keys, options.allow_plaintext)?;
+    let present: i64 = legacy.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |r| r.get(0),
+    )?;
+    if present == 0 {
+        return Ok(None);
+    }
+    exact_columns(&legacy, &legacy_db, table, MESSAGE_COLUMNS)?;
+    let q = quote_identifier(table);
+    let existing = legacy
+        .query_row(
+            &format!(
+                "SELECT local_id,local_type,sort_seq,real_sender_id,create_time,status,\
+                 upload_status,download_status,server_seq,origin_source,source,message_content,\
+                 compress_content,packed_info_data,WCDB_CT_message_content,WCDB_CT_source \
+                 FROM {q} WHERE server_id=?1"
+            ),
+            [signed],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                    r.get::<_, i64>(9)?,
+                    r.get::<_, Vec<u8>>(10)?,
+                    r.get::<_, String>(11)?,
+                    r.get::<_, String>(12)?,
+                    r.get::<_, Vec<u8>>(13)?,
+                    r.get::<_, i64>(14)?,
+                    r.get::<_, i64>(15)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some(r) = existing else {
+        return Ok(None);
+    };
+    let duplicates: i64 = legacy.query_row(
+        &format!("SELECT count(*) FROM {q} WHERE server_id=?1"),
+        [signed],
+        |r| r.get(0),
+    )?;
+    let sender: i64 = legacy
+        .query_row(
+            "SELECT rowid FROM Name2Id WHERE user_name=?1",
+            [&input.peer],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(ProfileError::InvalidMetadata)?;
+    let recipient: i64 = legacy
+        .query_row(
+            "SELECT rowid FROM Name2Id WHERE user_name=?1",
+            [&input.own_username],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(ProfileError::InvalidMetadata)?;
+    let legacy_packed = packed(sender, recipient)?;
+    if duplicates != 1
+        || (r.1, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9)
+            != (
+                1,
+                sort,
+                sender,
+                input.create_time,
+                3,
+                0,
+                0,
+                input.server_sequence,
+                2,
+            )
+        || crate::compression::decompress(&r.10).as_deref() != Some(input.source_xml.as_bytes())
+        || r.11 != input.content
+        || !r.12.is_empty()
+        || r.13 != legacy_packed
+        || r.14 != 0
+        || r.15 != 4
+    {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    Ok(Some((legacy_db, r.0)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paired_shard_competes_for_text(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    tx: &rusqlite::Transaction<'_>,
+    other_db: &str,
+    table: &str,
+    ids: (i64, i64, i64, i64, i64),
+    summary_differs: bool,
+    options: &WriteOptions,
+) -> Result<bool> {
+    let (session_name, local, time, signed, sort) = ids;
+    let other = open_read(location, other_db, keys, options.allow_plaintext)?;
+    let present: i64 = other.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |r| r.get(0),
+    )?;
+    if present == 0 {
+        return Ok(false);
+    }
+    exact_columns(&other, other_db, table, MESSAGE_COLUMNS)?;
+    let row: Option<(i64, i64)> = other
+        .query_row(
+            &format!(
+                "SELECT server_id,sort_seq FROM {} WHERE local_id=?1 AND create_time=?2",
+                quote_identifier(table)
+            ),
+            params![local, time],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((other_sid, other_sort)) = row.filter(|(sid, _)| *sid != signed) else {
+        return Ok(false);
+    };
+    if other_sort >= sort {
+        return Ok(false);
+    }
+    if summary_differs {
+        return Ok(true);
+    }
+    let other_in_unread: i64 = tx.query_row(
+        "SELECT count(*) FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",
+        params![session_name, other_sid],
+        |r| r.get(0),
+    )?;
+    Ok(other_in_unread > 0)
 }
 
 #[derive(Clone, Debug, Serialize)]

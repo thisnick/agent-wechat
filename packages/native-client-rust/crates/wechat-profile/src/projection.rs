@@ -85,7 +85,7 @@ pub(crate) fn bound(v: &SqlValue) -> Result<(Value, bool)> {
         }
     })
 }
-fn row_values(
+pub(super) fn row_values(
     c: &Connection,
     table: &str,
     columns: &[String],
@@ -541,6 +541,10 @@ pub(crate) fn var_out(mut n: u64, out: &mut Vec<u8>) {
     }
     out.push(n as u8)
 }
+#[path = "projection_shards.rs"]
+pub(crate) mod shards;
+pub use shards::{choose_message_sort_sequence, find_projected_message};
+
 #[expect(clippy::too_many_lines)]
 pub fn apply_message_projection(
     location: &ProfileLocation,
@@ -566,9 +570,32 @@ pub fn apply_message_projection(
             return Err(ProfileError::InvalidMetadata);
         }
     }
-    let db = find_database(location, "message_0.db")?;
-    crate::writer::require_single_message_shard(location)?;
+    let db = crate::writer::require_writable_message_shard(location, &input.peer)?;
     let mut c = open_write(location, &db, keys, options.allow_plaintext)?;
+    let present: i64 = c.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [&table],
+        |r| r.get(0),
+    )?;
+    let primary_has_sid = if present != 0 {
+        c.query_row(
+            &format!(
+                "SELECT count(*) FROM {} WHERE server_id=?1",
+                quote_identifier(&table)
+            ),
+            [sid as i64],
+            |r| r.get::<_, i64>(0),
+        )? != 0
+    } else {
+        false
+    };
+    if !primary_has_sid {
+        if let Some(applied) = shards::check_legacy_business_replay(
+            location, keys, input, &table, sid as i64, options,
+        )? {
+            return Ok(applied);
+        }
+    }
     let tx = c.transaction()?;
     let sender = crate::pats::sender_id(&tx, &input.sender)?;
     let from = map_id(&tx, "Name2Id", "user_name", &input.from)?;
@@ -669,7 +696,9 @@ pub fn apply_message_projection(
             [sort],
             |r| r.get(0),
         )?;
-        if count != 0 {
+        if count != 0
+            || shards::legacy_sort_seq_exists(location, keys, &input.peer, &table, sort, options)?
+        {
             return Err(ProfileError::WritesUnsupported);
         }
         // Temporarily use the next AUTOINCREMENT through an explicit NULL key; SQLite
@@ -1271,126 +1300,6 @@ pub fn apply_native_roster_patch(
     )
 }
 
-/// Find one exact server identity in the sole supported ordinary shard. This
-/// never adopts a first match from an ambiguous or rotated shard family.
-pub fn find_projected_message(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    peer: &str,
-    server_id: &str,
-    options: &WriteOptions,
-) -> Result<Option<SourceMessageId>> {
-    ownership(location, keys, options)?;
-    identity(peer)?;
-    crate::writer::require_single_message_shard(location)?;
-    let sid = server_id
-        .parse::<u64>()
-        .map_err(|_| ProfileError::InvalidMetadata)?;
-    if sid == 0 {
-        return Err(ProfileError::InvalidMetadata);
-    }
-    let db = find_database(location, "message_0.db")?;
-    let c = open_write(location, &db, keys, options.allow_plaintext)?;
-    let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
-    let present = c.query_row(
-        "SELECT count(*)FROM sqlite_master WHERE type='table' AND name=?1",
-        [&table],
-        |r| r.get::<_, i64>(0),
-    )?;
-    if present == 0 {
-        return Ok(None);
-    }
-    crate::writer::exact_columns(&c, &db, &table, crate::writer::MESSAGE_COLUMNS)?;
-    let ids = c
-        .prepare(&format!(
-            "SELECT local_id FROM {} WHERE server_id=?1 LIMIT 2",
-            quote_identifier(&table)
-        ))?
-        .query_map([sid as i64], |r| r.get::<_, i64>(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    if ids.len() > 1 {
-        return Err(ProfileError::InvalidMetadata);
-    }
-    Ok(ids.first().map(|id| SourceMessageId {
-        database: db,
-        table,
-        local_id: id.to_string(),
-    }))
-}
-/// Choose the first unused millisecond slot in this message's second, or retain
-/// the already stored slot for a replay. This is an independent collision policy
-/// within the observed native 1000-slots/second representation, not a recovered
-/// native rollover algorithm. As in the official client, a second in which a
-/// group of photos and videos in the same chat started belongs to that group,
-/// so the message moves to the next second in which no group started. Caller
-/// holds the lease through insertion.
-pub fn choose_message_sort_sequence(
-    location: &ProfileLocation,
-    keys: &KeyFile,
-    peer: &str,
-    server_id: &str,
-    time: i64,
-    options: &WriteOptions,
-) -> Result<i64> {
-    ownership(location, keys, options)?;
-    identity(peer)?;
-    if time < 0 {
-        return Err(ProfileError::InvalidMetadata);
-    }
-    let mut base = time.checked_mul(1000).ok_or(ProfileError::ResourceLimit)?;
-    let _ = base.checked_add(999).ok_or(ProfileError::ResourceLimit)?;
-    let db = find_database(location, "message_0.db")?;
-    let c = open_write(location, &db, keys, options.allow_plaintext)?;
-    let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
-    let present = c.query_row(
-        "SELECT count(*)FROM sqlite_master WHERE type='table' AND name=?1",
-        [&table],
-        |r| r.get::<_, i64>(0),
-    )? > 0;
-    let replay = if present {
-        find_projected_message(location, keys, peer, server_id, options)?
-    } else {
-        None
-    };
-    // Past 64 seconds in a row that each started a group, the message takes
-    // the 65th second anyway rather than fail the sync that brought it.
-    for _ in 0..64 {
-        if replay.is_some() || !crate::media_groups::group_reserved_second(&c, peer, base)? {
-            break;
-        }
-        base = base.checked_add(1000).ok_or(ProfileError::ResourceLimit)?;
-    }
-    let end = base.checked_add(999).ok_or(ProfileError::ResourceLimit)?;
-    if !present {
-        return Ok(base);
-    }
-    if let Some(id) = replay {
-        let value = c.query_row(
-            &format!(
-                "SELECT create_time,sort_seq FROM {} WHERE local_id=?1",
-                quote_identifier(&table)
-            ),
-            [id.local_id
-                .parse::<i64>()
-                .map_err(|_| ProfileError::InvalidMetadata)?],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
-        )?;
-        if value.0 != time {
-            return Err(ProfileError::InvalidMetadata);
-        }
-        return Ok(value.1);
-    }
-    let used = c
-        .prepare(&format!(
-            "SELECT sort_seq FROM {} WHERE sort_seq BETWEEN ?1 AND ?2",
-            quote_identifier(&table)
-        ))?
-        .query_map(params![base, end], |r| r.get::<_, i64>(0))?
-        .collect::<std::result::Result<std::collections::BTreeSet<_>, _>>()?;
-    (base..=end)
-        .find(|n| !used.contains(n))
-        .ok_or(ProfileError::ResourceLimit)
-}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageSessionProjection {

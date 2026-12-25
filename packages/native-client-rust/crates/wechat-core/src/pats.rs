@@ -608,6 +608,7 @@ impl Core {
         summary: &str,
     ) -> Result<Option<SourceMessageId>> {
         let options = self.write_options(account, intent)?;
+        self.ensure_biz_message_database_for_peer(account, intent, target.thread)?;
         let (location, keys) = self.profile_location_keys(account)?;
         let phase = format!("{intent}:message-started");
         let existing = wechat_profile::find_projected_message(

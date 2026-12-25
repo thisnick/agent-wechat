@@ -10,6 +10,9 @@ import { callsConfigSchema, resolveWeChatCallsConfig } from "./calls-config.ts";
 import { prepareOpenClawCallVoice, type VoiceCallbacks } from "./calls-voice.ts";
 
 const pcm = { encoding: "pcm16", sampleRateHz: 24000, channels: 1 };
+const fakeAudioSdk = {
+  createStreamingPcmResampler: () => ({ process: (chunk: Buffer) => chunk, flush: () => Buffer.alloc(0) }),
+};
 function config(consult = false) {
   return resolveWeChatCallsConfig({
     voice: {
@@ -31,6 +34,7 @@ function fakeReply(answer: (dispatch: FakeDispatch) => Promise<string | { text: 
     finalizeInboundContext: (ctx: unknown) => ctx,
     async dispatchReplyWithBufferedBlockDispatcher(params: FakeDispatch) {
       dispatches.push(params);
+      assert.equal(params.replyOptions.onAgentRunStart, undefined);
       const result = await answer(params);
       await params.dispatcherOptions.deliver({ text: "synthetic tool progress" }, { kind: "tool" });
       await params.dispatcherOptions.deliver({ text: typeof result === "string" ? result : result.text }, { kind: "final" });
@@ -83,7 +87,7 @@ test("provider Workers receive cloneable audio format while owned config and cal
   const prepared = await prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider,
         providerConfig: {},
         capabilities: {
@@ -216,7 +220,7 @@ test("installed host bridge and streaming resampler work with an account-free fa
         bridgeParams = params;
         return sdk.createRealtimeVoiceBridgeSession(params);
       },
-      resolveConfiguredRealtimeVoiceProvider: (params: any) => {
+      resolveConfiguredRealtimeVoiceProviderAsync: async (params: any) => {
         selection = params;
         resolved++;
         return { provider: fake, providerConfig: {}, capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true } };
@@ -299,7 +303,7 @@ test("a delayed consultation acknowledges quietly through the public SDK and del
     release = resolve;
   });
   const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
-    replyOptions.onAgentRunStart();
+    replyOptions.onPreparedAgentRunStart({ runId: replyOptions.runId, transcriptStart: null });
     await held;
     return "Verified lookup result";
   });
@@ -339,7 +343,7 @@ test("a delayed consultation acknowledges quietly through the public SDK and del
         bridgeArgs = params;
         return sdk.createRealtimeVoiceBridgeSession(params);
       },
-      resolveConfiguredRealtimeVoiceProvider: () => ({
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
         provider,
         providerConfig: {},
         capabilities: {
@@ -428,17 +432,17 @@ test("a continuous model streams without the consult tool and delegates through 
     },
   };
   const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
-    replyOptions.onAgentRunStart();
+    replyOptions.onPreparedAgentRunStart({ runId: replyOptions.runId, transcriptStart: null });
     return "Synthetic delegated result";
   });
   const runtime = {
     channel: { reply },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   const dependencies = {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: (params: any) => {
+      resolveConfiguredRealtimeVoiceProviderAsync: async (params: any) => {
         selection = params;
         return { provider: fake, providerConfig: {}, capabilities: live };
       },
@@ -573,13 +577,13 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
   const voice = resolveWeChatCallsConfig(cfg.channels["agent-wechat"].calls as any)!.voice!;
   assert.deepEqual(voice.realtime.fastContext, fastContext);
   const { dispatches, reply } = fakeReply(async ({ replyOptions }) => {
-    replyOptions.onAgentRunStart();
+    replyOptions.onPreparedAgentRunStart({ runId: replyOptions.runId, transcriptStart: null });
     return "Synthetic agent result";
   });
   const runtime = {
     config: { current: () => cfg },
     channel: { reply },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   const lookups: any[] = [];
   let fastResult: unknown;
@@ -598,7 +602,7 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
     const traces: string[] = [];
     const sdk = {
       ...host,
-      resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities }),
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities }),
       resolveRealtimeVoiceFastContextConsult: async (params: any) => {
         lookups.push(params);
         params.liveness.assertCurrent();
@@ -620,7 +624,7 @@ test("fast context answers only the owner's direct calls, is interpreted rather 
         };
       },
     };
-    const prepared = await prepareOpenClawCallVoice(voice, cfg, runtime, { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } });
+    const prepared = await prepareOpenClawCallVoice(voice, cfg, runtime, { voiceSdk: sdk, audioSdk: fakeAudioSdk });
     const session = await prepared.open(callbacks, {
       senderId,
       connectedPeer: () => senderId,
@@ -753,7 +757,7 @@ test("shared host voice profile supplies identity, user grounding and persona wi
         close() {},
       };
     },
-    resolveConfiguredRealtimeVoiceProvider: () => ({
+    resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
       provider: { id: "openai", createBridge() {} },
       providerConfig: {},
       capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true },
@@ -763,8 +767,7 @@ test("shared host voice profile supplies identity, user grounding and persona wi
   };
   // Legacy main resolves the host default workspace without an agents.list entry.
   const cfg = { plugins: { slots: { memory: "none" } }, agents: { defaults: { workspace } } };
-  const prepare = (value: typeof base) =>
-    prepareOpenClawCallVoice(value, cfg, {} as PluginRuntime, { voiceSdk, audioSdk: { createStreamingPcmResampler() {} } });
+  const prepare = (value: typeof base) => prepareOpenClawCallVoice(value, cfg, {} as PluginRuntime, { voiceSdk, audioSdk: fakeAudioSdk });
   async function prompt(prepared: Awaited<ReturnType<typeof prepare>>) {
     const session = await prepared.open(callbacks, { senderId: "peer", signal: new AbortController().signal });
     await session.close();
@@ -790,29 +793,27 @@ test("missing SDK and incompatible provider capabilities fail before creating a 
   const sdk = {
     createRealtimeVoiceBridgeSession() {
       created++;
+      return { connect: async () => {}, sendAudio() {}, setMediaTimestamp() {}, close() {} };
     },
-    resolveConfiguredRealtimeVoiceProvider: () => ({
+    resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
       provider: { id: "openai" },
       providerConfig: {},
       capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [], supportsBargeIn: true },
     }),
-    resolveRealtimeVoiceAgentConsultTools() {},
-    resolveRealtimeVoiceAgentConsultToolsAllow() {},
+    resolveRealtimeVoiceAgentConsultTools: () => [],
+    resolveRealtimeVoiceAgentConsultToolsAllow: () => [],
   };
-  await assert.rejects(
-    prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } }),
-    /capabilities unavailable/,
-  );
+  await assert.rejects(prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: sdk, audioSdk: fakeAudioSdk }), /capabilities unavailable/);
   assert.equal(created, 0);
   await assert.rejects(
     prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, {
       voiceSdk: {
         ...sdk,
-        resolveConfiguredRealtimeVoiceProvider() {
+        async resolveConfiguredRealtimeVoiceProviderAsync() {
           throw Error("synthetic-private-provider-detail");
         },
       },
-      audioSdk: { createStreamingPcmResampler() {} },
+      audioSdk: fakeAudioSdk,
     }),
     (error) => error instanceof Error && error.message === "Calling realtime provider configuration unavailable",
   );
@@ -858,7 +859,7 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
         },
       };
     },
-    resolveConfiguredRealtimeVoiceProvider: () => ({
+    resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
       provider: { id: "openai", createBridge() {} },
       providerConfig: {},
       capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
@@ -868,7 +869,7 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
   };
   const { dispatches: consultations, reply } = fakeReply(async ({ replyOptions }) => {
     assert.equal(instance.getStore()?.active, true, "consultation must enter the current plugin instance");
-    replyOptions.onAgentRunStart();
+    replyOptions.onPreparedAgentRunStart({ runId: replyOptions.runId, transcriptStart: null });
     await delay(0);
     assert.equal(instance.getStore()?.active, true, "consultation must retain the instance across awaits");
     return "Synthetic result";
@@ -880,7 +881,7 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
     agent: {
       session: {
         resolveStorePath: () => "/synthetic/store",
-        getSessionEntry: (args: { sessionKey: string }) => {
+        getSessionEntryAsync: async (args: { sessionKey: string }) => {
           assert.equal(instance.getStore()?.active, true, "parent reads require the current plugin instance");
           lookups.push(args.sessionKey);
           return args.sessionKey === "agent:agent:conversation" ? { sessionId: parentId } : undefined;
@@ -896,7 +897,7 @@ test("opted-in consultation is isolated, non-owner, policy-limited and deduplica
   // Each call in its own session: this test checks isolation and parent seeding.
   consulted.sessionScope = "per-call";
   const hostCfg = { session: { mainKey: "conversation" } };
-  const dependencies = { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } };
+  const dependencies = { voiceSdk: sdk, audioSdk: fakeAudioSdk };
   const prepared = await prepareOpenClawCallVoice(consulted, hostCfg, runtime, dependencies);
   const session = await runInBackgroundContext(() => prepared.open(callbacks, voiceContext));
   const invoke = async (event: unknown) => {
@@ -1020,16 +1021,16 @@ test("unverified providers and a bridge contradicting its capabilities fail with
       sendAudio() {},
       setMediaTimestamp() {},
     }),
-    resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "other", createBridge() {} }, providerConfig: {}, capabilities: caps }),
+    resolveConfiguredRealtimeVoiceProviderAsync: async () => ({ provider: { id: "other", createBridge() {} }, providerConfig: {}, capabilities: caps }),
     resolveRealtimeVoiceAgentConsultTools: () => [],
     resolveRealtimeVoiceAgentConsultToolsAllow: () => [],
   };
-  const audioSdk = { createStreamingPcmResampler() {} };
+  const audioSdk = fakeAudioSdk;
   await assert.rejects(prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, { voiceSdk: sdk, audioSdk }), /provider unsupported/);
   const prepared = await prepareOpenClawCallVoice(config(), {}, {} as PluginRuntime, {
     voiceSdk: {
       ...sdk,
-      resolveConfiguredRealtimeVoiceProvider: () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities: caps }),
+      resolveConfiguredRealtimeVoiceProviderAsync: async () => ({ provider: { id: "openai", createBridge() {} }, providerConfig: {}, capabilities: caps }),
     },
     audioSdk,
   });
@@ -1078,7 +1079,7 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
       throw new Error("synthetic-private-value", { cause: new Error("Plugin registry scope is no longer available") });
     }
     if (ctx.Body === "simulate workspace failure") throw Object.assign(new Error("/synthetic/private/workspace"), { code: "EACCES" });
-    replyOptions.onAgentRunStart();
+    replyOptions.onPreparedAgentRunStart({ runId: replyOptions.runId, transcriptStart: null });
     if (ctx.Body === "simulate run failure") throw Error("synthetic-private-value");
     if (ctx.Body === "simulate deferred run") return { text: "synthetic unfinished reply", deferred: true };
     if (ctx.Body === "hold owner result") await hold;
@@ -1090,7 +1091,7 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
     agent: {
       session: {
         resolveStorePath: () => "/synthetic/store",
-        getSessionEntry: ({ sessionKey }: { sessionKey: string }) =>
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) =>
           sessionKey === parentKey
             ? {
                 sessionId: "trusted-parent",
@@ -1125,7 +1126,7 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
         },
       };
     },
-    resolveConfiguredRealtimeVoiceProvider: () => ({
+    resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
       provider: { id: "openai", createBridge() {} },
       providerConfig: {},
       capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
@@ -1135,7 +1136,7 @@ test("owner consultation is scoped to the connected WeChat peer and drops privil
       return host.resolveRealtimeVoiceAgentConsultTools(policy);
     },
   };
-  const dependencies = { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } };
+  const dependencies = { voiceSdk: sdk, audioSdk: fakeAudioSdk };
   await assert.rejects(
     prepareOpenClawCallVoice(consulted, exact, { ...runtime, channel: undefined } as unknown as PluginRuntime, dependencies),
     /Calling consultation unavailable/,
@@ -1305,7 +1306,7 @@ test("per-contact calls share one session per contact, seed it once, and summari
         },
       };
     },
-    resolveConfiguredRealtimeVoiceProvider: () => ({
+    resolveConfiguredRealtimeVoiceProviderAsync: async () => ({
       provider: { id: "openai", createBridge() {} },
       providerConfig: {},
       capabilities: { inputAudioFormats: [pcm], outputAudioFormats: [pcm], supportsBargeIn: true, supportsToolCalls: true },
@@ -1313,7 +1314,7 @@ test("per-contact calls share one session per contact, seed it once, and summari
   };
   const sessions = new Set<string>(["agent:agent:conversation"]);
   const { dispatches, reply } = fakeReply(async ({ ctx, replyOptions }) => {
-    replyOptions.onAgentRunStart();
+    replyOptions.onPreparedAgentRunStart({ runId: replyOptions.runId, transcriptStart: null });
     sessions.add(ctx.SessionKey);
     return "Synthetic answer";
   });
@@ -1322,12 +1323,12 @@ test("per-contact calls share one session per contact, seed it once, and summari
     agent: {
       session: {
         resolveStorePath: () => "/synthetic/store",
-        getSessionEntry: ({ sessionKey }: { sessionKey: string }) => (sessions.has(sessionKey) ? { sessionId: `${sessionKey}-id` } : undefined),
+        getSessionEntryAsync: async ({ sessionKey }: { sessionKey: string }) => (sessions.has(sessionKey) ? { sessionId: `${sessionKey}-id` } : undefined),
       },
     },
   } as unknown as PluginRuntime;
   const hostCfg = { session: { mainKey: "conversation" } };
-  const dependencies = { voiceSdk: sdk, audioSdk: { createStreamingPcmResampler() {} } };
+  const dependencies = { voiceSdk: sdk, audioSdk: fakeAudioSdk };
   const prepared = await prepareOpenClawCallVoice(config(true), hostCfg, runtime, dependencies);
   const heard: Array<[string, string, boolean, boolean]> = [];
   const context = {

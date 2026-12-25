@@ -602,8 +602,8 @@ impl Core {
         } else {
             None
         };
-        let options = self.write_options(account, receipt)?;
-        let (location, keys) = self.profile_location_keys(account)?;
+        let peer = parsed.as_ref().map(|m| m.peer.as_str());
+        let (options, location, keys) = self.message_write_profile(account, receipt, peer)?;
         let target = commands::ProfileTarget {
             location: &location,
             keys: &keys,
@@ -983,8 +983,8 @@ impl Core {
         if text.is_empty() || text.len() > 64 * 1024 || source_xml.len() > 256 * 1024 {
             bail!(codes::INVALID_ACCEPTED_TEXT)
         }
-        let options = self.write_options(account, receipt)?;
-        let (location, keys) = self.profile_location_keys(account)?;
+        let (options, location, keys) =
+            self.message_write_profile(account, receipt, Some(destination))?;
         let state = self.account_state(account)?;
         let time = i64::try_from(created_at)?;
         for name in [&state.own_username, destination] {
@@ -3044,8 +3044,8 @@ impl Core {
         {
             bail!(codes::INVALID_ACCEPTED_MEDIA)
         }
-        let options = self.write_options(account, receipt)?;
-        let (location, keys) = self.profile_location_keys(account)?;
+        let (options, location, keys) =
+            self.message_write_profile(account, receipt, Some(destination))?;
         let state = self.account_state(account)?;
         let time = i64::try_from(created_at)?;
         let subtype = if message_type == 49 {

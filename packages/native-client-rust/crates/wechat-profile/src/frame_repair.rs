@@ -78,27 +78,36 @@ pub fn apply_compressed_field_sizes(
     if let Some(from) = from {
         databases.retain(|name| *name >= from.database);
     }
-    let Some(database) = databases.first() else {
-        return Ok(pass);
+    let mut budget = Budget {
+        rows: ROWS_READ,
+        fields: FIELDS_SAVED,
+        bytes: BYTES_SAVED,
     };
-    let from = from.filter(|position| position.database == *database);
-    let rest = match open_write(location, database, keys, options.allow_plaintext) {
-        Ok(mut messages) => repair_database(&mut messages, database, from, &mut pass)?,
-        // The other databases can still be repaired.
-        Err(ProfileError::KeyUnavailable(_) | ProfileError::KeyMismatch(_)) => {
-            pass.skipped_databases += 1;
-            None
+    for (index, database) in databases.iter().enumerate() {
+        let from = from.filter(|position| position.database == *database);
+        let rest = match open_write(location, database, keys, options.allow_plaintext) {
+            Ok(mut messages) => {
+                repair_database(&mut messages, database, from, &mut budget, &mut pass)?
+            }
+            // The other databases can still be repaired.
+            Err(ProfileError::KeyUnavailable(_) | ProfileError::KeyMismatch(_)) => {
+                pass.skipped_databases += 1;
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        if rest.is_some() || pass.repaired > 0 || budget.spent() {
+            pass.next = rest.or_else(|| {
+                let next_db = databases.get(index + 1)?.clone();
+                Some(CompressedFieldPosition {
+                    database: next_db,
+                    table: String::new(),
+                    local_id: BEFORE_FIRST,
+                })
+            });
+            break;
         }
-        Err(error) => return Err(error),
-    };
-    pass.next = rest.or_else(|| {
-        let database = databases.get(1)?.clone();
-        Some(CompressedFieldPosition {
-            database,
-            table: String::new(),
-            local_id: BEFORE_FIRST,
-        })
-    });
+    }
     Ok(pass)
 }
 
@@ -137,13 +146,9 @@ fn repair_database(
     messages: &mut Connection,
     database: &str,
     from: Option<&CompressedFieldPosition>,
+    budget: &mut Budget,
     pass: &mut CompressedFieldRepair,
 ) -> Result<Option<CompressedFieldPosition>> {
-    let mut budget = Budget {
-        rows: ROWS_READ,
-        fields: FIELDS_SAVED,
-        bytes: BYTES_SAVED,
-    };
     let (mut table, mut after) = match from {
         Some(position) => (position.table.clone(), position.local_id),
         None => (String::new(), BEFORE_FIRST),
@@ -152,7 +157,8 @@ fn repair_database(
     let mut found = Vec::new();
     let mut next = None;
     // One more than the budget allows, to know where the next pass continues.
-    for name in message_tables(messages, &table, ROWS_READ / ROWS_PER_TABLE + 1)? {
+    let table_limit = budget.rows.div_ceil(ROWS_PER_TABLE) + 1;
+    for name in message_tables(messages, &table, table_limit)? {
         if name != table {
             (table, after) = (name, BEFORE_FIRST);
         }
@@ -168,7 +174,7 @@ fn repair_database(
             continue;
         }
         let mut repairs = Vec::new();
-        next = read_table(messages, &table, after, &mut budget, &mut repairs, pass)?;
+        next = read_table(messages, &table, after, budget, &mut repairs, pass)?;
         found.push((table.clone(), repairs));
         if next.is_some() {
             break;

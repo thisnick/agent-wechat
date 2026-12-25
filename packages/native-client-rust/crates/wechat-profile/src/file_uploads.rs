@@ -10,7 +10,6 @@ use crate::{
     writer::{find_database, open_write},
     *,
 };
-use md5::{Digest, Md5};
 use rusqlite::{params, Connection, OptionalExtension};
 
 const APP_MESSAGE: i64 = 49;
@@ -58,34 +57,25 @@ fn server_id(value: &str) -> Result<i64> {
     }
 }
 
-/// The chat's message database, table name and an open connection, after
-/// checking the table has the supported columns. `None` when the chat has no
-/// table yet.
-fn message_table(
+/// Load one already-located row by its exact `(database, table, local_id)` and
+/// `server_id`, after verifying the table has the supported columns.
+fn open_row_by_source(
     location: &ProfileLocation,
     keys: &KeyFile,
-    peer: &str,
+    source: &SourceMessageId,
+    server: i64,
     options: &WriteOptions,
-) -> Result<Option<(String, String, Connection)>> {
-    crate::writer::require_single_message_shard(location)?;
-    let database = find_database(location, "message_0.db")?;
-    let connection = open_write(location, &database, keys, options.allow_plaintext)?;
-    let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
-    let present = connection.query_row(
-        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
-        [&table],
-        |r| r.get::<_, i64>(0),
-    )?;
-    if present == 0 {
-        return Ok(None);
-    }
+) -> Result<(Connection, StoredRow)> {
+    let connection = open_write(location, &source.database, keys, options.allow_plaintext)?;
     crate::writer::exact_columns(
         &connection,
-        &database,
-        &table,
+        &source.database,
+        &source.table,
         crate::writer::MESSAGE_COLUMNS,
     )?;
-    Ok(Some((database, table, connection)))
+    let row = row_by_server_id(&connection, &source.table, server)?
+        .ok_or(ProfileError::InvalidMetadata)?;
+    Ok((connection, row))
 }
 
 fn row_by_server_id(
@@ -206,7 +196,7 @@ fn update_unread_entry(
 /// its final file (49/6 or 49/130), as the official client does. Server ID,
 /// type, content and source change; position, time and status stay.
 ///
-/// In `message_0.db` the notice's row takes the file's `server_id`,
+/// In the chat's message shard, the notice's row takes the file's `server_id`,
 /// `local_type`, `message_content` and `source`, compressed like a new row
 /// (`WCDB_CT_message_content` and `WCDB_CT_source` 4). Every other column,
 /// including `download_status`, keeps the notice's value. In `session.db` the
@@ -242,17 +232,23 @@ pub fn apply_file_upload_completion(
     {
         return Err(ProfileError::InvalidMetadata);
     }
-    let Some((database, table, mut connection)) =
-        message_table(location, keys, &input.peer, options)?
-    else {
-        return Ok(None);
-    };
-    let row = match (
-        row_by_server_id(&connection, &table, notice)?,
-        row_by_server_id(&connection, &table, file)?,
-    ) {
+    let notice_source = find_projected_message(
+        location,
+        keys,
+        &input.peer,
+        &input.notice_server_id,
+        options,
+    )?;
+    let file_source =
+        find_projected_message(location, keys, &input.peer, &input.file_server_id, options)?;
+    let (source, row) = match (notice_source, file_source) {
         (Some(_), Some(_)) => return Err(ProfileError::InvalidMetadata),
-        (Some(row), None) if is_notice(&row) => {
+        (Some(source), None) => {
+            let (mut connection, row) =
+                open_row_by_source(location, keys, &source, notice, options)?;
+            if !is_notice(&row) {
+                return Ok(None);
+            }
             let tx = connection.transaction()?;
             let updated = tx.execute(
                 &format!(
@@ -261,7 +257,7 @@ pub fn apply_file_upload_completion(
                         "WCDB_CT_message_content=4,source=?6,WCDB_CT_source=4 ",
                         "WHERE local_id=?1 AND server_id=?2"
                     ),
-                    quote_identifier(&table)
+                    quote_identifier(&source.table)
                 ),
                 params![
                     row.local_id,
@@ -276,12 +272,17 @@ pub fn apply_file_upload_completion(
             if updated != 1 {
                 return Err(ProfileError::InvalidMetadata);
             }
-            row
+            (source, row)
         }
-        (None, Some(row)) if holds_file(&connection, &table, &row, input)? => row,
-        _ => return Ok(None),
+        (None, Some(source)) => {
+            let (connection, row) = open_row_by_source(location, keys, &source, file, options)?;
+            if !holds_file(&connection, &source.table, &row, input)? {
+                return Ok(None);
+            }
+            (source, row)
+        }
+        (None, None) => return Ok(None),
     };
-    drop(connection);
     update_unread_entry(
         location,
         keys,
@@ -291,23 +292,19 @@ pub fn apply_file_upload_completion(
         Some(file),
         options,
     )?;
-    Ok(Some(SourceMessageId {
-        database,
-        table,
-        local_id: row.local_id.to_string(),
-    }))
+    Ok(Some(source))
 }
 
 /// Delete an incoming upload-notice row (49/74 or 49/131), as the official
 /// client does when the notice's file is already saved, or was recalled before
 /// it arrived.
 ///
-/// In `message_0.db` this deletes the one row; no other table is touched, and
-/// search data is left alone. In `session.db` it removes the notice's
-/// `SessionUnreadListTable_1` entry, if any, and lowers `unread_count` by one
-/// for it. The session's summary and last-message fields are left as they
-/// are. Returns the deleted row's ID, or `None` and changes nothing when no
-/// row in the chat holds that server ID or the row is not an upload notice.
+/// In the chat's message shard this deletes the one row; no other table is
+/// touched, and search data is left alone. In `session.db` it removes the
+/// notice's `SessionUnreadListTable_1` entry, if any, and lowers `unread_count`
+/// by one for it. The session's summary and last-message fields are left as
+/// they are. Returns the deleted row's ID, or `None` and changes nothing when
+/// no row in the chat holds that server ID or the row is not an upload notice.
 /// The two databases commit in separate transactions, the unread entry first,
 /// so a replay after a crash between them finds the notice and finishes; a
 /// replay after both finds no notice and changes nothing.
@@ -321,13 +318,14 @@ pub fn apply_file_upload_notice_removal(
     ownership(location, keys, options)?;
     identity(peer)?;
     let notice = server_id(notice_server_id)?;
-    let Some((database, table, mut connection)) = message_table(location, keys, peer, options)?
+    let Some(source) = find_projected_message(location, keys, peer, notice_server_id, options)?
     else {
         return Ok(None);
     };
-    let Some(row) = row_by_server_id(&connection, &table, notice)?.filter(is_notice) else {
+    let (mut connection, row) = open_row_by_source(location, keys, &source, notice, options)?;
+    if !is_notice(&row) {
         return Ok(None);
-    };
+    }
     // The unread entry goes first: a replay after a crash between the two
     // still finds the notice and finishes, and removes no second entry.
     update_unread_entry(location, keys, peer, notice, &row, None, options)?;
@@ -335,7 +333,7 @@ pub fn apply_file_upload_notice_removal(
     let deleted = tx.execute(
         &format!(
             "DELETE FROM {} WHERE local_id=?1 AND server_id=?2 AND local_type=?3",
-            quote_identifier(&table)
+            quote_identifier(&source.table)
         ),
         params![row.local_id, notice, row.local_type],
     )?;
@@ -343,11 +341,7 @@ pub fn apply_file_upload_notice_removal(
     if deleted != 1 {
         return Err(ProfileError::InvalidMetadata);
     }
-    Ok(Some(SourceMessageId {
-        database,
-        table,
-        local_id: row.local_id.to_string(),
-    }))
+    Ok(Some(source))
 }
 
 #[cfg(test)]

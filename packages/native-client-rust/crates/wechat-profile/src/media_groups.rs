@@ -12,7 +12,9 @@
 use crate::{
     projection::{identity, map_id, ownership, proto_fields, proto_var},
     schema::{inspect_named_table, quote_identifier},
-    writer::{find_database, open_write},
+    writer::{
+        legacy_ordinary_message_database, open_read, open_write, require_writable_message_shard,
+    },
     *,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -307,9 +309,10 @@ pub struct GroupPlacement {
 
 /// Choose the stored time and sort sequence for one member of `group` in the
 /// chat with `peer`, the way the official client does, and record the group's
-/// time in `message/message_0.db` the first time it is seen.
+/// time in the peer's primary message shard (`biz_message_0.db` for business
+/// peers, `message_0.db` otherwise) the first time it is seen.
 ///
-/// **Files and records changed:** writes only to `message/message_0.db`:
+/// **Files and records changed:** writes only to that primary message shard:
 /// creates `MessageGroupTimeInfo` and `MessageGroupTimeInfoINDEX_CHAT_GROUP`
 /// with the official client's exact statements when absent, ensures `peer` in
 /// `Name2Id`, and inserts a `MessageGroupTimeInfo` row when no unexpired row
@@ -358,34 +361,30 @@ pub fn apply_media_group_placement(
             sort_seq: sort_seq.ok_or(ProfileError::InvalidMetadata)?,
         });
     }
-    let db = find_database(location, "message_0.db")?;
+    let db = require_writable_message_shard(location, peer)?;
+    let legacy = match legacy_ordinary_message_database(location, peer)? {
+        Some(legacy_db) => Some(open_read(
+            location,
+            &legacy_db,
+            keys,
+            options.allow_plaintext,
+        )?),
+        None => None,
+    };
     let mut c = open_write(location, &db, keys, options.allow_plaintext)?;
     let tx = c.transaction()?;
     ensure_group_time_table(&tx, &db)?;
     let chat = map_id(&tx, "Name2Id", "user_name", peer)?;
-    let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
-    let table = table_present(&tx, &table)?.then_some(table);
-    let mut rows = tx.prepare(
-        "SELECT create_time,initial_sort_seq,birth_time FROM MessageGroupTimeInfo \
-         WHERE chatname_id=?1 AND group_id=?2 ORDER BY rowid DESC",
-    )?;
-    let live = rows
-        .query_map(params![chat, group.id], |r| {
-            Ok((
-                r.get::<_, Option<i64>>(0)?,
-                r.get::<_, Option<i64>>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-            ))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?
-        .into_iter()
-        .find_map(|(create_time, initial, birth)| {
-            let create_time = create_time.filter(|t| *t >= 0)?;
-            let birth = birth?;
-            (birth.saturating_add(MEDIA_GROUP_TIME_SECONDS) >= now)
-                .then_some((create_time, initial.unwrap_or(0)))
-        });
-    drop(rows);
+    let table_name = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
+    let table = table_present(&tx, &table_name)?.then_some(table_name.as_str());
+    let legacy_table = match &legacy {
+        Some(conn) => table_present(conn, &table_name)?.then_some(table_name.as_str()),
+        None => None,
+    };
+    let live = live_group_time(&tx, chat, &group.id, now)?.or(match &legacy {
+        Some(conn) => live_group_time_for_peer(conn, peer, &group.id, now)?,
+        None => None,
+    });
     let placement = if let Some((create_time, initial)) = live {
         let base = if initial > 0 {
             initial / 1000 * 1000
@@ -395,29 +394,37 @@ pub fn apply_media_group_placement(
                 .ok_or(ProfileError::ResourceLimit)?
         };
         let end = second_end(base)?;
-        let previous = match &table {
-            Some(table) => tx.query_row(
-                &format!(
-                    "SELECT max(sort_seq) FROM {} WHERE sort_seq BETWEEN ?1 AND ?2",
-                    quote_identifier(table)
-                ),
-                params![base, end],
-                |r| r.get::<_, Option<i64>>(0),
-            )?,
+        let previous = max_sort_in_range(&tx, table, base, end)?.max(match &legacy {
+            Some(conn) => max_sort_in_range(conn, legacy_table, base, end)?,
             None => None,
-        };
+        });
         let next = previous.map_or(base, |previous| previous.saturating_add(1).min(end));
         GroupPlacement {
             create_time,
-            sort_seq: free_slot(&tx, table.as_deref(), base, next, end)?,
+            sort_seq: free_slot_across(
+                &tx,
+                table,
+                legacy.as_ref().zip(legacy_table),
+                base,
+                next,
+                end,
+            )?,
         }
     } else {
-        let second = first_member_second(&tx, table.as_deref(), created_at)?;
+        let second =
+            first_member_second(&tx, table, legacy.as_ref().zip(legacy_table), created_at)?;
         let base = second
             .checked_mul(1000)
             .ok_or(ProfileError::ResourceLimit)?;
         let end = second_end(base)?;
-        let sort_seq = free_slot(&tx, table.as_deref(), base, base, end)?;
+        let sort_seq = free_slot_across(
+            &tx,
+            table,
+            legacy.as_ref().zip(legacy_table),
+            base,
+            base,
+            end,
+        )?;
         tx.execute(
             "INSERT INTO MessageGroupTimeInfo(chatname_id,group_id,create_time,initial_sort_seq,birth_time) \
              VALUES(?1,?2,?3,?4,?5)",
@@ -432,6 +439,76 @@ pub fn apply_media_group_placement(
     Ok(placement)
 }
 
+fn live_group_time(
+    c: &Connection,
+    chat: i64,
+    group_id: &str,
+    now: i64,
+) -> Result<Option<(i64, i64)>> {
+    let mut rows = c.prepare(
+        "SELECT create_time,initial_sort_seq,birth_time FROM MessageGroupTimeInfo \
+         WHERE chatname_id=?1 AND group_id=?2 ORDER BY rowid DESC",
+    )?;
+    let live = rows
+        .query_map(params![chat, group_id], |r| {
+            Ok((
+                r.get::<_, Option<i64>>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?
+        .into_iter()
+        .find_map(|(create_time, initial, birth)| {
+            let create_time = create_time.filter(|t| *t >= 0)?;
+            let birth = birth?;
+            (birth.saturating_add(MEDIA_GROUP_TIME_SECONDS) >= now)
+                .then_some((create_time, initial.unwrap_or(0)))
+        });
+    Ok(live)
+}
+
+fn live_group_time_for_peer(
+    c: &Connection,
+    peer: &str,
+    group_id: &str,
+    now: i64,
+) -> Result<Option<(i64, i64)>> {
+    if !table_present(c, GROUP_TIME_TABLE)? {
+        return Ok(None);
+    }
+    let Some(chat): Option<i64> = c
+        .query_row(
+            "SELECT rowid FROM Name2Id WHERE user_name=?1",
+            [peer],
+            |r| r.get(0),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    live_group_time(c, chat, group_id, now)
+}
+
+fn max_sort_in_range(
+    c: &Connection,
+    table: Option<&str>,
+    base: i64,
+    end: i64,
+) -> Result<Option<i64>> {
+    let Some(table) = table else {
+        return Ok(None);
+    };
+    Ok(c.query_row(
+        &format!(
+            "SELECT max(sort_seq) FROM {} WHERE sort_seq BETWEEN ?1 AND ?2",
+            quote_identifier(table)
+        ),
+        params![base, end],
+        |r| r.get::<_, Option<i64>>(0),
+    )?)
+}
+
 fn second_end(base: i64) -> Result<i64> {
     if base < 0 {
         return Err(ProfileError::InvalidMetadata);
@@ -443,15 +520,26 @@ fn second_end(base: i64) -> Result<i64> {
 /// official client, when the chat already has a message in that second or up
 /// to two seconds later, the group starts in the second after the chat's
 /// newest message, so later messages can't land between its members.
-fn first_member_second(c: &Connection, table: Option<&str>, created_at: i64) -> Result<i64> {
-    let Some(table) = table else {
-        return Ok(created_at);
+fn first_member_second(
+    c: &Connection,
+    table: Option<&str>,
+    legacy: Option<(&Connection, &str)>,
+    created_at: i64,
+) -> Result<i64> {
+    let newest_in = |conn: &Connection, name: &str| -> Result<Option<i64>> {
+        Ok(conn.query_row(
+            &format!("SELECT max(sort_seq) FROM {}", quote_identifier(name)),
+            [],
+            |r| r.get(0),
+        )?)
     };
-    let newest: Option<i64> = c.query_row(
-        &format!("SELECT max(sort_seq) FROM {}", quote_identifier(table)),
-        [],
-        |r| r.get(0),
-    )?;
+    let mut newest = match table {
+        Some(name) => newest_in(c, name)?,
+        None => None,
+    };
+    if let Some((conn, name)) = legacy {
+        newest = newest.max(newest_in(conn, name)?);
+    }
     Ok(match newest {
         Some(newest)
             if newest / 1000 >= created_at && newest / 1000 - created_at <= SORT_FIX_SECONDS =>
@@ -465,21 +553,29 @@ fn first_member_second(c: &Connection, table: Option<&str>, created_at: i64) -> 
     })
 }
 
-/// The first sort sequence in `[from..=end]` that no row of the chat uses,
-/// falling back to `[base..from)` when `from..=end` is occupied (for instance
-/// when slot 999 is already taken). The profile writer refuses a duplicate sort
+/// The first sort sequence in `[from..=end]` that no row of the chat uses
+/// across the primary and any legacy shard, falling back to `[base..from)` when
+/// `from..=end` is occupied. The profile writer refuses a duplicate sort
 /// sequence.
-fn free_slot(c: &Connection, table: Option<&str>, base: i64, from: i64, end: i64) -> Result<i64> {
-    let Some(table) = table else {
-        return Ok(from);
-    };
-    let used = c
-        .prepare(&format!(
+fn free_slot_across(
+    c: &Connection,
+    table: Option<&str>,
+    legacy: Option<(&Connection, &str)>,
+    base: i64,
+    from: i64,
+    end: i64,
+) -> Result<i64> {
+    let mut used = BTreeSet::new();
+    for pair in table.map(|name| (c, name)).into_iter().chain(legacy) {
+        let (conn, name) = pair;
+        let mut statement = conn.prepare(&format!(
             "SELECT sort_seq FROM {} WHERE sort_seq BETWEEN ?1 AND ?2",
-            quote_identifier(table)
-        ))?
-        .query_map(params![base, end], |r| r.get::<_, i64>(0))?
-        .collect::<std::result::Result<BTreeSet<_>, _>>()?;
+            quote_identifier(name)
+        ))?;
+        for slot in statement.query_map(params![base, end], |r| r.get::<_, i64>(0))? {
+            used.insert(slot?);
+        }
+    }
     (from..=end)
         .chain(base..from)
         .find(|n| !used.contains(n))

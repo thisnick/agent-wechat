@@ -95,14 +95,15 @@ async function fixture(policy: "owner" | "safe-read-only" | "none" = "safe-read-
         finalizeInboundContext: (ctx: any) => ctx,
         dispatchReplyWithBufferedBlockDispatcher: async (params: any) => {
           state.dispatches.push(params);
-          params.replyOptions.onAgentRunStart();
+          assert.equal(params.replyOptions.onAgentRunStart, undefined);
+          params.replyOptions.onPreparedAgentRunStart?.({ runId: params.replyOptions.runId ?? "run", transcriptStart: null });
           await state.holdAgent;
           await params.dispatcherOptions.deliver({ text: "Synthetic spoken answer" }, { kind: "final" });
           params.replyOptions.onAgentRunTerminalOutcome("completed");
         },
       },
     },
-    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntry: () => undefined } },
+    agent: { session: { resolveStorePath: () => "/synthetic/store", getSessionEntryAsync: async () => undefined } },
   } as unknown as PluginRuntime;
   installCallConsultAuthority({ runtime, registerTrustedToolPolicy() {} } as unknown as OpenClawPluginApi);
   const prepared = await prepareOpenClawCallVoice(resolveWeChatCallsConfig({ voice: raw })!.voice!, cfg, runtime, {
