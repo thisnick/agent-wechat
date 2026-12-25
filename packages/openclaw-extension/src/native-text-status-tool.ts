@@ -155,7 +155,8 @@ export function createNativeTextStatusTools(
   const gate = createOwnerSessionGate(context, {
     sessions: dependencies.sessions,
     routing: dependencies.routing,
-    afterChangeHint: "Check the active status with action get before retrying; if retrying the same set, reuse its idempotencyKey.",
+    afterChangeHint:
+      "Check the active status with action get before retrying; reuse the previous idempotencyKey only for a timed-out set, or use a new key if set returned text_status_uncertain and get shows nothing is live.",
   });
   if (!gate) return [];
   const { accountId, guard, ownerSessionCurrent } = gate;
@@ -165,7 +166,7 @@ export function createNativeTextStatusTools(
       name: TOOL_NAME,
       label: "WeChat Text Status",
       description:
-        "View, set, clear, or list active icons for your own 24-hour WeChat personal text status. Optional and owner-only in a private owner session. Status reads are live from WeChat; an encrypted publish receipt is kept for 7 days to prevent duplicate posts. Setting a status requires an explicit visibility (everyone, only_me, visible_to, or hidden_from) and a fresh idempotencyKey for each new status; always tell the owner who can see the status. After an uncertain or timed-out set, check with action get before retrying. Clearing ends any active status and takes no key.",
+        "View, set, clear, or list active icons for your own 24-hour WeChat personal text status. Optional and owner-only in a private owner session. Status reads are live from WeChat; an encrypted publish receipt is kept for 7 days to prevent duplicate posts. Setting a status requires an explicit visibility (everyone, only_me, visible_to, or hidden_from) and a fresh idempotencyKey for each new status; always tell the owner who can see the status. After a timed-out or text_status_uncertain set, check with action get first; if set returned text_status_uncertain and get shows the status isn't live, use a new key. Clearing ends any active status and takes no key.",
       parameters: {
         type: "object",
         additionalProperties: false,
@@ -217,7 +218,7 @@ export function createNativeTextStatusTools(
             minLength: 1,
             maxLength: 200,
             description:
-              "Required non-blank ASCII key for set. Use a new key for each new status, including posting the same one again after it was cleared or expired; reuse a key only to retry the same set.",
+              "Required non-blank ASCII key for set. Use a new key for each new status, including posting the same one again after it was cleared or expired; reuse a key only when retrying a timed-out set, and if set returned text_status_uncertain and get shows the status isn't live, use a new key.",
           },
         },
       } as ChannelAgentTool["parameters"],
