@@ -233,6 +233,7 @@ pub(crate) fn validate_contact_rpc(request: &ContactRpc) -> Result<()> {
     let expected = match request.cgi {
         106 => "searchcontact",
         137 => "verifyuser",
+        359 => "clickcommand",
         3990 => "batchmodcontacttype",
         681 => "oplog",
         575 => "uploadcardimg",

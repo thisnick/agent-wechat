@@ -297,7 +297,7 @@ pub(crate) fn decode(r: &RawFields, column: &str, flag: &str, max: usize) -> Res
         }),
     }
 }
-fn name_map(c: &Connection) -> Result<BTreeMap<i64, String>> {
+pub(crate) fn name_map(c: &Connection) -> Result<BTreeMap<i64, String>> {
     let present: bool = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='Name2Id')",
         [],
@@ -1105,7 +1105,7 @@ impl ProfileReader {
     }
 
     /// Build a message from its row, its chat and the shard's sender names.
-    fn message_record(
+    pub(crate) fn message_record(
         &self,
         r: RawFields,
         id: &SourceMessageId,

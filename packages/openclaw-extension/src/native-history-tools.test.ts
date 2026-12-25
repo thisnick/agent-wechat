@@ -393,6 +393,7 @@ test("registration separates default current-thread tools from optional account-
     "wechat_contacts",
     "wechat_contact_request",
     "wechat_text_status",
+    "wechat_official_accounts",
   ]);
   for (const name of archiveNames) assert.equal(manifest.toolMetadata[name].optional, true);
   for (const tool of fixture().tools) {

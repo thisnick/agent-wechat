@@ -755,6 +755,7 @@ wx media-jobs retry <ID> | position 1, required | Job ID, starting with job_, pr
 wx media-jobs status | hidden alias | Alias of wx media-jobs get
 wx messages | - | Read or send messages and retrieve their attachments
 wx messages article | - | Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
+wx messages article --item | takes <ITEM>, default 0 | Zero-based article index within a multi-article Official Account push (0 is the cover article)
 wx messages article <ID> | position 1, required | Message ID from wx messages list (the id field)
 wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
 wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
@@ -983,6 +984,52 @@ wx moments unlike | - | Take your like of a post back
 wx moments unlike <ID> | position 1, required | Post ID from wx moments list
 wx moments unpin | - | Take the pin of one of your own posts away
 wx moments unpin <ID> | position 1, required | Post ID from wx moments list
+wx official-accounts | - | List followed Official Accounts, inspect or refresh profiles, and read their article feed
+wx official-accounts feed | - | Read saved Official Account article pushes in newest-first order, including every item in multi-article pushes
+wx official-accounts feed --account-id | takes <ACCOUNT_ID> | Show only pushes from this Official Account username
+wx official-accounts feed --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
+wx official-accounts feed --limit | takes <LIMIT> | Maximum number of pushes to return (1 to 200)
+wx official-accounts follow | - | Follow an Official Account by direct ID (gh_...) or by --target-ref from `search`
+wx official-accounts follow --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts follow --idempotency-key | takes <IDEMPOTENCY_KEY> | Stable idempotency key for this follow request. Generated automatically if omitted
+wx official-accounts follow --target-ref | takes <TARGET_REF> | Opaque targetRef returned by `wx official-accounts search`
+wx official-accounts follow --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts follow <ID> | position 1 | Direct Official Account username (for example gh_...). Omit when passing --target-ref
+wx official-accounts get | - | Show one followed Official Account's profile, flags and menu summary
+wx official-accounts get <ID> | position 1, required | Official Account username (for example gh_... or weixin)
+wx official-accounts list | - | List followed Official Accounts from the saved profile
+wx official-accounts list --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
+wx official-accounts list --kind | takes <KIND>, values subscription|service|other | Filter by Official Account category
+wx official-accounts list --limit | takes <LIMIT> | Maximum number of accounts to return (1 to 200)
+wx official-accounts list --q | takes <Q> | Filter by case-insensitive text matching name, alias, ID, intro or verification info
+wx official-accounts list --starred | switch | Show only starred Official Accounts
+wx official-accounts menu | - | Show an Official Account's custom menu, or click one of its menu buttons
+wx official-accounts menu <ID> | position 1, required | Official Account username to inspect
+wx official-accounts menu click | - | Click a custom menu button (`type: click`) on a followed Official Account
+wx official-accounts menu click --button-id | required, takes <BUTTON_ID> | Server-assigned button ID from `wx official-accounts menu <ID>`
+wx official-accounts menu click --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts menu click --idempotency-key | takes <IDEMPOTENCY_KEY> | Stable idempotency key for this click request. Generated automatically if omitted
+wx official-accounts menu click --key | required, takes <KEY> | Event key of the click button from `wx official-accounts menu <ID>`
+wx official-accounts menu click --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts menu click <ID> | position 1, required | Official Account username
+wx official-accounts notices | - | Read subscribe-message notification settings for a saved Official Account (read-only)
+wx official-accounts notices <ID> | position 1, required | Official Account username to query
+wx official-accounts refresh | - | Fetch the latest public attributes and menu metadata for one followed Official Account from WeChat
+wx official-accounts refresh <ID> | position 1, required | Official Account username (for example gh_... or weixin)
+wx official-accounts search | - | Search for an Official Account by exact public WeChat ID or alias
+wx official-accounts search <QUERY> | position 1, required | Exact public WeChat ID or alias to look up
+wx official-accounts star | - | Star a followed Official Account so it sorts at the top of the list
+wx official-accounts star --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts star --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts star <ID> | position 1, required | Official Account username to star
+wx official-accounts unfollow | - | Unfollow a saved Official Account while keeping local chat history
+wx official-accounts unfollow --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts unfollow --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts unfollow <ID> | position 1, required | Official Account username to unfollow
+wx official-accounts unstar | - | Remove the star from a followed Official Account
+wx official-accounts unstar --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts unstar --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts unstar <ID> | position 1, required | Official Account username to unstar
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

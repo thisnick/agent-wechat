@@ -28,6 +28,8 @@ mod inbound;
 mod media;
 #[path = "moments_engine.rs"]
 mod moments;
+#[path = "official_accounts_engine.rs"]
+mod official_accounts;
 #[path = "own_profile_engine.rs"]
 mod own_profile;
 #[path = "pat_engine.rs"]
@@ -214,6 +216,27 @@ impl Engine {
                 Ok(serde_json::to_value(own_profile::get_profile_raw(
                     &db,
                     &session.account,
+                )?)?)
+            }
+            Request::SyncOfficialAccountAttributes {
+                session,
+                username,
+                last_attr_version,
+            } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(official_accounts::sync_attributes(
+                    &username,
+                    &last_attr_version,
+                )?)?)
+            }
+            Request::OfficialAccountNotices {
+                session,
+                username,
+                action,
+            } => {
+                check_session(&db, &session)?;
+                Ok(serde_json::to_value(official_accounts::notices(
+                    &username, action,
                 )?)?)
             }
             Request::OwnProfileOplog { session, ops } => {
@@ -925,42 +948,13 @@ impl Engine {
                 tx.commit()?;
             }
             Control::SeedGroups { account, count } => {
-                ensure!((1..=200).contains(&count), "invalid_group_seed_count");
-                seed(&mut db, &account)?;
-                let tx = db.transaction()?;
-                let existing: u64 = tx.query_row(
-                    "SELECT COUNT(*) FROM groups WHERE account=?1",
-                    [&account],
-                    |r| r.get(0),
-                )?;
-                let members = serde_json::to_string(&["sim_mei", "sim_daniel"])?;
-                let mut rooms = Vec::with_capacity(count as usize);
-                for offset in 1..=u64::from(count) {
-                    let number = existing + offset;
-                    let room = format!("simseed_{number:04}@chatroom");
-                    let name = format!("Seeded group {number}");
-                    // Version 2 emits member (53) and detail (64) version signals so
-                    // the hub queues a background refresh after projecting the sync record.
-                    tx.execute(
-                        "INSERT INTO groups(account,room,name,members,version) VALUES(?1,?2,?3,?4,2)",
-                        params![account, room, name, members],
-                    )?;
-                    append(
-                        &tx,
-                        &account,
-                        &SyncCommand {
-                            id: 2,
-                            payload: groups::contact(&tx, &account, &room)?,
-                        },
-                    )?;
-                    rooms.push(room);
-                }
-                notify(&tx, &account, 1)?;
-                tx.commit()?;
-                return Ok(json!({"ok":true,"clock":clock(&db)?,"groups":rooms}));
+                return groups::seed_groups(&mut db, &account, count);
             }
             Control::SeedWecom { account } => {
                 return contacts::openim::seed_contact(&mut db, &account);
+            }
+            Control::SeedOfficialAccounts { account } => {
+                return official_accounts::seed_official_accounts(&mut db, &account);
             }
             Control::MetadataFault {
                 account,
@@ -1334,7 +1328,10 @@ fn group_envelope(
     Ok(format!("{sender}:\n"))
 }
 fn validate_destination(db: &Connection, account: &str, peer: &str) -> Result<()> {
-    if validate_peer(peer).is_ok() || contacts::openim::is_contact(db, account, peer)? {
+    if validate_peer(peer).is_ok()
+        || contacts::openim::is_contact(db, account, peer)?
+        || official_accounts::is_known(peer)
+    {
         return Ok(());
     }
     ensure!(

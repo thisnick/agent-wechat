@@ -201,6 +201,8 @@ export function seeder(stack, { templates } = {}) {
     },
     /** Moves the simulator clock, which stamps every message created afterwards. */
     advance: (seconds) => stack.control({ op: "advance", seconds }),
+    /** Seeds synthetic followed Official Accounts, multi-article pushes, and a template card. */
+    seedOfficialAccounts: (account = ACCOUNT) => stack.control({ op: "seed_official_accounts", account: account.id }),
     /**
      * Signs an account out on the hub only and keeps its saved sign-in, as
      * `wx auth logout --local` does. The next `auto` sign-in tries the saved one.

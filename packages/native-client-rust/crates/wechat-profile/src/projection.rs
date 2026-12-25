@@ -265,7 +265,7 @@ pub fn apply_contact_pin_patch(
     let session_tx = session.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let existing = contact_tx
         .query_row(
-            "SELECT id,flag,local_type,delete_flag,is_in_chat_room FROM contact WHERE username=?1",
+            "SELECT id,flag,local_type,delete_flag,is_in_chat_room,verify_flag FROM contact WHERE username=?1",
             [username],
             crate::reader::raw,
         )
@@ -281,6 +281,11 @@ pub fn apply_contact_pin_patch(
         crate::reader::thread_previews::joined_group(&fields, Some(flag))
     } else {
         crate::reader::thread_previews::ordinary_direct_chat(username, &fields, Some(flag))
+            || crate::reader::thread_previews::followed_official_account_chat(
+                username,
+                &fields,
+                Some(flag),
+            )
     };
     if !ordinary || !crate::reader::contact_not_deleted(&fields) {
         return Ok(None);
