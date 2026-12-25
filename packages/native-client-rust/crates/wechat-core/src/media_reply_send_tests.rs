@@ -1189,8 +1189,8 @@ async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
         .unwrap();
 
     // Suspend media workers so item 0 is not created yet when the original is recalled,
-    // and force item 0's first two transport route lookups to fail retryably before upload: the
-    // batch sends it again once by itself.
+    // and force item 0's first three transport route lookups to fail retryably before upload: the
+    // batch retries it automatically twice before ending partial for manual retry.
     core.store
         .put_runtime("one", "desired", b"disconnected")
         .unwrap();
@@ -1228,7 +1228,7 @@ async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
         .await
         .unwrap();
     recall_message(&core, PEER, QUOTED_SERVER_ID);
-    upstream.failing_routes.store(2, Ordering::SeqCst);
+    upstream.failing_routes.store(3, Ordering::SeqCst);
     core.store
         .put_runtime("one", "desired", b"connected")
         .unwrap();

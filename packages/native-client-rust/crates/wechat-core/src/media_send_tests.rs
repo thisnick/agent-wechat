@@ -46,9 +46,17 @@ pub(in crate::media) struct HeldCdn {
     released: (Mutex<bool>, Condvar),
     /// The bytes every upload reads back as and every download returns.
     stored: Vec<u8>,
-    uploads: AtomicUsize,
+    pub(in crate::media) uploads: AtomicUsize,
     /// How many sends still find the CDN unreachable before they upload anything.
     pub(in crate::media) unreachable: AtomicUsize,
+    /// How many CDN readback downloads still fail with `transport_unavailable`.
+    pub(in crate::media) failing_downloads: AtomicUsize,
+    /// How many CDN uploads still fail with `transport_unavailable`.
+    pub(in crate::media) failing_uploads: AtomicUsize,
+    /// How many message submissions still fail with `transport_unavailable`.
+    pub(in crate::media) failing_submits: AtomicUsize,
+    /// Total calls to `submit_media`, including failed ones.
+    pub(in crate::media) submit_calls: AtomicUsize,
     downloads: AtomicUsize,
     /// Downloads written to a sink as they arrive.
     streams: AtomicUsize,
@@ -130,6 +138,14 @@ impl MediaTransport for HeldTransport {
     ) -> Result<DownloadedMedia> {
         self.0.downloads.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Readback, "download")?;
+        let ok = self
+            .0
+            .failing_downloads
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         Ok(self.0.downloaded(descriptor))
     }
     fn download_to(
@@ -141,6 +157,14 @@ impl MediaTransport for HeldTransport {
         self.0.downloads.fetch_add(1, Ordering::SeqCst);
         self.0.streams.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Readback, "download_to")?;
+        let ok = self
+            .0
+            .failing_downloads
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         let (bytes, receipt) = self.0.downloaded(descriptor).into_parts();
         std::io::Write::write_all(sink, &bytes)?;
         Ok(receipt)
@@ -152,6 +176,14 @@ impl MediaTransport for HeldTransport {
     ) -> Result<UploadedMedia> {
         self.0.uploads.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Upload, "upload")?;
+        let ok = self
+            .0
+            .failing_uploads
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         Ok(self.0.uploaded(MediaQuality::File, "file"))
     }
     fn upload_image(
@@ -161,6 +193,14 @@ impl MediaTransport for HeldTransport {
     ) -> Result<UploadedImage> {
         self.0.uploads.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Upload, "upload_image")?;
+        let ok = self
+            .0
+            .failing_uploads
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         Ok(UploadedImage {
             original: Some(self.0.uploaded(MediaQuality::Original, "original")),
             standard: self.0.uploaded(MediaQuality::Standard, "standard"),
@@ -174,6 +214,14 @@ impl MediaTransport for HeldTransport {
     ) -> Result<UploadedImage> {
         self.0.uploads.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Upload, "upload_image")?;
+        let ok = self
+            .0
+            .failing_uploads
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         Ok(UploadedImage {
             original: None,
             standard: self.0.uploaded(MediaQuality::Standard, "standard"),
@@ -187,6 +235,14 @@ impl MediaTransport for HeldTransport {
     ) -> Result<UploadedVideo> {
         self.0.uploads.fetch_add(1, Ordering::SeqCst);
         self.0.transfer(Hold::Upload, "upload_video")?;
+        let ok = self
+            .0
+            .failing_uploads
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         Ok(UploadedVideo {
             video: self.0.uploaded(MediaQuality::Video, "video"),
             thumbnail: self.0.uploaded(MediaQuality::Thumbnail, "video-thumbnail"),
@@ -237,6 +293,14 @@ impl Upstream for Arc<HeldCdn> {
         state: &mut wechat_protocol::AccountState,
         submission: MediaSubmission<'_>,
     ) -> Result<MediaSendResult> {
+        self.submit_calls.fetch_add(1, Ordering::SeqCst);
+        let ok = self
+            .failing_submits
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(ok, codes::TRANSPORT_UNAVAILABLE);
         self.submitted.lock().unwrap().push(state.cookie.clone());
         self.sent
             .lock()
@@ -289,6 +353,10 @@ pub(in crate::media) fn connected(
         stored,
         uploads: AtomicUsize::new(0),
         unreachable: AtomicUsize::new(0),
+        failing_downloads: AtomicUsize::new(0),
+        failing_uploads: AtomicUsize::new(0),
+        failing_submits: AtomicUsize::new(0),
+        submit_calls: AtomicUsize::new(0),
         downloads: AtomicUsize::new(0),
         streams: AtomicUsize::new(0),
         submitted: Mutex::new(vec![]),

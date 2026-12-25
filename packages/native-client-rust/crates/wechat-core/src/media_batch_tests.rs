@@ -214,7 +214,9 @@ async fn an_item_dropped_before_its_upload_is_sent_again_in_its_place() {
         .unwrap();
     let job = ended(&core, &job.id).await;
     assert_eq!(job.state, "accepted");
-    assert_eq!(child(&core, &job.id, 0).attempts, 2);
+    let item0 = child(&core, &job.id, 0);
+    assert_eq!(item0.attempts, 1);
+    assert_eq!(item0.automatic_retries(), 1);
     // Each image arrives once, in order and in the same set.
     let sent: Vec<_> = cdn
         .sent
@@ -236,7 +238,7 @@ async fn an_item_dropped_before_its_upload_is_sent_again_in_its_place() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_item_still_unreachable_fails_and_can_be_retried_by_hand() {
     let (_dir, core, cdn, _) = connected(None, png(2));
-    cdn.unreachable.store(2, Ordering::SeqCst);
+    cdn.unreachable.store(3, Ordering::SeqCst);
     let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
     let job = core
         .send_media_batch("one", "gone", batch(items, true))
@@ -248,10 +250,13 @@ async fn an_item_still_unreachable_fails_and_can_be_retried_by_hand() {
     use MediaBatchItemState::{Accepted, Failed};
     let states: Vec<_> = result(&job).items.iter().map(|item| item.state).collect();
     assert_eq!(states, vec![Failed, Accepted, Accepted]);
-    assert_eq!(child(&core, &job.id, 0).attempts, 2);
+    let item0 = child(&core, &job.id, 0);
+    assert_eq!(item0.attempts, 1);
+    assert_eq!(item0.automatic_retries(), 2);
     core.retry_media_job("one", &job.id).unwrap();
     let job = ended(&core, &job.id).await;
     assert_eq!(job.state, "accepted");
+    assert_eq!(child(&core, &job.id, 0).attempts, 2);
     assert_eq!(submissions(&cdn), 3);
 }
 

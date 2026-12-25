@@ -1,5 +1,6 @@
 ---
 "@agent-wechat/cli": patch
+"@agent-wechat/desktop": patch
 ---
 
-When several images and videos are sent together, an item that the connection dropped before its upload began is now sent again once, in its place, so a short network fault no longer leaves a gap in a set. An item whose outcome is unknown is still never sent again.
+When several images and videos are sent together, an item whose connection drops before WeChat could have accepted the message (before upload or during post-upload readback) is now retried automatically in place up to two times with exponential backoff (2 s, then 8 s), preserving set order without consuming manual retry attempts. Shutdown, disconnect, or network suspension during the wait pauses the batch so it resumes cleanly, and cancelling stops the wait. An item whose outcome is unknown still ends `needs_review` and is never retried automatically.
