@@ -237,6 +237,12 @@ pub enum Request {
         username: String,
         last_attr_version: Vec<u8>,
     },
+    /// Query read-only subscribe-message settings for an Official Account (`subscribemsg`, CGI 2920).
+    OfficialAccountNotices {
+        session: Session,
+        username: String,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+    },
 }
 impl Request {
     /// The request's `op` tag, for counting what the hub asked for.
@@ -287,6 +293,7 @@ impl Request {
             Self::SyncTypingTickets { .. } => "sync_typing_tickets",
             Self::SendTyping { .. } => "send_typing",
             Self::SyncOfficialAccountAttributes { .. } => "sync_official_account_attributes",
+            Self::OfficialAccountNotices { .. } => "official_account_notices",
         }
     }
 }

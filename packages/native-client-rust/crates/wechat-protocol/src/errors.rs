@@ -89,7 +89,7 @@ pub enum Service {
     MiniProgramPackage,
     /// Own 24-hour text status service (`modtextstatus`, icon catalog, self history, clear).
     TextStatus,
-    /// Official Accounts service (`bizattrsync`).
+    /// Official Accounts service (`bizattrsync`, `clickcommand`, `subscribemsg`).
     Biz,
 }
 

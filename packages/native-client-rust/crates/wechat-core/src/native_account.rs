@@ -558,6 +558,10 @@ impl crate::upstream::Upstream for BoundUpstream {
         username: &str,
         last_attr_version: &[u8]
     ) -> wechat_protocol::official_accounts::BizAttrSyncReply => sync_official_account_attributes);
+    forward!(official_account_notices(
+        username: &str,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction
+    ) -> wechat_protocol::official_accounts::SubscribeMsgReply => official_account_notices);
     forward!(receive_red_packet(
         red_packet: &wechat_protocol::red_packets::RedPacketRef
     ) -> wechat_protocol::red_packets::RedPacketReceiveReply => receive_red_packet);

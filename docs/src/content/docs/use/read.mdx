@@ -143,7 +143,7 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 
 ## Read and manage Official Accounts
 
-Browse followed Official Accounts, search by exact public WeChat ID, follow or unfollow accounts, star them, refresh their public profile and menu metadata from WeChat, and read their saved multi-article pushes in one feed. Followed Official Accounts also support `wx chats pin` and `wx chats mute`.
+Browse followed Official Accounts, search by exact public WeChat ID, follow or unfollow accounts, star them, inspect or click custom menu buttons, read subscribe-message notification settings, refresh public profile metadata from WeChat, and read saved multi-article pushes in one feed. Followed Official Accounts also support `wx chats pin` and `wx chats mute`.
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -166,6 +166,9 @@ wx official-accounts follow gh_example
 wx official-accounts star gh_example
 wx official-accounts unstar gh_example
 wx official-accounts unfollow gh_example
+wx official-accounts menu gh_example
+wx official-accounts menu click gh_example --button-id 10 --key k_help
+wx official-accounts notices gh_example
 wx chats pin gh_example
 wx chats mute gh_example
 ```
@@ -187,9 +190,14 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json
   -d '{"starred":true}' "$WX/accounts/$ACCOUNT/official-accounts/gh_example/star"
 curl -X DELETE -H "Authorization: Bearer $TOKEN" \
   "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/menu"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: click-1" \
+  -H "Content-Type: application/json" -d '{"buttonId":10,"key":"k_help"}' \
+  "$WX/accounts/$ACCOUNT/official-accounts/gh_example/menu-clicks"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/notices"
 ```
 
-Read and search routes need `read` scope; follow, unfollow and star need `admin` scope. Following requires an `Idempotency-Key` header and accepts either an opaque `targetRef` returned by `search` or a direct `gh_` `id`. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
+Read, search, menu and notices routes need `read` scope; clicking a menu button needs `send` scope and an `Idempotency-Key`; follow, unfollow and star need `admin` scope. Following requires an `Idempotency-Key` header and accepts either an opaque `targetRef` returned by `search` or a direct `gh_` `id`. Notification settings (`notices`) are read-only. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
 
 </TabItem>
 </Tabs>

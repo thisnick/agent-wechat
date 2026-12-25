@@ -125,6 +125,44 @@ pub(crate) enum OfficialAccountsCommand {
         #[arg(long)]
         detach: bool,
     },
+    /// Show an Official Account's custom menu, or click one of its menu buttons.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+    Menu {
+        #[command(subcommand)]
+        command: Option<OfficialAccountMenuCommand>,
+        /// Official Account username to inspect.
+        #[arg(required = true)]
+        id: Option<String>,
+    },
+    /// Read subscribe-message notification settings for a saved Official Account (read-only).
+    Notices {
+        /// Official Account username to query.
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum OfficialAccountMenuCommand {
+    /// Click a custom menu button (`type: click`) on a followed Official Account.
+    Click {
+        /// Official Account username.
+        id: String,
+        /// Server-assigned button ID from `wx official-accounts menu <ID>`.
+        #[arg(long = "button-id")]
+        button_id: u32,
+        /// Event key of the click button from `wx official-accounts menu <ID>`.
+        #[arg(long)]
+        key: String,
+        /// Stable idempotency key for this click request. Generated automatically if omitted.
+        #[arg(long = "idempotency-key")]
+        idempotency_key: Option<String>,
+        /// Seconds to wait for the operation to finish (0 returns immediately).
+        #[arg(long, default_value_t = 30)]
+        wait: u64,
+        /// Return the queued operation immediately without waiting.
+        #[arg(long)]
+        detach: bool,
+    },
 }
 
 pub(crate) async fn run(r: &Remote, command: OfficialAccountsCommand) -> Result<Value> {
@@ -240,5 +278,86 @@ pub(crate) async fn run(r: &Remote, command: OfficialAccountsCommand) -> Result<
                 .await?;
             wait_operation(r, op, if detach { 0 } else { wait }).await
         }
+        OfficialAccountsCommand::Menu { command, id } => match command {
+            Some(OfficialAccountMenuCommand::Click {
+                id,
+                button_id,
+                key,
+                idempotency_key,
+                wait,
+                detach,
+            }) => {
+                let idem = idempotency_key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let op = r
+                    .request(
+                        reqwest::Method::POST,
+                        &r.path(&format!("official-accounts/{}/menu-clicks", encode(&id)))?,
+                        Some(json!({ "buttonId": button_id, "key": key })),
+                        Some(&idem),
+                    )
+                    .await?;
+                wait_operation(r, op, if detach { 0 } else { wait }).await
+            }
+            None => {
+                let id = id.unwrap_or_default();
+                r.get(&r.path(&format!("official-accounts/{}/menu", encode(&id)))?)
+                    .await
+            }
+        },
+        OfficialAccountsCommand::Notices { id } => {
+            r.get(&r.path(&format!("official-accounts/{}/notices", encode(&id)))?)
+                .await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::{CommandFactory, Parser};
+
+    #[test]
+    fn official_accounts_cli_parses_menu_read_and_click() {
+        Cli::command().debug_assert();
+
+        let read_cli = Cli::try_parse_from(["wx", "official-accounts", "menu", "gh_demo"]).unwrap();
+        match read_cli.command {
+            Command::OfficialAccounts {
+                command: OfficialAccountsCommand::Menu { command: None, id },
+            } => assert_eq!(id.as_deref(), Some("gh_demo")),
+            _ => panic!("expected menu read command"),
+        }
+
+        let click_cli = Cli::try_parse_from([
+            "wx",
+            "official-accounts",
+            "menu",
+            "click",
+            "gh_demo",
+            "--button-id",
+            "42",
+            "--key",
+            "rselfmenu_0_1",
+        ])
+        .unwrap();
+        match click_cli.command {
+            Command::OfficialAccounts {
+                command:
+                    OfficialAccountsCommand::Menu {
+                        command:
+                            Some(OfficialAccountMenuCommand::Click {
+                                id, button_id, key, ..
+                            }),
+                        id: None,
+                    },
+            } => {
+                assert_eq!(id, "gh_demo");
+                assert_eq!(button_id, 42);
+                assert_eq!(key, "rselfmenu_0_1");
+            }
+            _ => panic!("expected menu click command"),
+        }
+
+        assert!(Cli::try_parse_from(["wx", "official-accounts", "menu"]).is_err());
     }
 }

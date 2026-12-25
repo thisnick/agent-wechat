@@ -5,7 +5,8 @@ use super::*;
 use crate::http_route_types::{Body as Payload, Idempotency, Route, Scope};
 use wechat_core::{
     FollowOfficialAccountRequest, OfficialAccount, OfficialAccountFeed, OfficialAccountFeedQuery,
-    OfficialAccountList, OfficialAccountSearchRequest, OfficialAccountSearchResult,
+    OfficialAccountList, OfficialAccountMenu, OfficialAccountMenuClickRequest,
+    OfficialAccountNotices, OfficialAccountSearchRequest, OfficialAccountSearchResult,
     OfficialAccountStarRequest, OfficialAccountsQuery,
 };
 
@@ -25,6 +26,15 @@ pub(super) fn routes() -> Router<App> {
         .api_route(
             "/v1/accounts/{a}/official-accounts/{id}/star",
             axum::routing::put(set_star),
+        )
+        .api_route("/v1/accounts/{a}/official-accounts/{id}/menu", get(menu))
+        .api_route(
+            "/v1/accounts/{a}/official-accounts/{id}/menu-clicks",
+            post(click_menu),
+        )
+        .api_route(
+            "/v1/accounts/{a}/official-accounts/{id}/notices",
+            get(notices),
         )
 }
 
@@ -151,9 +161,54 @@ pub(crate) const ROUTES: &[Route] = &[
         ],
         summary: "Star or unstar a followed Official Account.",
     },
+    Route {
+        method: "GET",
+        path: "/v1/accounts/{a}/official-accounts/{id}/menu",
+        id: "officialAccountMenu",
+        tag: "official-accounts",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Payload::None,
+        query: Payload::None,
+        response: Payload::Type("OfficialAccountMenu"),
+        status: 200,
+        sdk: &[("response", "OfficialAccountMenu")],
+        summary: "Read the parsed custom menu tree for one saved Official Account from the profile.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/official-accounts/{id}/menu-clicks",
+        id: "clickOfficialAccountMenu",
+        tag: "official-accounts",
+        scope: Scope::One("send"),
+        idempotency: Idempotency::Required,
+        request: Payload::Type("OfficialAccountMenuClickRequest"),
+        query: Payload::None,
+        response: Payload::Type("NativeOperation"),
+        status: 202,
+        sdk: &[
+            ("request", "OfficialAccountMenuClickRequest"),
+            ("response", "NativeOperation"),
+        ],
+        summary: "Trigger one custom menu click button on a followed Official Account.",
+    },
+    Route {
+        method: "GET",
+        path: "/v1/accounts/{a}/official-accounts/{id}/notices",
+        id: "officialAccountNotices",
+        tag: "official-accounts",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Payload::None,
+        query: Payload::None,
+        response: Payload::Type("OfficialAccountNotices"),
+        status: 200,
+        sdk: &[("response", "OfficialAccountNotices")],
+        summary: "Read subscribe-message notification settings for one saved Official Account from WeChat (read-only).",
+    },
 ];
 
-pub(crate) fn declarations() -> [String; 14] {
+pub(crate) fn declarations() -> [String; 18] {
     use ts_rs::TS;
     [
         wechat_core::OfficialAccountKind::decl(),
@@ -170,6 +225,10 @@ pub(crate) fn declarations() -> [String; 14] {
         OfficialAccountSearchResult::decl(),
         FollowOfficialAccountRequest::decl(),
         OfficialAccountStarRequest::decl(),
+        OfficialAccountMenu::decl(),
+        OfficialAccountMenuClickRequest::decl(),
+        wechat_core::OfficialAccountNoticeTemplate::decl(),
+        OfficialAccountNotices::decl(),
     ]
 }
 
@@ -285,6 +344,50 @@ async fn set_star(
     crate::contact_requests::accepted(op)
 }
 
+async fn menu(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<OfficialAccountMenu>> {
+    c.require(Some(&a), "read")?;
+    let account = a.clone();
+    Ok(Json(
+        app.core
+            .read(&a, move |core| core.official_account_menu(&account, &id))
+            .await?,
+    ))
+}
+
+async fn click_menu(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<OfficialAccountMenuClickRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    c.require(Some(&a), "send")?;
+    let key = idempotency_key(&headers)?;
+    let op = app
+        .core
+        .click_official_account_menu(&a, &id, input, key)
+        .await?;
+    crate::contact_requests::accepted(op)
+}
+
+pub(crate) fn is_menu_click_operation(op: &wechat_store::Operation) -> bool {
+    op.kind == "contact_mutation"
+        && op.result["action"].as_str() == Some("click_official_account_menu")
+}
+
+async fn notices(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<Json<OfficialAccountNotices>> {
+    c.require(Some(&a), "read")?;
+    Ok(Json(app.core.official_account_notices(&a, &id).await?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +416,21 @@ mod tests {
                     key: "Signature".into(),
                     value: "Updated summary".into(),
                 }],
+            })
+        }
+        fn official_account_notices(
+            &self,
+            _state: &mut AccountState,
+            _username: &str,
+            _action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+        ) -> Result<wechat_protocol::official_accounts::SubscribeMsgReply> {
+            Ok(wechat_protocol::official_accounts::SubscribeMsgReply {
+                is_open: true,
+                wording: Some("Allow notices".into()),
+                account_name: Some("Demo OA".into()),
+                account_icon_url: None,
+                notify_switch_status: Some(1),
+                items: Vec::new(),
             })
         }
         fn lookup_contacts_raw(
@@ -367,6 +485,7 @@ mod tests {
                     ])
                 }
                 137 => p::message(&[p::bytes(1, &p::int32(1, 0)), p::bytes(2, b"gh_lookup")]),
+                359 => p::message(&[p::bytes(1, &p::int32(1, 0))]),
                 681 => p::message(&[
                     p::int32(1, 0),
                     p::bytes(
@@ -474,7 +593,7 @@ mod tests {
             child_type: 0,
             brand_flag: 0,
             home_url: String::new(),
-            external_info: r#"{"ServiceType":0}"#.into(),
+            external_info: r#"{"ServiceType":0,"MMBizMenu":{"button_list":[{"id":"10","name":"Help","type":1,"key":"k_help"}]}}"#.into(),
             brand_info: String::new(),
             brand_icon_url: String::new(),
             brand_list: String::new(),
@@ -644,5 +763,139 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::ACCEPTED, "{unfollowed}");
+    }
+
+    #[tokio::test]
+    async fn official_account_menu_and_notices_routes_enforce_scope_and_idempotency() {
+        let (_dir, app) = oa_test_router();
+        let (status, issued) = send_json(
+            &app,
+            OWNER,
+            "POST",
+            "/v1/tokens",
+            None,
+            Some(serde_json::json!({
+                "name": "readonly-oa-menus",
+                "scopes": ["read"],
+                "accounts": ["one"]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{issued}");
+        let read_token = issued["token"].as_str().unwrap().to_owned();
+
+        // GET /menu and GET /notices succeed with read scope.
+        let (status, menu) = send_json(
+            &app,
+            &read_token,
+            "GET",
+            "/v1/accounts/one/official-accounts/gh_demo/menu",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{menu}");
+        assert_eq!(menu["accountId"], "gh_demo");
+
+        let (status, notices) = send_json(
+            &app,
+            &read_token,
+            "GET",
+            "/v1/accounts/one/official-accounts/gh_demo/notices",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{notices}");
+        assert_eq!(notices["isOpen"], true);
+        assert_eq!(notices["wording"], "Allow notices");
+
+        // POST /menu-clicks requires send scope and Idempotency-Key.
+        let (status, _) = send_json(
+            &app,
+            &read_token,
+            "POST",
+            "/v1/accounts/one/official-accounts/gh_demo/menu-clicks",
+            Some("click-forbidden"),
+            Some(serde_json::json!({ "buttonId": 10, "key": "k_help" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, issued_send) = send_json(
+            &app,
+            OWNER,
+            "POST",
+            "/v1/tokens",
+            None,
+            Some(serde_json::json!({
+                "name": "send-only-oa-menus",
+                "scopes": ["send"],
+                "accounts": ["one"]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{issued_send}");
+        let send_token = issued_send["token"].as_str().unwrap().to_owned();
+
+        let (status, _) = send_json(
+            &app,
+            &send_token,
+            "POST",
+            "/v1/accounts/one/official-accounts/gh_demo/menu-clicks",
+            None,
+            Some(serde_json::json!({ "buttonId": 10, "key": "k_help" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, clicked) = send_json(
+            &app,
+            &send_token,
+            "POST",
+            "/v1/accounts/one/official-accounts/gh_demo/menu-clicks",
+            Some("click-ok-1"),
+            Some(serde_json::json!({ "buttonId": 10, "key": "k_help" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{clicked}");
+        assert_eq!(clicked["kind"], "contact_mutation");
+        let click_op_id = clicked["id"].as_str().unwrap();
+
+        // A send-scoped (non-admin) token can poll the menu-click operation...
+        let (status, polled) = send_json(
+            &app,
+            &send_token,
+            "GET",
+            &format!("/v1/accounts/one/account-operations/{click_op_id}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{polled}");
+        assert_eq!(polled["id"], click_op_id);
+
+        // ...but still gets 403 on other contact_mutation operations (such as star).
+        let (status, star_op) = send_json(
+            &app,
+            OWNER,
+            "PUT",
+            "/v1/accounts/one/official-accounts/gh_demo/star",
+            None,
+            Some(serde_json::json!({ "starred": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{star_op}");
+        let star_op_id = star_op["id"].as_str().unwrap();
+        let (status, _) = send_json(
+            &app,
+            &send_token,
+            "GET",
+            &format!("/v1/accounts/one/account-operations/{star_op_id}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 }

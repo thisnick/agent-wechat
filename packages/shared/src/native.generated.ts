@@ -7029,6 +7029,86 @@ export type OfficialAccountStarRequest = {
  * True to star the Official Account; false to remove the star.
  */
 starred: boolean, };
+export type OfficialAccountMenu = {
+/**
+ * WeChat username of the Official Account.
+ */
+accountId: string,
+/**
+ * Display name of the Official Account.
+ */
+displayName: string,
+/**
+ * True when the saved metadata advertises at least one custom menu button.
+ */
+hasMenu: boolean,
+/**
+ * Top-level custom menu buttons (and their nested child items).
+ */
+buttons: Array<OfficialAccountMenuItem>,
+/**
+ * Last attribute sync version stored in `biz_info.sync_version`, when present.
+ */
+syncVersion?: string, };
+export type OfficialAccountMenuClickRequest = {
+/**
+ * Server-assigned button identifier from `GET /official-accounts/{id}/menu`.
+ */
+buttonId: number,
+/**
+ * Event key of the `click` button from `GET /official-accounts/{id}/menu`.
+ */
+key: string, };
+export type OfficialAccountNoticeTemplate = {
+/**
+ * Server-assigned template identifier.
+ */
+templateId: string,
+/**
+ * Human-readable template title.
+ */
+title: string,
+/**
+ * Raw setting status code reported by WeChat.
+ */
+settingStatus: number,
+/**
+ * True when notifications for this template are enabled.
+ */
+isOpen: boolean,
+/**
+ * True when this template is banned.
+ */
+isBan: boolean, };
+export type OfficialAccountNotices = {
+/**
+ * WeChat username of the Official Account.
+ */
+accountId: string,
+/**
+ * Master subscribe-message open state reported by WeChat (`field 11 != 0`).
+ */
+isOpen: boolean,
+/**
+ * Localized wording returned by WeChat, when present.
+ */
+wording?: string,
+/**
+ * Official Account display name returned by WeChat, when present.
+ */
+accountName?: string,
+/**
+ * Official Account icon URL returned by WeChat, when present.
+ */
+accountIconUrl?: string,
+/**
+ * Raw notify switch status code reported by WeChat, when present.
+ */
+notifySwitchStatus?: number,
+/**
+ * Authorized subscribe-message templates for this account.
+ */
+items: Array<OfficialAccountNoticeTemplate>, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";

@@ -455,3 +455,68 @@ pub(super) fn sync_attributes(
         ))),
     }
 }
+
+/// Handle CGI 359 (`clickcommand`): verify a followed synthetic OA and `#bizmenu#`
+/// click payload, return `BaseResponse.Ret = 0`, and queue a synthetic auto-reply text.
+pub(super) fn click_menu(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Vec<u8>> {
+    ensure!(p::scalar(fields, 2)? == 1, "invalid_menu_click_type");
+    let info = std::str::from_utf8(p::data(fields, 3)?)?;
+    ensure!(
+        info.starts_with("#bizmenu#<info>") && info.ends_with("</info>"),
+        "invalid_menu_click_info"
+    );
+    let username = std::str::from_utf8(p::data(fields, 4)?)?;
+    let Some(oa) = lookup_oa(username) else {
+        return p::message(&[p::bytes(1, &p::int32(1, -1))]);
+    };
+    let (followed, _) = oa_state(db, account, oa)?;
+    if !followed {
+        return p::message(&[p::bytes(1, &p::int32(1, -1))]);
+    }
+    let self_user = super::own(account);
+    let reply_text = format!(
+        "{} auto-reply: received menu click ({}).",
+        oa.nickname,
+        info.trim_start_matches("#bizmenu#")
+    );
+    let now = super::clock(db)?;
+    let (_, cmd) = super::store_message(
+        db,
+        account,
+        1,
+        oa.id,
+        &self_user,
+        (reply_text.as_bytes(), ""),
+        now.saturating_add(1),
+    )?;
+    super::append(db, account, &cmd)?;
+    super::notify(db, account, 1)?;
+    p::message(&[p::bytes(1, &p::int32(1, 0))])
+}
+
+/// Synthetic read-only `subscribemsg` reply (CGI 2920) for simulator tests.
+pub(super) fn notices(
+    username: &str,
+    _action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+) -> Result<wechat_protocol::official_accounts::SubscribeMsgReply> {
+    let Some(oa) = lookup_oa(username) else {
+        return Err(anyhow::Error::new(wechat_protocol::ServiceRejected::new(
+            wechat_protocol::Service::Biz,
+            -1,
+        )));
+    };
+    Ok(wechat_protocol::official_accounts::SubscribeMsgReply {
+        is_open: true,
+        wording: Some("Receive service notifications from this Official Account.".into()),
+        account_name: Some(oa.nickname.into()),
+        account_icon_url: Some(format!("agentwechat-simulator://avatar/{}", oa.id)),
+        notify_switch_status: Some(1),
+        items: vec![wechat_protocol::official_accounts::SubscribeMsgItem {
+            template_id: format!("tpl_{}", oa.alias),
+            title: format!("{} alerts", oa.nickname),
+            setting_status: 1,
+            is_open: true,
+            is_ban: false,
+        }],
+    })
+}

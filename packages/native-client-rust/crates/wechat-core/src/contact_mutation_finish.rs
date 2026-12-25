@@ -52,7 +52,12 @@ impl Core {
         };
         // A label edit's projection is already set from what it changed.
         if !super::label_edits::label_edit(&attempt.action) {
-            op.result["profileProjection"] = json!(if awaits_contact_sync {
+            op.result["profileProjection"] = json!(if matches!(
+                attempt.action,
+                ContactMutation::ClickOfficialAccountMenu { .. }
+            ) {
+                "not_applicable"
+            } else if awaits_contact_sync {
                 AWAITING_CONTACT_SYNC
             } else if awaits_remark_refresh {
                 "awaiting_contact_refresh"
@@ -134,6 +139,28 @@ impl Core {
                     true
                 } else {
                     false
+                }
+            } else if matches!(
+                attempt.action,
+                ContactMutation::ClickOfficialAccountMenu { .. }
+            ) && rpc.cgi == wechat_protocol::official_accounts::CLICK_COMMAND_CGI
+            {
+                match wechat_protocol::official_accounts::decode_click_official_account_menu(raw) {
+                    Ok(()) => {
+                        op.result["serviceCode"] = json!(0);
+                        true
+                    }
+                    Err(error) => {
+                        if let Some(rejected) = wechat_protocol::ServiceRejected::find(&error) {
+                            op.result["serviceCode"] = json!(rejected.code);
+                            if rejected.is_session_rejected() {
+                                op.result["code"] = json!("auth_required");
+                            }
+                            false
+                        } else {
+                            return Err(error.context(codes::CONTACT_REPLY_UNVERIFIED));
+                        }
+                    }
                 }
             } else {
                 let code =
@@ -325,6 +352,16 @@ impl Core {
                 ensure!(applied.is_some(), codes::OFFICIAL_ACCOUNT_NOT_FOUND);
                 self.invalidate_profile_reader(account);
             }
+            ContactMutation::ClickOfficialAccountMenu {
+                username,
+                button_id,
+                key,
+            } => {
+                op.result["accountId"] = json!(username);
+                op.result["peerId"] = json!(username);
+                op.result["buttonId"] = json!(button_id);
+                op.result["key"] = json!(key);
+            }
         }
         Ok(())
     }
@@ -474,11 +511,16 @@ impl Core {
                 };
                 self.store.append_event_once(account, &key, &event)?;
             }
-            // Saving the fetched label list announces `contacts.labels.updated`.
+            // Saving the fetched label list announces `contacts.labels.updated`;
+            // Official Account menu clicks announce completion via `operation.updated`.
             ContactMutation::CreateLabel { .. }
             | ContactMutation::RenameLabel { .. }
-            | ContactMutation::DeleteLabel { .. } => {}
-            _ => {
+            | ContactMutation::DeleteLabel { .. }
+            | ContactMutation::ClickOfficialAccountMenu { .. } => {}
+            ContactMutation::SendRequest { .. }
+            | ContactMutation::AcceptRequest { .. }
+            | ContactMutation::DeleteRequest { .. }
+            | ContactMutation::RemoveContact { .. } => {
                 let event = crate::FriendRequestUpdatedEvent {
                     action,
                     contact_id: Some(text("peerId")),

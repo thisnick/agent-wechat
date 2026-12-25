@@ -123,6 +123,15 @@ pub enum ContactMutation {
         /// Desired starred state.
         starred: bool,
     },
+    /// Trigger one custom menu click button on a followed Official Account (`clickcommand`, CGI 359).
+    ClickOfficialAccountMenu {
+        /// Exact followed Official Account username.
+        username: String,
+        /// Server-assigned button ID.
+        button_id: u32,
+        /// Menu event key.
+        key: String,
+    },
 }
 impl ContactMutation {
     pub(super) fn name(&self) -> &'static str {
@@ -140,6 +149,7 @@ impl ContactMutation {
             Self::SetLabels { .. } => "set_labels",
             Self::FollowOfficialAccount { .. } => "follow_official_account",
             Self::SetOfficialAccountStar { .. } => "star_official_account",
+            Self::ClickOfficialAccountMenu { .. } => "click_official_account_menu",
             // The thread routes' action names, so their clients see the
             // same operation for a WeCom chat as for any other chat.
             Self::SetContactFlag { flag, .. } => match flag {
@@ -485,6 +495,13 @@ impl Core {
             ContactMutation::SetOfficialAccountStar { username, starred } => {
                 self.official_account_star_rpc(account, username, *starred)?
             }
+            ContactMutation::ClickOfficialAccountMenu {
+                username,
+                button_id,
+                key,
+            } => Some(
+                self.official_account_menu_click_rpc(account, username, *button_id, key, state)?,
+            ),
         };
         Ok((rpc, target))
     }

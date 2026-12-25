@@ -157,6 +157,10 @@ const wechat_protocol::msg_translate::TEXT_LANG_DETECT_CGI | u16 | CGI number of
 const wechat_protocol::msg_translate::TEXT_LANG_DETECT_PATH | &str | Path of `textlangdetect`.
 const wechat_protocol::music_card::SUBTYPE_MUSIC | u32 | App message subtype of a song card (`49/3`).
 const wechat_protocol::music_card::SUBTYPE_MUSIC_VIDEO | u32 | App message subtype of a music-video card (`49/76`).
+const wechat_protocol::official_accounts::CLICK_COMMAND_CGI | u16 | CGI number for Official Account custom menu clicks (`clickcommand`).
+const wechat_protocol::official_accounts::CLICK_COMMAND_PATH | &str | Short-link path for Official Account custom menu clicks (`clickcommand`).
+const wechat_protocol::official_accounts::SUBSCRIBE_MSG_CGI | u16 | CGI number for Official Account subscribe-message queries (`subscribemsg`).
+const wechat_protocol::official_accounts::SUBSCRIBE_MSG_PATH | &str | Short-link path for Official Account subscribe-message queries (`subscribemsg`).
 const wechat_protocol::openim::ACCEPT_CGI | (u16, &str) | CGI and path of accepting an incoming WeCom request.
 const wechat_protocol::openim::ADD_CGI | (u16, &str) | CGI and path of the direct add.
 const wechat_protocol::openim::CHATROOM_CONTACT_CGI | (u16, &str) | CGI and path of the WeCom group lookup that command 404 asks for.
@@ -311,6 +315,7 @@ enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a pho
 enum wechat_protocol::moments::SnsUploadKind | #[non_exhaustive] enum | Whether an upload is a photo or a video.
 enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
 enum wechat_protocol::official_accounts::FollowOfficialAccountTarget | enum | Resolved target for following an Official Account via CGI 137 (`verifyuser`, `OpCode = 1`).
+enum wechat_protocol::official_accounts::SubscribeMsgReadAction | enum | Read-only `actionType` values used by the Linux client for `subscribemsg` (CGI 2920).
 enum wechat_protocol::openim::ContactSyncScene | enum | Why a ReliableSync request is sent, for the contact drain (CGI 8674) and WeCom contact sync (CGI 15031); each maps to the scene Linux sends.
 enum wechat_protocol::openim::OpenImAddOutcome | enum | What an accepted CGI 667 reply means.
 enum wechat_protocol::openim::OpenImCommand | enum | One decoded WeCom sync command.
@@ -1922,6 +1927,17 @@ field wechat_protocol::official_accounts::OfficialAccountSearchMatch::ticket | a
 field wechat_protocol::official_accounts::OfficialAccountSearchMatch::username | alloc::string::String | Opaque search target identity (`v3_…@stranger`) used for follow submission.
 field wechat_protocol::official_accounts::OfficialAccountSearchMatch::verify_flag | u32 | Verification bitmask (`VerifyFlag`; bit `8` marks an Official Account).
 field wechat_protocol::official_accounts::OfficialAccountSearchMatch::verify_info | core::option::Option<alloc::string::String> | Verification description (`VerifyInfo`) when returned.
+field wechat_protocol::official_accounts::SubscribeMsgItem::is_ban | bool | True when this template is banned (`field 9 != 0`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::is_open | bool | True when notifications for this template are enabled (`field 8 != 0`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::setting_status | u32 | Raw server setting status code (`field 6`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::template_id | alloc::string::String | Server-assigned template identifier (`field 1`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::title | alloc::string::String | Human-readable template title (`field 4`).
+field wechat_protocol::official_accounts::SubscribeMsgReply::account_icon_url | core::option::Option<alloc::string::String> | Official Account icon URL returned in the reply (`field 5`), when present.
+field wechat_protocol::official_accounts::SubscribeMsgReply::account_name | core::option::Option<alloc::string::String> | Official Account display name returned in the reply (`field 4`), when present.
+field wechat_protocol::official_accounts::SubscribeMsgReply::is_open | bool | Master subscribe-message open state from wire field 11 (`f11 != 0`).
+field wechat_protocol::official_accounts::SubscribeMsgReply::items | alloc::vec::Vec<wechat_protocol::official_accounts::menus::SubscribeMsgItem> | Authorized subscribe-message templates for this account (`repeated field 2`).
+field wechat_protocol::official_accounts::SubscribeMsgReply::notify_switch_status | core::option::Option<u32> | Raw notify switch status (`field 22`), when present.
+field wechat_protocol::official_accounts::SubscribeMsgReply::wording | core::option::Option<alloc::string::String> | Localized wording returned by WeChat (`field 3`), when present.
 field wechat_protocol::openim::OpenImAccountTypeResource::id | alloc::string::String | Field 1: account type ID, such as `wework`.
 field wechat_protocol::openim::OpenImAccountTypeResource::raw | alloc::vec::Vec<u8> | The message as received.
 field wechat_protocol::openim::OpenImAccountTypeResource::urls | alloc::vec::Vec<wechat_protocol::openim::resource::OpenImResourceEntry> | Field 3: URLs.
@@ -2421,6 +2437,7 @@ fn wechat_protocol::AsyncAccountRequest::channels_page | async fn(&mut self, pos
 fn wechat_protocol::AsyncAccountRequest::channels_ticket | async fn(&mut self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::check_voice_trans | async fn(&mut self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio.
 fn wechat_protocol::AsyncAccountRequest::clear_text_status | async fn(&mut self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967).
+fn wechat_protocol::AsyncAccountRequest::click_official_account_menu | async fn(&mut self, username: &str, button_id: u32, key: &str) -> anyhow::Result<()> | Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::AsyncAccountRequest::contact_rpc_raw | async fn(&mut self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return protected authenticated contact reply bytes before interpretation.
 fn wechat_protocol::AsyncAccountRequest::create_message_reminder | async fn(&mut self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message and return its ID.
 fn wechat_protocol::AsyncAccountRequest::custom_stickers_raw | async fn(&mut self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention.
@@ -2478,6 +2495,7 @@ fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut s
 fn wechat_protocol::AsyncAccountRequest::notify_moment_notices_read | async fn(&mut self, request: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices were read.
 fn wechat_protocol::AsyncAccountRequest::notify_read_session | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the server a conversation was read.
 fn wechat_protocol::AsyncAccountRequest::notify_session_mark | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that a conversation was marked unread or read.
+fn wechat_protocol::AsyncAccountRequest::official_account_notices | async fn(&mut self, username: &str, action: wechat_protocol::official_accounts::menus::SubscribeMsgReadAction) -> anyhow::Result<wechat_protocol::official_accounts::menus::SubscribeMsgReply> | Query read-only subscribe-message notification settings for an Official Account (`subscribemsg`, CGI 2920).
 fn wechat_protocol::AsyncAccountRequest::open_red_packet | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`). Never resend it after an error.
 fn wechat_protocol::AsyncAccountRequest::own_profile_oplog_raw | async fn(&mut self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one or more self-profile oplog mutations (`oplog`, CGI 681) as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::own_profile_raw | async fn(&mut self) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch the logged-in account's own profile (`getprofile`, CGI 302) as raw reply bytes.
@@ -2575,6 +2593,7 @@ fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::check_voice_trans | async fn(&self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio (`checkvoicetrans`).
 fn wechat_protocol::NativeClient::clear_text_status | async fn(&self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967, `scene = 1`).
+fn wechat_protocol::NativeClient::click_official_account_menu | async fn(&self, username: &str, button_id: u32, key: &str) -> anyhow::Result<()> | Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::create_message_reminder | async fn(&self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message (`setmsgremind`) and return its ID. Each call creates another reminder.
@@ -2637,6 +2656,7 @@ fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &s
 fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::notify_session_mark | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices that a conversation was marked unread, or read without naming a message. Sent once; the server does not echo the mark back to this session, so the caller records it locally.
+fn wechat_protocol::NativeClient::official_account_notices | async fn(&self, username: &str, action: wechat_protocol::official_accounts::menus::SubscribeMsgReadAction) -> anyhow::Result<wechat_protocol::official_accounts::menus::SubscribeMsgReply> | Query read-only subscribe-message notification settings for an Official Account (`subscribemsg`, CGI 2920).
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::open_red_packet | async fn(&self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`, CGI 1685). This claims money and carries no client request ID: after any error the outcome is uncertain. Never resend automatically; call [`Self::receive_red_packet`] instead.
 fn wechat_protocol::NativeClient::own_profile | async fn(&self) -> anyhow::Result<wechat_protocol::own_profile::OwnProfile> | Fetch and decode the logged-in account's personal profile (CGI 302).
@@ -3398,8 +3418,13 @@ fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat
 fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
 fn wechat_protocol::official_accounts::BizAttrSyncReply::get | fn(&self, name: &str) -> core::option::Option<&str> | Look up the first attribute with the exact key `name`.
+fn wechat_protocol::official_accounts::SubscribeMsgReadAction::as_u32 | const fn(self) -> u32 | Wire integer value encoded into `SubscribeMsgReq` field 3.
+fn wechat_protocol::official_accounts::click_official_account_menu_request | fn(state: &wechat_protocol::client::AccountState, biz_username: &str, button_id: u32, key: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an Official Account custom menu click RPC (`clickcommand`, CGI 359).
+fn wechat_protocol::official_accounts::decode_click_official_account_menu | fn(reply: &[u8]) -> anyhow::Result<()> | Decode a `ClickCommandResponse` (CGI 359), validating `BaseResponse.Ret` against the `Service::Biz` boundary (preserving session rejection on `-13`) and mapping malformed wire bytes to [`super::BizReplyInvalid`].
 fn wechat_protocol::official_accounts::decode_follow_official_account | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::FollowOfficialAccountReply> | Decode a `verifyuser` reply for following an Official Account, preserving the server-returned canonical username (field 2) when present.
+fn wechat_protocol::official_accounts::decode_official_account_notices_reply | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::menus::SubscribeMsgReply> | Decode a read-only `SubscribeMsgResp` (CGI 2920) reply.
 fn wechat_protocol::official_accounts::decode_official_account_search | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::OfficialAccountSearchMatch> | Decode an Official Account `searchcontact` reply.
+fn wechat_protocol::official_accounts::encode_official_account_notices_request | fn(state: &wechat_protocol::client::AccountState, biz_username: &str, action: wechat_protocol::official_accounts::menus::SubscribeMsgReadAction) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a read-only `SubscribeMsgReq` (CGI 2920) body for one Official Account.
 fn wechat_protocol::official_accounts::follow_official_account_request | fn(state: &wechat_protocol::client::AccountState, target: &wechat_protocol::official_accounts::FollowOfficialAccountTarget) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an Official Account follow request (CGI 137 `/cgi-bin/micromsg-bin/verifyuser`, `OpCode = 1`).
 fn wechat_protocol::official_accounts::search_official_account_request | fn(state: &wechat_protocol::client::AccountState, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an exact-ID Official Account discovery request (CGI 106 `/cgi-bin/micromsg-bin/searchcontact`).
 fn wechat_protocol::openim::ContactSyncScene::wire | fn(self) -> u64 | The request's scene number.
@@ -3926,6 +3951,9 @@ impl core::clone::Clone for wechat_protocol::official_accounts::BizReplyInvalid 
 impl core::clone::Clone for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
 impl core::clone::Clone for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
 impl core::clone::Clone for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::clone::Clone for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4257,6 +4285,9 @@ impl core::cmp::Eq for wechat_protocol::official_accounts::BizReplyInvalid | imp
 impl core::cmp::Eq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
 impl core::cmp::Eq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
 impl core::cmp::Eq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4566,6 +4597,9 @@ impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizReplyInvali
 impl core::cmp::PartialEq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
 impl core::cmp::PartialEq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4721,6 +4755,9 @@ impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::default::Default for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::default::Default for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::default::Default for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserImgSync | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserInfoSync | impl | -
@@ -5005,6 +5042,9 @@ impl core::fmt::Debug for wechat_protocol::official_accounts::BizReplyInvalid | 
 impl core::fmt::Debug for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
 impl core::fmt::Debug for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
 impl core::fmt::Debug for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5226,6 +5266,7 @@ impl core::marker::Copy for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsUploadKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::marker::Copy for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::marker::Copy for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
 impl core::marker::Copy for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImAddOutcome | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -5465,6 +5506,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::B
 impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5716,6 +5760,9 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::Bi
 impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::SubscribeMsgItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::SubscribeMsgReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::ContactSyncScene | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAccountTypeResource | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAddOutcome | impl<'de> | -
@@ -5928,6 +5975,9 @@ impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrS
 impl serde_core::ser::Serialize for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::ContactSyncScene | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -6049,7 +6099,7 @@ mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated 
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); pinning one of its posts (CGI 11969 `mmsnsstickyontop`) and reading a person's pinned posts (CGI 7678 `mmsnstoplist`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::msg_translate | - | Message translation and language detection wire codecs: - `gettranstext` (CGI 631): batch text translation. - `textlangdetect` (CGI 15957, `/cgi-bin/spr-bin/textlangdetect`): language detection.
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
-mod wechat_protocol::official_accounts | - | Official Accounts protocol operations (`bizattrsync`).
+mod wechat_protocol::official_accounts | - | Official Accounts protocol operations (`bizattrsync`, exact-ID discovery, follow, custom menu clicks, and read-only subscribe-message queries).
 mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and removal (CGI 806).
 mod wechat_protocol::own_profile | - | Personal profile wire codecs for the logged-in account:
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
@@ -6365,6 +6415,8 @@ struct wechat_protocol::official_accounts::BizAttrSyncReply | struct { public fi
 struct wechat_protocol::official_accounts::BizReplyInvalid | struct unit | WeChat's reply about an Official Account could not be decoded.
 struct wechat_protocol::official_accounts::FollowOfficialAccountReply | struct { public fields } | Decoded reply to a `verifyuser` Official Account follow request.
 struct wechat_protocol::official_accounts::OfficialAccountSearchMatch | struct { public fields } | Public profile and private verification handle returned by Official Account search (CGI 106).
+struct wechat_protocol::official_accounts::SubscribeMsgItem | struct { public fields } | One subscribe-message notification template returned by `subscribemsg` (CGI 2920).
+struct wechat_protocol::official_accounts::SubscribeMsgReply | struct { public fields } | Decoded read-only reply from `subscribemsg` (CGI 2920).
 struct wechat_protocol::openim::OpenImAccountTypeResource | struct { public fields } | Reply field 3 (`AcctTypeResource`).
 struct wechat_protocol::openim::OpenImAppResource | struct { public fields } | Reply field 2 (`AppIdResource`).
 struct wechat_protocol::openim::OpenImChatroomRecord | struct { public fields } | The fields of one `OpenIMChatRoomContact` that Linux writes to the group's `contact` row. The other fields (2, 4, 5, 7, 11, and data fields 1, 4 and 8 to 11) are not used.
@@ -6522,7 +6574,7 @@ variant wechat_protocol::Service::AccountAuthentication | - | Credential exchang
 variant wechat_protocol::Service::AppAttachment | - | Application attachment chunk download.
 variant wechat_protocol::Service::AutomaticAuthentication | - | Session renewal with saved credentials.
 variant wechat_protocol::Service::Avatar | - | Avatar lookup.
-variant wechat_protocol::Service::Biz | - | Official Accounts service (`bizattrsync`).
+variant wechat_protocol::Service::Biz | - | Official Accounts service (`bizattrsync`, `clickcommand`, `subscribemsg`).
 variant wechat_protocol::Service::CdnBootstrap | - | CDN credential bootstrap.
 variant wechat_protocol::Service::CdnDownload | - | CDN download.
 variant wechat_protocol::Service::CdnUpload | - | CDN upload.
@@ -6817,6 +6869,9 @@ variant wechat_protocol::moments::UserPageStatus::Limited | - | The album ends: 
 variant wechat_protocol::moments::UserPageStatus::More | - | More posts may follow: code 0 with posts, or 2002.
 variant wechat_protocol::official_accounts::FollowOfficialAccountTarget::DirectId | { public fields } | Follow a known Official Account username directly (`Scene = 33`, no ticket).
 variant wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch | { public fields } | Follow an account found via `searchcontact` (`Scene = 3`, ticket in `VerifyUser.3`).
+variant wechat_protocol::official_accounts::SubscribeMsgReadAction::BatchSync | = 5 | Batch-sync query for subscribe-message settings (`actionType = 5`).
+variant wechat_protocol::official_accounts::SubscribeMsgReadAction::Settings | = 2 | Query one Official Account's subscribe-message settings (`actionType = 2`).
+variant wechat_protocol::official_accounts::SubscribeMsgReadAction::UiList | = 3 | Query the UI list representation for one Official Account (`actionType = 3`).
 variant wechat_protocol::openim::ContactSyncScene::AutoAuth | - | The sync after automatic authentication (scene 1).
 variant wechat_protocol::openim::ContactSyncScene::Continuation | - | The next page while a continue flag is set (scene 4).
 variant wechat_protocol::openim::ContactSyncScene::Login | - | The sync after login (scene 7).
