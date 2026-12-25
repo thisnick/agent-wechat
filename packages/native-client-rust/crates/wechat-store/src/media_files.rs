@@ -41,12 +41,7 @@ pub(crate) fn write_with(
     directory: &Path,
     fill: impl FnOnce(&mut fs::File) -> Result<()>,
 ) -> Result<String> {
-    // Payloads are re-creatable and only this account reads them, so an
-    // existing directory the system left world-readable is tightened rather
-    // than refused. Refusing here surfaced as an instant HTTP 500 at offset 0
-    // of every multipart write until the tree was chmodded by hand. Security
-    // critical roots keep the strict `private_dir` behaviour.
-    wechat_platform::adopt_private_dir(directory)?;
+    adopt(directory)?;
     let stem = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("{stem}{SUFFIX}");
     let temporary = directory.join(format!("{TEMPORARY}{stem}"));
@@ -211,4 +206,61 @@ mod tests {
             0
         );
     }
+    #[test]
+    #[cfg(unix)]
+    fn a_public_payload_directory_is_tightened_instead_of_refused() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("agent").join("media");
+        fs::create_dir_all(&directory).unwrap();
+        // An older build or the system can leave the payload directory with
+        // group or other access. Writing must take it over, not fail: refusing
+        // it surfaced as an instant 500 at offset 0 of every multipart write.
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        let name = write(&directory, b"sealed").unwrap();
+        assert_eq!(read(&directory, &name).unwrap(), b"sealed");
+        assert_eq!(
+            fs::symlink_metadata(&directory).unwrap().mode() & 0o777,
+            0o700
+        );
+    }
+    #[test]
+    #[cfg(unix)]
+    fn a_payload_directory_that_is_a_symlink_is_still_refused() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let directory = temp.path().join("media");
+        symlink(&outside, &directory).unwrap();
+        assert!(write(&directory, b"sealed").is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
 }
+/// Make the payload directory exist and be private.
+///
+/// `private_dir` refuses a directory that already exists with group or other
+/// access, and that refusal must stay: it is what protects the store root and
+/// the control databases. Payload files are re-creatable and only this account
+/// reads them, so a directory an older build or the system left public is
+/// tightened here instead. Refusing it surfaced as an instant HTTP 500 at
+/// offset 0 of every multipart write until someone chmodded the tree by hand.
+fn adopt(directory: &Path) -> Result<()> {
+    match wechat_platform::private_dir(directory) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            // Take over only an existing directory this user owns. A link, a
+            // missing path or another owner's directory keeps the original
+            // refusal instead of being rewritten.
+            let takeable = wechat_platform::owned_path(directory).unwrap_or(false)
+                && directory.is_dir();
+            if !takeable {
+                return Err(error.into());
+            }
+            wechat_platform::protect_path(directory, true)?;
+            wechat_platform::private_dir(directory)?;
+            Ok(())
+        }
+    }
+}
+
