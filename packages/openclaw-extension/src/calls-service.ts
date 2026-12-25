@@ -235,8 +235,12 @@ export class NativeCallService {
     if (!this.config || !this.account.enabled || this.stopped || this.state !== "disabled") return;
     this.state = "starting";
     try {
-      this.prepared = await bounded((this.dependencies.prepareVoice ?? prepareOpenClawCallVoice)(this.config, this.cfg, this.runtime), 10000);
+      const prepared = await bounded(
+        (this.dependencies.prepareVoice ?? prepareOpenClawCallVoice)(this.config, this.cfg, this.runtime, { signal: this.lifetime.signal }),
+        10000,
+      );
       if (this.stopped) return;
+      this.prepared = prepared;
       this.client = await this.openClient();
       if (this.stopped) {
         this.client.close();

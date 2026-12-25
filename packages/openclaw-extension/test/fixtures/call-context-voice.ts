@@ -58,7 +58,7 @@ export async function validateCallContextVoice(runtime: PluginRuntime, cfg: Open
       voice: { enabled: true, agentId: "main", realtime: { provider: "openai", agentContext: { enabled: true } }, toolPolicy: "none" },
     })!.voice!;
     const prepared = await prepareOpenClawCallVoice(config, cfg, runtime, {
-      voiceSdk: { ...sdk, resolveConfiguredRealtimeVoiceProvider: () => ({ provider, providerConfig: {}, capabilities }) },
+      voiceSdk: { ...sdk, resolveConfiguredRealtimeVoiceProviderAsync: async () => ({ provider, providerConfig: {}, capabilities }) },
       audioSdk,
     });
     const snapshot: CallContextSnapshot = {

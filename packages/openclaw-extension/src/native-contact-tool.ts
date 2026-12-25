@@ -4,8 +4,11 @@ import { ensureNativeHost } from "./native-host.ts";
 import { resolveWeChatToolAccount } from "./account-routing.ts";
 import { nativeConfigurationKey } from "./native-secrets.ts";
 const names = ["wechat_contacts", "wechat_contact_request"];
-type SessionReader = Pick<PluginRuntime["agent"]["session"], "resolveStorePath"> &
-  Partial<Pick<PluginRuntime["agent"]["session"], "getSessionEntry" | "getSessionEntryAsync">>;
+type SessionEntryReadAsync = PluginRuntime["agent"]["session"]["getSessionEntryAsync"];
+type SessionReader = Pick<PluginRuntime["agent"]["session"], "resolveStorePath"> & {
+  getSessionEntry?: (...args: Parameters<SessionEntryReadAsync>) => Awaited<ReturnType<SessionEntryReadAsync>>;
+  getSessionEntryAsync?: SessionEntryReadAsync;
+};
 type RouteResolver = Pick<PluginRuntime["channel"]["routing"], "resolveAgentRoute">;
 type StoredSession = Awaited<ReturnType<PluginRuntime["agent"]["session"]["getSessionEntryAsync"]>>;
 const PER_PERSON_DM_SCOPES = new Set(["per-peer", "per-channel-peer", "per-account-channel-peer"]);

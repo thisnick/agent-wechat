@@ -57,7 +57,7 @@
     "style/useTemplate": 37,
     "suspicious/noAssignInExpressions": 4,
     "suspicious/noConfusingVoidType": 1,
-    "suspicious/noExplicitAny": 590,
+    "suspicious/noExplicitAny": 586,
     "suspicious/noImplicitAnyLet": 9,
     "suspicious/noTemplateCurlyInString": 1,
     "suspicious/noThenProperty": 1
