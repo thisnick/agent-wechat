@@ -74,6 +74,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
   const [state, setState] = useState<InternalMomentsListState>(EMPTY_LIST);
   const generation = useRef(0);
   const pinnedGeneration = useRef(0);
+  const pinnedInFlightRef = useRef<{ refresh: boolean } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const pinnedController = useRef<AbortController | null>(null);
   const moreController = useRef<AbortController | null>(null);
@@ -94,6 +95,54 @@ export function useMomentsList(connection: Connection, account: string, author?:
 
   const itemsRef = useRef<Moment[]>([]);
   itemsRef.current = display.items;
+  const pinnedIdsRef = useRef<Set<string>>(new Set());
+  pinnedIdsRef.current = new Set(display.pinned.map((post) => post.id));
+
+  const loadPinned = useCallback(
+    (gen: number, refresh: boolean): void => {
+      if (!author) return;
+      const pinnedGen = ++pinnedGeneration.current;
+      pinnedController.current?.abort();
+      const pinnedAbort = new AbortController();
+      pinnedController.current = pinnedAbort;
+      pinnedInFlightRef.current = { refresh };
+      void connection.session.client
+        .moments(
+          account,
+          {
+            author,
+            pinned: true,
+            ...(refresh ? { refresh: true } : {}),
+          },
+          pinnedAbort.signal,
+        )
+        .then((pinnedPage) => {
+          if (gen !== generation.current || pinnedGen !== pinnedGeneration.current || pinnedAbort.signal.aborted) return;
+          const pinnedIds = new Set(pinnedPage.items.map((post) => post.id));
+          const pinnedById = new Map(pinnedPage.items.map((post) => [post.id, post.pinned ? post : { ...post, pinned: true }]));
+          const authoritative = !pinnedPage.next;
+          setState((prev) => ({
+            ...prev,
+            datedItems: prev.datedItems.map((post) => {
+              const fresh = pinnedById.get(post.id);
+              if (fresh) return fresh;
+              return authoritative && post.pinned && !pinnedIds.has(post.id) ? { ...post, pinned: false } : post;
+            }),
+            pinnedItems: [...pinnedById.values()],
+            pinnedAuthoritative: authoritative,
+          }));
+        })
+        .catch(() => {
+          // Best-effort pinned fetch: keep any prior pinned posts on refresh and let the album work normally.
+        })
+        .finally(() => {
+          if (pinnedGen === pinnedGeneration.current) {
+            pinnedInFlightRef.current = null;
+          }
+        });
+    },
+    [connection, account, author],
+  );
 
   const loadFirst = useCallback(
     async (refresh: boolean): Promise<boolean> => {
@@ -116,43 +165,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
       }));
 
       // Run the album's live pinned query independently so page 1 never blocks on it.
-      let pinnedSettled = false;
-      if (author) {
-        const pinnedGen = ++pinnedGeneration.current;
-        pinnedController.current?.abort();
-        const pinnedAbort = new AbortController();
-        pinnedController.current = pinnedAbort;
-        void connection.session.client
-          .moments(
-            account,
-            {
-              author,
-              pinned: true,
-              ...(refresh ? { refresh: true } : {}),
-            },
-            pinnedAbort.signal,
-          )
-          .then((pinnedPage) => {
-            if (gen !== generation.current || pinnedGen !== pinnedGeneration.current || pinnedAbort.signal.aborted) return;
-            pinnedSettled = true;
-            const pinnedIds = new Set(pinnedPage.items.map((post) => post.id));
-            const pinnedById = new Map(pinnedPage.items.map((post) => [post.id, post.pinned ? post : { ...post, pinned: true }]));
-            const authoritative = !pinnedPage.next;
-            setState((prev) => ({
-              ...prev,
-              datedItems: prev.datedItems.map((post) => {
-                const fresh = pinnedById.get(post.id);
-                if (fresh) return fresh;
-                return authoritative && post.pinned && !pinnedIds.has(post.id) ? { ...post, pinned: false } : post;
-              }),
-              pinnedItems: [...pinnedById.values()],
-              pinnedAuthoritative: authoritative,
-            }));
-          })
-          .catch(() => {
-            // Best-effort pinned fetch: keep any prior pinned posts on refresh and let the album work normally.
-          });
-      }
+      if (author) loadPinned(gen, refresh);
 
       try {
         const page = await connection.session.client.moments(
@@ -170,22 +183,28 @@ export function useMomentsList(connection: Connection, account: string, author?:
             refresh && prev.datedItems.length > 0
               ? mergeRefreshedPage(prev.datedItems, page.items, (post) => post.id, prev.next, page.next)
               : { items: page.items, next: page.next };
-          // Keep previously known pinned posts intact across refresh (even when older than page 1
-          // or if ?pinned=true fails), refreshing their fields when page 1 returned a newer copy.
-          let nextPinned: Moment[] = [];
+          // Decide each post by the newest answer about it: page 1 is the newest answer for posts it contains
+          // (dropping a post whose fresh copy says pinned: false, adding fresh pinned: true), while keeping
+          // older pinned posts that page 1 does not contain.
+          const nextPinned: Moment[] = [];
           if (author) {
             const seenPinned = new Set<string>();
-            nextPinned = prev.pinnedItems.map((post) => {
-              seenPinned.add(post.id);
+            for (const post of prev.pinnedItems) {
               const fresh = freshById.get(post.id);
-              return fresh ? (fresh.pinned ? fresh : { ...fresh, pinned: true }) : post;
-            });
-            if (!pinnedSettled) {
-              for (const fresh of page.items) {
-                if (fresh.pinned && !seenPinned.has(fresh.id)) {
+              if (fresh) {
+                if (fresh.pinned) {
                   seenPinned.add(fresh.id);
                   nextPinned.push(fresh);
                 }
+              } else {
+                seenPinned.add(post.id);
+                nextPinned.push(post);
+              }
+            }
+            for (const fresh of page.items) {
+              if (fresh.pinned && !seenPinned.has(fresh.id)) {
+                seenPinned.add(fresh.id);
+                nextPinned.push(fresh);
               }
             }
           }
@@ -217,7 +236,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
         if (gen === generation.current) refreshingRef.current = false;
       }
     },
-    [connection, account, author],
+    [connection, account, author, loadPinned],
   );
 
   useEffect(() => {
@@ -226,6 +245,7 @@ export function useMomentsList(connection: Connection, account: string, author?:
     return () => {
       generation.current += 1;
       pinnedGeneration.current += 1;
+      pinnedInFlightRef.current = null;
       controller.current?.abort();
       pinnedController.current?.abort();
       moreController.current?.abort();
@@ -275,14 +295,15 @@ export function useMomentsList(connection: Connection, account: string, author?:
 
   const updatePost = useCallback(
     (updated: Moment) => {
+      const wasPinnedInRef = pinnedIdsRef.current.has(updated.id);
+      const pinChanged = Boolean(author) && wasPinnedInRef !== Boolean(updated.pinned);
+      if (pinChanged) {
+        if (updated.pinned) pinnedIdsRef.current.add(updated.id);
+        else pinnedIdsRef.current.delete(updated.id);
+      }
       setState((prev) => {
         const hadInDated = prev.datedItems.some((item) => item.id === updated.id);
         const wasPinned = prev.pinnedItems.some((item) => item.id === updated.id);
-        const pinChanged = Boolean(author) && wasPinned !== Boolean(updated.pinned);
-        if (pinChanged) {
-          pinnedGeneration.current += 1;
-          pinnedController.current?.abort();
-        }
         let datedItems = hadInDated ? prev.datedItems.map((item) => (item.id === updated.id ? updated : item)) : prev.datedItems;
         // If an older pinned-only post is unpinned after all pages have been loaded, place it back chronologically.
         if (author && !hadInDated && !updated.pinned && !prev.next) {
@@ -302,22 +323,29 @@ export function useMomentsList(connection: Connection, account: string, author?:
           pinnedItems,
         };
       });
+      // If a pin/unpin aborted an unfinished ?pinned=true read, restart it now that the local change settled
+      // so older pinned posts beyond page 1 are still discovered.
+      if (pinChanged && pinnedInFlightRef.current) {
+        loadPinned(generation.current, pinnedInFlightRef.current.refresh);
+      }
     },
-    [author],
+    [author, loadPinned],
   );
 
   const removePost = useCallback(
     (postId: string) => {
       connection.momentMedia.evictPost(account, postId);
-      pinnedGeneration.current += 1;
-      pinnedController.current?.abort();
+      pinnedIdsRef.current.delete(postId);
       setState((prev) => ({
         ...prev,
         datedItems: prev.datedItems.filter((item) => item.id !== postId),
         pinnedItems: prev.pinnedItems.filter((item) => item.id !== postId),
       }));
+      if (author && pinnedInFlightRef.current) {
+        loadPinned(generation.current, pinnedInFlightRef.current.refresh);
+      }
     },
-    [connection, account],
+    [connection, account, author, loadPinned],
   );
 
   const refreshPost = useCallback(

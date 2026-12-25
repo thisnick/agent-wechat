@@ -470,42 +470,114 @@ test("useMomentsList refresh preserves old pinned posts on pinned failure, picks
   assert.equal(hook.current().next, "cursor-p1", "pagination cursor below loaded pages must stay intact");
 });
 
-test("useMomentsList local pin/unpin cancels stale in-flight pinned reads so they cannot overwrite local changes", async (t) => {
+test("useMomentsList local pin/unpin or delete aborts a running pinned read and restarts it so older pins still load", async (t) => {
   const p5 = makePost("500", 1_700_005_000, false);
   const p4 = makePost("400", 1_700_004_000, false);
-  const pinnedGate = deferred();
-  let aborted = false;
+  const p1OldPinned = makePost("100", 1_700_001_000, true);
+  const pinnedCalls = [];
 
   const connection = makeMomentsConnection(async (_account, query, signal) => {
     if (query.pinned) {
+      const gate = deferred();
+      const call = { gate, aborted: false };
       signal?.addEventListener("abort", () => {
-        aborted = true;
+        call.aborted = true;
       });
-      return pinnedGate.promise;
+      pinnedCalls.push(call);
+      return gate.promise;
     }
-    return { items: [p5, p4], next: null, notice: null };
+    return { items: [p5, p4], next: "cursor-p4", notice: null };
   });
 
   const hook = await mountHook(MomentsListHarness, { connection, account: "a", author: "wxid_self" });
   t.after(() => hook.unmount());
   await waitFor(() => !hook.current().loading && hook.current().items.length === 2);
+  assert.equal(pinnedCalls.length, 1);
 
-  // User pins post 400 locally while the initial ?pinned=true is still in flight.
+  // 1. Pinning 400 while the initial ?pinned=true is still running aborts #1 and starts #2.
   await hook.flush(() => hook.current().updatePost({ ...p4, pinned: true }));
-  assert.equal(aborted, true, "in-flight pinned fetch must be aborted on local pin change");
+  assert.equal(pinnedCalls[0].aborted, true, "stale in-flight pinned fetch must be aborted on local pin change");
+  assert.equal(pinnedCalls.length, 2, "must restart ?pinned=true after local pin settles");
   assert.deepEqual(
     hook.current().pinned.map((p) => p.id),
     ["400"],
   );
 
-  // Even if the stale pinned response resolves late with empty items, local pin stays intact.
+  // Late resolution of aborted #1 (missing 400) is ignored.
   await hook.flush(async () => {
-    pinnedGate.resolve({ items: [], next: null, notice: null });
+    pinnedCalls[0].gate.resolve({ items: [p1OldPinned], next: null, notice: null });
     await Promise.resolve();
   });
   assert.deepEqual(
     hook.current().pinned.map((p) => p.id),
     ["400"],
+  );
+
+  // 2. Deleting 500 while #2 is still running aborts #2 and starts #3.
+  await hook.flush(() => hook.current().removePost("500"));
+  assert.equal(pinnedCalls[1].aborted, true, "delete during running pinned read aborts #2");
+  assert.equal(pinnedCalls.length, 3, "delete during running pinned read restarts ?pinned=true as #3");
+
+  // When #3 settles, BOTH the locally pinned 400 and the older pinned 100 are shown.
+  await hook.flush(async () => {
+    pinnedCalls[2].gate.resolve({ items: [{ ...p4, pinned: true }, p1OldPinned], next: null, notice: null });
+    await Promise.resolve();
+  });
+  await waitFor(() => hook.current().pinned.length === 2);
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["400", "100"],
+  );
+
+  // 3. Once no pinned read is in flight, a local unpin does NOT trigger an unnecessary ?pinned=true request.
+  await hook.flush(() => hook.current().updatePost({ ...p4, pinned: false }));
+  assert.equal(pinnedCalls.length, 3, "no extra ?pinned=true when none was running");
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["100"],
+  );
+});
+
+test("useMomentsList refresh trusts fresh page 1 pin status over older pinned list when ?pinned=true fails, while keeping older pins", async (t) => {
+  const p5Pinned = makePost("500", 1_700_005_000, true);
+  const p4Unpinned = makePost("400", 1_700_004_000, false);
+  const p1OldPinned = makePost("100", 1_700_001_000, true);
+
+  let page1Items = [p5Pinned, p4Unpinned];
+  let failPinned = false;
+  const connection = makeMomentsConnection(async (_account, query) => {
+    if (query.pinned) {
+      if (failPinned) throw new NativeApiError(502, "upstream_timeout");
+      return { items: [p5Pinned, p1OldPinned], next: null, notice: null };
+    }
+    return { items: page1Items, next: "cursor-p4", notice: null };
+  });
+
+  const hook = await mountHook(MomentsListHarness, { connection, account: "a", author: "wxid_self" });
+  t.after(() => hook.unmount());
+  await waitFor(() => !hook.current().loading && hook.current().pinned.length === 2);
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["500", "100"],
+  );
+
+  // On the phone: page-1 post 500 is unpinned and page-1 post 400 is pinned; old post 100 stays pinned.
+  // During refresh, ?pinned=true fails: fresh page 1 must win for 500 and 400 while 100 stays pinned.
+  page1Items = [
+    { ...p5Pinned, pinned: false },
+    { ...p4Unpinned, pinned: true },
+  ];
+  failPinned = true;
+  await hook.flush(() => hook.current().refresh());
+  await waitFor(() => !hook.current().refreshing && hook.current().unpinned.some((p) => p.id === "500"));
+  assert.deepEqual(
+    hook.current().pinned.map((p) => p.id),
+    ["400", "100"],
+    "fresh page 1 drops unpinned 500, adds newly pinned 400, and keeps older pinned 100",
+  );
+  assert.deepEqual(
+    hook.current().unpinned.map((p) => [p.id, p.pinned]),
+    [["500", false]],
   );
 });
 
