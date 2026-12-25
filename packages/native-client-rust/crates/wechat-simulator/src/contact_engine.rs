@@ -64,6 +64,7 @@ pub(super) fn create(db: &Connection) -> Result<()> {
             account TEXT NOT NULL, username TEXT NOT NULL, ids TEXT NOT NULL,
             PRIMARY KEY(account,username));",
     )?;
+    super::official_accounts::create(db)?;
     openim::create(db)
 }
 
@@ -81,6 +82,9 @@ pub(super) fn mutate(db: &mut Connection, session: &Session, rpc: &ContactRpc) -
     let fields = p::decode(&rpc.body)?;
     let tx = db.transaction()?;
     let reply = match rpc.cgi {
+        106 => super::official_accounts::search(&fields)?,
+        137 => super::official_accounts::follow(&tx, &session.account, &fields)?,
+        359 => super::official_accounts::click_menu(&tx, &session.account, &fields)?,
         453 => openim::resource(&fields)?,
         681 => mod_contact(&tx, &session.account, &fields)?,
         575 => notes::upload(&tx, &session.account, &fields)?,
@@ -107,6 +111,16 @@ fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Ve
     let payload = p::unbuffer(p::data(&item, 2)?)?;
     match p::scalar(&item, 1)? {
         2 => {}
+        4 => {
+            let del = p::decode(&payload)?;
+            let username = sk(&del, 1)?;
+            ensure!(
+                super::official_accounts::is_known(&username),
+                "unsupported_simulator_contact_operation"
+            );
+            super::official_accounts::unfollow(db, account, &username)?;
+            return accepted();
+        }
         54 => {
             notes::set_description(db, account, &payload)?;
             return accepted();
@@ -115,7 +129,10 @@ fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Ve
     }
     let payload = p::decode(&payload)?;
     let username = sk(&payload, 1)?;
-    friend(&username)?;
+    let is_oa = super::official_accounts::is_known(&username);
+    if !is_oa {
+        friend(&username)?;
+    }
     for n in 1..=14 {
         ensure!(
             p::optional(&payload, n)?.is_some(),
@@ -132,6 +149,14 @@ fn mod_contact(db: &Connection, account: &str, fields: &[p::Field]) -> Result<Ve
     let current_flag = p::scalar(&current, 8)?;
     let new_flag = p::scalar(&payload, 8)?;
     let diff = current_flag ^ new_flag;
+    if is_oa {
+        ensure!(
+            diff.count_ones() == 1 && diff == 0x40,
+            "invalid_simulator_contact_flags"
+        );
+        super::official_accounts::set_starred(db, account, &username, new_flag & 0x40 != 0)?;
+        return accepted();
+    }
     let (current_remark, current_bits) = settings(db, account, &username)?;
     if diff == 0 {
         ensure!(

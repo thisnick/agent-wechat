@@ -965,6 +965,8 @@ mod message_reminder_operations;
 mod miniprogram_operations;
 #[path = "account_moments.rs"]
 mod moments_operations;
+#[path = "account_official_accounts.rs"]
+mod official_account_operations;
 #[path = "account_own_profile.rs"]
 mod own_profile_operations;
 #[path = "account_pat.rs"]
@@ -975,6 +977,8 @@ mod payment_operations;
 mod recall_operations;
 #[path = "account_status_notify.rs"]
 mod status_notify_operations;
+#[path = "account_text_status.rs"]
+mod text_status_operations;
 #[path = "account_translate.rs"]
 mod translate_operations;
 #[path = "account_voice.rs"]

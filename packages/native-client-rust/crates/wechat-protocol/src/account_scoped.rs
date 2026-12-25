@@ -503,6 +503,18 @@ impl AsyncAccountRequest {
         /// List the message reminders that haven't fired yet.
         message_reminders() -> Vec<crate::message_reminders::PendingMessageReminder>);
     scoped!(
+        /// Fetch active TextStatus icons (`textstatusgeticonconfig`, CGI 4255).
+        fetch_text_status_icons(active_at: Option<u32>) -> crate::text_status::TextStatusIconCatalog);
+    scoped!(
+        /// Fetch recent own TextStatus records (`textstatusgetselfhistories`, CGI 4245).
+        fetch_text_status_histories(limit: u32) -> Vec<crate::text_status::TextStatusEntry>);
+    scoped!(
+        /// Publish or update the account's own 24-hour status (`modtextstatus`, CGI 5293).
+        publish_text_status(input: &crate::text_status::PublishTextStatusInput) -> crate::text_status::TextStatusEntry);
+    scoped!(
+        /// End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967).
+        clear_text_status(status_id: &str) -> ());
+    scoped!(
         /// Translate texts to another language.
         translate_texts(items: &[crate::msg_translate::TranslateTextInput], target_lang: &str) -> crate::msg_translate::TranslateReply);
     scoped!(
@@ -809,4 +821,13 @@ impl AsyncAccountRequest {
     scoped!(
         /// Ask where to download the whole package of a Mini Program's released version.
         mini_program_package_link(app_id: &str, version: u32, md5: &str) -> crate::miniprogram::MiniProgramPackageLink);
+    scoped!(
+        /// Fetch an Official Account's public attributes (`bizattrsync`).
+        sync_official_account_attributes(username: &str, last_attr_version: &[u8]) -> crate::official_accounts::BizAttrSyncReply);
+    scoped!(
+        /// Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
+        click_official_account_menu(username: &str, button_id: u32, key: &str) -> ());
+    scoped!(
+        /// Query read-only subscribe-message notification settings for an Official Account (`subscribemsg`, CGI 2920).
+        official_account_notices(username: &str, action: crate::official_accounts::SubscribeMsgReadAction) -> crate::official_accounts::SubscribeMsgReply);
 }

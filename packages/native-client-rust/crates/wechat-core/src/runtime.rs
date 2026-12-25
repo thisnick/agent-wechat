@@ -53,6 +53,8 @@ mod logout;
 mod message_reminders;
 #[path = "message_results.rs"]
 pub(crate) mod message_results;
+#[path = "text_status.rs"]
+mod text_status;
 pub use message_results::{
     MessageResultProvider, MessageSecurityCheck, MessageTranscript, TranscriptStatus,
 };

@@ -509,7 +509,7 @@ async fn messages(
             return Ok(None);
         }
         MessageCommand::Article(args) => {
-            article_cli::run(r, &args.id, output).await?;
+            article_cli::run(r, &args.id, args.item, output).await?;
             return Ok(None);
         }
         MessageCommand::Translate(args) => {
@@ -655,8 +655,11 @@ pub(crate) async fn dispatch(
             status
         }
         Command::Stickers { command } => stickers_cli::run(r, command).await?,
-        Command::Me { command } => me_cli::run(r, command).await?,
+        Command::Me { command } => {
+            return me_cli::run(r, command, output).await;
+        }
         Command::MiniProgram { command } => miniprogram_cli::run(r, command).await?,
+        Command::OfficialAccounts { command } => official_accounts_cli::run(r, command).await?,
         Command::Moments {
             command: moments_cli::MomentsCommand::Article { id },
         } => {

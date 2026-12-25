@@ -157,6 +157,10 @@ const wechat_protocol::msg_translate::TEXT_LANG_DETECT_CGI | u16 | CGI number of
 const wechat_protocol::msg_translate::TEXT_LANG_DETECT_PATH | &str | Path of `textlangdetect`.
 const wechat_protocol::music_card::SUBTYPE_MUSIC | u32 | App message subtype of a song card (`49/3`).
 const wechat_protocol::music_card::SUBTYPE_MUSIC_VIDEO | u32 | App message subtype of a music-video card (`49/76`).
+const wechat_protocol::official_accounts::CLICK_COMMAND_CGI | u16 | CGI number for Official Account custom menu clicks (`clickcommand`).
+const wechat_protocol::official_accounts::CLICK_COMMAND_PATH | &str | Short-link path for Official Account custom menu clicks (`clickcommand`).
+const wechat_protocol::official_accounts::SUBSCRIBE_MSG_CGI | u16 | CGI number for Official Account subscribe-message queries (`subscribemsg`).
+const wechat_protocol::official_accounts::SUBSCRIBE_MSG_PATH | &str | Short-link path for Official Account subscribe-message queries (`subscribemsg`).
 const wechat_protocol::openim::ACCEPT_CGI | (u16, &str) | CGI and path of accepting an incoming WeCom request.
 const wechat_protocol::openim::ADD_CGI | (u16, &str) | CGI and path of the direct add.
 const wechat_protocol::openim::CHATROOM_CONTACT_CGI | (u16, &str) | CGI and path of the WeCom group lookup that command 404 asks for.
@@ -209,6 +213,19 @@ const wechat_protocol::silk::MAX_STREAM_BYTES | usize | Largest encoded stream b
 const wechat_protocol::silk::SAMPLE_RATE | u32 | MISSING DOC
 const wechat_protocol::sticker_send::STICKER_SEND_CHUNK | usize | Default continuation size for short links and the original push API. Probes carry an empty buffer.
 const wechat_protocol::sticker_upload::STICKER_UPLOAD_CHUNK_BYTES | usize | Maximum plaintext bytes carried by one direct sticker upload request.
+const wechat_protocol::text_status::DEFAULT_BACKGROUND_ID | &str | Default status background identifier used when publishing a plain text status.
+const wechat_protocol::text_status::DELETE_SCENE_END_ACTIVE | u32 | Delete scene value (`1`) that ends the currently active status immediately.
+const wechat_protocol::text_status::MAX_TEXT_STATUS_AUDIENCE | usize | Maximum number of contacts or labels in an allow-list or block-list.
+const wechat_protocol::text_status::MAX_TEXT_STATUS_UNITS | usize | Maximum status text length in WeChat half-width units (ASCII = 1, non-ASCII = 2).
+const wechat_protocol::text_status::MOD_TEXT_STATUS_CGI | u16 | CGI number for `modtextstatus` (5293).
+const wechat_protocol::text_status::MOD_TEXT_STATUS_PATH | &str | Short-link path for `modtextstatus`.
+const wechat_protocol::text_status::TEXT_STATUS_DELETE_CGI | u16 | CGI number for `textstatusdeleteselfhistory` (5967).
+const wechat_protocol::text_status::TEXT_STATUS_DELETE_PATH | &str | Short-link path for `textstatusdeleteselfhistory`.
+const wechat_protocol::text_status::TEXT_STATUS_DURATION_SECS | u32 | Fixed duration of a WeChat 24-hour status in seconds.
+const wechat_protocol::text_status::TEXT_STATUS_HISTORIES_CGI | u16 | CGI number for `textstatusgetselfhistories` (4245).
+const wechat_protocol::text_status::TEXT_STATUS_HISTORIES_PATH | &str | Short-link path for `textstatusgetselfhistories`.
+const wechat_protocol::text_status::TEXT_STATUS_ICON_CONFIG_CGI | u16 | CGI number for `textstatusgeticonconfig` (4255).
+const wechat_protocol::text_status::TEXT_STATUS_ICON_CONFIG_PATH | &str | Short-link path for `textstatusgeticonconfig`.
 const wechat_protocol::typing::FUNC_ID | u32 | Four-byte big-endian function identifier prefix on typing envelopes.
 const wechat_protocol::typing::RECEIVE_COMMAND | u32 | Persistent long-link command ID for inbound typing push frames.
 const wechat_protocol::typing::SEND_COMMAND | u32 | Persistent long-link command ID for one-way outbound typing frames.
@@ -297,6 +314,8 @@ enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
 enum wechat_protocol::moments::SnsUploadKind | #[non_exhaustive] enum | Whether an upload is a photo or a video.
 enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
+enum wechat_protocol::official_accounts::FollowOfficialAccountTarget | enum | Resolved target for following an Official Account via CGI 137 (`verifyuser`, `OpCode = 1`).
+enum wechat_protocol::official_accounts::SubscribeMsgReadAction | enum | Read-only `actionType` values used by the Linux client for `subscribemsg` (CGI 2920).
 enum wechat_protocol::openim::ContactSyncScene | enum | Why a ReliableSync request is sent, for the contact drain (CGI 8674) and WeCom contact sync (CGI 15031); each maps to the scene Linux sends.
 enum wechat_protocol::openim::OpenImAddOutcome | enum | What an accepted CGI 667 reply means.
 enum wechat_protocol::openim::OpenImCommand | enum | One decoded WeCom sync command.
@@ -309,6 +328,7 @@ enum wechat_protocol::payments::TransferState | enum | A transfer's status in a 
 enum wechat_protocol::protobuf::Value | enum | MISSING DOC
 enum wechat_protocol::sticker_packs::StickerPackFeed | enum | Feed selected by the supported Linux pack-list producer.
 enum wechat_protocol::sticker_send::StickerChunkSize | #[non_exhaustive] enum | Per-request limit shared by sticker encoding and acknowledgement validation.
+enum wechat_protocol::text_status::TextStatusVisibility | enum | Who may see a 24-hour status.
 enum wechat_protocol::transport::DestinationPolicy | #[non_exhaustive] enum | Which network addresses a [`NativeHttpTransport`] may connect to.
 enum wechat_protocol::transport::HttpMethod | enum | HTTP request method supported by protocol and media exchanges.
 enum wechat_protocol::transport::ReadOutcome | enum | Result of a bounded [`AsyncByteStream::read`] call.
@@ -1885,6 +1905,39 @@ field wechat_protocol::music_card::MusicCardDraft::singer | core::option::Option
 field wechat_protocol::music_card::MusicCardDraft::subtype | u32 | [`SUBTYPE_MUSIC`] for a song card or [`SUBTYPE_MUSIC_VIDEO`] for a music-video card.
 field wechat_protocol::music_card::MusicCardDraft::title | alloc::string::String | Card title.
 field wechat_protocol::music_card::MusicCardDraft::url | alloc::string::String | Page the card opens (`url`). An http or https address.
+field wechat_protocol::official_accounts::BizAttrEntry::key | alloc::string::String | Attribute name (for example `NickName`, `Alias`, `Signature`, `MMBizMenu`).
+field wechat_protocol::official_accounts::BizAttrEntry::value | alloc::string::String | UTF-8 attribute value (plain text or JSON depending on `key`).
+field wechat_protocol::official_accounts::BizAttrSyncReply::attributes | alloc::vec::Vec<wechat_protocol::official_accounts::BizAttrEntry> | Key/value attribute entries in wire order.
+field wechat_protocol::official_accounts::BizAttrSyncReply::last_attr_version | alloc::vec::Vec<u8> | Opaque attribute version token returned by WeChat (`LastAttrVersion`).
+field wechat_protocol::official_accounts::FollowOfficialAccountReply::service_code | i32 | Authenticated service response code (`0` when accepted).
+field wechat_protocol::official_accounts::FollowOfficialAccountReply::username | core::option::Option<alloc::string::String> | Canonical username returned by WeChat in `VerifyUserResponse` field 2, when present.
+field wechat_protocol::official_accounts::FollowOfficialAccountTarget::DirectId::username | alloc::string::String | Canonical Official Account username (for example `gh_…`).
+field wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch::ticket | alloc::string::String | Private antispam ticket returned by search (`v4_…@stranger`).
+field wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch::username | alloc::string::String | Opaque identity returned by search (`v3_…@stranger`).
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::alias | core::option::Option<alloc::string::String> | Public WeChat alias (`Alias`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::big_head_url | core::option::Option<alloc::string::String> | Large avatar URL when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::brand_flag | u32 | Brand flag from `CustomizedInfo.BrandFlag`.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::brand_icon_url | core::option::Option<alloc::string::String> | Brand icon URL (`CustomizedInfo.BrandIconURL`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::brand_info | core::option::Option<alloc::string::String> | Brand info JSON (`CustomizedInfo.BrandInfo`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::external_info | core::option::Option<alloc::string::String> | JSON external metadata (`CustomizedInfo.ExternalInfo`) including `ServiceType` and `MMBizMenu`.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::nickname | core::option::Option<alloc::string::String> | Display name returned by search (`NickName`).
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::signature | core::option::Option<alloc::string::String> | Account introduction (`Signature`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::small_head_url | core::option::Option<alloc::string::String> | Small avatar URL when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::ticket | alloc::string::String | Private antispam ticket (`v4_…@stranger`) used with `Scene = 3`. Never expose publicly.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::username | alloc::string::String | Opaque search target identity (`v3_…@stranger`) used for follow submission.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::verify_flag | u32 | Verification bitmask (`VerifyFlag`; bit `8` marks an Official Account).
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::verify_info | core::option::Option<alloc::string::String> | Verification description (`VerifyInfo`) when returned.
+field wechat_protocol::official_accounts::SubscribeMsgItem::is_ban | bool | True when this template is banned (`field 9 != 0`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::is_open | bool | True when notifications for this template are enabled (`field 8 != 0`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::setting_status | u32 | Raw server setting status code (`field 6`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::template_id | alloc::string::String | Server-assigned template identifier (`field 1`).
+field wechat_protocol::official_accounts::SubscribeMsgItem::title | alloc::string::String | Human-readable template title (`field 4`).
+field wechat_protocol::official_accounts::SubscribeMsgReply::account_icon_url | core::option::Option<alloc::string::String> | Official Account icon URL returned in the reply (`field 5`), when present.
+field wechat_protocol::official_accounts::SubscribeMsgReply::account_name | core::option::Option<alloc::string::String> | Official Account display name returned in the reply (`field 4`), when present.
+field wechat_protocol::official_accounts::SubscribeMsgReply::is_open | bool | Master subscribe-message open state from wire field 11 (`f11 != 0`).
+field wechat_protocol::official_accounts::SubscribeMsgReply::items | alloc::vec::Vec<wechat_protocol::official_accounts::menus::SubscribeMsgItem> | Authorized subscribe-message templates for this account (`repeated field 2`).
+field wechat_protocol::official_accounts::SubscribeMsgReply::notify_switch_status | core::option::Option<u32> | Raw notify switch status (`field 22`), when present.
+field wechat_protocol::official_accounts::SubscribeMsgReply::wording | core::option::Option<alloc::string::String> | Localized wording returned by WeChat (`field 3`), when present.
 field wechat_protocol::openim::OpenImAccountTypeResource::id | alloc::string::String | Field 1: account type ID, such as `wework`.
 field wechat_protocol::openim::OpenImAccountTypeResource::raw | alloc::vec::Vec<u8> | The message as received.
 field wechat_protocol::openim::OpenImAccountTypeResource::urls | alloc::vec::Vec<wechat_protocol::openim::resource::OpenImResourceEntry> | Field 3: URLs.
@@ -2193,6 +2246,34 @@ field wechat_protocol::sticker_send::StickerSendChunk::source | &'a [u8] | Compl
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::next_offset | u32 | First byte not yet acknowledged by the service.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::raw | alloc::vec::Vec<u8> | Original response, including unassigned optional fields. Protect at rest.
 field wechat_protocol::sticker_upload::StickerUploadAcknowledgement::total_bytes | u32 | Source size echoed by the service.
+field wechat_protocol::text_status::PublishTextStatusInput::background_id | core::option::Option<alloc::string::String> | Optional background template identifier; defaults to [`DEFAULT_BACKGROUND_ID`].
+field wechat_protocol::text_status::PublishTextStatusInput::client_msg_id | core::option::Option<alloc::string::String> | Optional deterministic client message ID (defaults to `aw_<now_unix>`).
+field wechat_protocol::text_status::PublishTextStatusInput::existing_id | core::option::Option<alloc::string::String> | Optional existing status ID when replacing an active status.
+field wechat_protocol::text_status::PublishTextStatusInput::icon_id | alloc::string::String | Icon identifier string (required, non-empty).
+field wechat_protocol::text_status::PublishTextStatusInput::icon_label | alloc::string::String | Display label for the icon (for example `"Coffee"`).
+field wechat_protocol::text_status::PublishTextStatusInput::now_unix | u32 | Client timestamp in Unix seconds for create/expire times and client message ID.
+field wechat_protocol::text_status::PublishTextStatusInput::text | alloc::string::String | Optional status text (normalized and checked against [`MAX_TEXT_STATUS_UNITS`]).
+field wechat_protocol::text_status::PublishTextStatusInput::visibility | wechat_protocol::text_status::TextStatusVisibility | Required visibility controlling who may see the status.
+field wechat_protocol::text_status::TextStatusEntry::background_id | alloc::string::String | Background template identifier.
+field wechat_protocol::text_status::TextStatusEntry::create_time | u32 | Creation timestamp in Unix seconds.
+field wechat_protocol::text_status::TextStatusEntry::expire_time | u32 | Expiration timestamp in Unix seconds.
+field wechat_protocol::text_status::TextStatusEntry::icon_id | alloc::string::String | Icon identifier string.
+field wechat_protocol::text_status::TextStatusEntry::icon_label | alloc::string::String | Topic or icon display label.
+field wechat_protocol::text_status::TextStatusEntry::status_id | alloc::string::String | Server-assigned status ID.
+field wechat_protocol::text_status::TextStatusEntry::text | alloc::string::String | Status text (empty for an icon-only status).
+field wechat_protocol::text_status::TextStatusEntry::visibility | wechat_protocol::text_status::TextStatusVisibility | Stored audience visibility.
+field wechat_protocol::text_status::TextStatusIcon::group_id | alloc::string::String | Identifier of the category group this icon belongs to.
+field wechat_protocol::text_status::TextStatusIcon::group_name | alloc::string::String | Display name of the category group (for example `"Activities"`).
+field wechat_protocol::text_status::TextStatusIcon::id | alloc::string::String | Icon identifier string (for example `"1011"`).
+field wechat_protocol::text_status::TextStatusIcon::label | alloc::string::String | Display label for the icon (for example `"Coffee"`).
+field wechat_protocol::text_status::TextStatusIconCatalog::groups | alloc::vec::Vec<wechat_protocol::text_status::TextStatusIconGroup> | Non-empty icon groups in display order.
+field wechat_protocol::text_status::TextStatusIconGroup::icons | alloc::vec::Vec<wechat_protocol::text_status::TextStatusIcon> | Active icons in display order.
+field wechat_protocol::text_status::TextStatusIconGroup::id | alloc::string::String | Category group identifier.
+field wechat_protocol::text_status::TextStatusIconGroup::name | alloc::string::String | Display name of the category group.
+field wechat_protocol::text_status::TextStatusVisibility::HiddenFrom::label_ids | alloc::vec::Vec<u32> | Excluded contact label IDs.
+field wechat_protocol::text_status::TextStatusVisibility::HiddenFrom::users | alloc::vec::Vec<alloc::string::String> | Excluded contact WeChat IDs.
+field wechat_protocol::text_status::TextStatusVisibility::VisibleTo::label_ids | alloc::vec::Vec<u32> | Allowed contact label IDs.
+field wechat_protocol::text_status::TextStatusVisibility::VisibleTo::users | alloc::vec::Vec<alloc::string::String> | Allowed contact WeChat IDs.
 field wechat_protocol::transport::CertificateNameMismatch::host | alloc::string::String | The host name or address requested.
 field wechat_protocol::transport::CertificateNameMismatch::presented | alloc::vec::Vec<alloc::string::String> | The DNS names and IP addresses the certificate is valid for, as it lists them, wildcards included.
 field wechat_protocol::transport::HttpRequest::body | alloc::vec::Vec<u8> | Request body bytes (empty for `GET`).
@@ -2355,6 +2436,8 @@ fn wechat_protocol::AsyncAccountRequest::channels_media | async fn(&mut self, po
 fn wechat_protocol::AsyncAccountRequest::channels_page | async fn(&mut self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::channels_ticket | async fn(&mut self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::check_voice_trans | async fn(&mut self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio.
+fn wechat_protocol::AsyncAccountRequest::clear_text_status | async fn(&mut self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967).
+fn wechat_protocol::AsyncAccountRequest::click_official_account_menu | async fn(&mut self, username: &str, button_id: u32, key: &str) -> anyhow::Result<()> | Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::AsyncAccountRequest::contact_rpc_raw | async fn(&mut self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return protected authenticated contact reply bytes before interpretation.
 fn wechat_protocol::AsyncAccountRequest::create_message_reminder | async fn(&mut self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message and return its ID.
 fn wechat_protocol::AsyncAccountRequest::custom_stickers_raw | async fn(&mut self, request: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Return one custom-list or metadata reply for caller-owned receipt retention.
@@ -2374,6 +2457,8 @@ fn wechat_protocol::AsyncAccountRequest::favorites_rename_tags | async fn(&mut s
 fn wechat_protocol::AsyncAccountRequest::favorites_star | async fn(&mut self, id: u32, starred: bool) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Star one Favorites item, or take its star away. Sent once.
 fn wechat_protocol::AsyncAccountRequest::favorites_sync_page | async fn(&mut self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of a Favorites sync stream from `key`.
 fn wechat_protocol::AsyncAccountRequest::favorites_touch | async fn(&mut self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move a Favorites item's time to `update_time`, as adding it again does. Sent once.
+fn wechat_protocol::AsyncAccountRequest::fetch_text_status_histories | async fn(&mut self, limit: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::text_status::TextStatusEntry>> | Fetch recent own TextStatus records (`textstatusgetselfhistories`, CGI 4245).
+fn wechat_protocol::AsyncAccountRequest::fetch_text_status_icons | async fn(&mut self, active_at: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::text_status::TextStatusIconCatalog> | Fetch active TextStatus icons (`textstatusgeticonconfig`, CGI 4255).
 fn wechat_protocol::AsyncAccountRequest::get_voice_trans_result | async fn(&mut self, voice_id: &str) -> anyhow::Result<wechat_protocol::voice_trans::VoiceTransResult> | Read the text recognised so far for a voice note.
 fn wechat_protocol::AsyncAccountRequest::group_detail_raw | async fn(&mut self, group: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Read one group's detail as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::group_inventory | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::client::group_inventory::GroupMetadataPage> | Read one group inventory page.
@@ -2410,10 +2495,12 @@ fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut s
 fn wechat_protocol::AsyncAccountRequest::notify_moment_notices_read | async fn(&mut self, request: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices were read.
 fn wechat_protocol::AsyncAccountRequest::notify_read_session | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the server a conversation was read.
 fn wechat_protocol::AsyncAccountRequest::notify_session_mark | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that a conversation was marked unread or read.
+fn wechat_protocol::AsyncAccountRequest::official_account_notices | async fn(&mut self, username: &str, action: wechat_protocol::official_accounts::menus::SubscribeMsgReadAction) -> anyhow::Result<wechat_protocol::official_accounts::menus::SubscribeMsgReply> | Query read-only subscribe-message notification settings for an Official Account (`subscribemsg`, CGI 2920).
 fn wechat_protocol::AsyncAccountRequest::open_red_packet | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`). Never resend it after an error.
 fn wechat_protocol::AsyncAccountRequest::own_profile_oplog_raw | async fn(&mut self, ops: &[wechat_protocol::own_profile::OwnProfileOplog]) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one or more self-profile oplog mutations (`oplog`, CGI 681) as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::own_profile_raw | async fn(&mut self) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch the logged-in account's own profile (`getprofile`, CGI 302) as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::own_qr_code_raw | async fn(&mut self, style: wechat_protocol::own_profile::OwnQrCodeStyle, reset: bool, current_url: core::option::Option<&str>) -> anyhow::Result<alloc::vec::Vec<u8>> | Fetch or reset the logged-in account's personal QR code (`getqrcode`, CGI 168) as raw reply bytes.
+fn wechat_protocol::AsyncAccountRequest::publish_text_status | async fn(&mut self, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Publish or update the account's own 24-hour status (`modtextstatus`, CGI 5293).
 fn wechat_protocol::AsyncAccountRequest::query_red_packet_detail | async fn(&mut self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`).
 fn wechat_protocol::AsyncAccountRequest::query_transfer | async fn(&mut self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask for a received transfer's status. It moves no money.
 fn wechat_protocol::AsyncAccountRequest::recall_message | async fn(&mut self, request: &wechat_protocol::client::revoke::MessageRecall) -> anyhow::Result<wechat_protocol::client::revoke::MessageRecallReply> | Recall one sent message.
@@ -2451,6 +2538,7 @@ fn wechat_protocol::AsyncAccountRequest::sticker_pack_captions_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_detail_raw | async fn(&mut self, id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Read full metadata and content references for one product as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_page_raw | async fn(&mut self, feed: wechat_protocol::sticker_packs::StickerPackFeed, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Read a native pack-list page as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sync | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page.
+fn wechat_protocol::AsyncAccountRequest::sync_official_account_attributes | async fn(&mut self, username: &str, last_attr_version: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::BizAttrSyncReply> | Fetch an Official Account's public attributes (`bizattrsync`).
 fn wechat_protocol::AsyncAccountRequest::sync_scene | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page for `scene` (6 or 7).
 fn wechat_protocol::AsyncAccountRequest::sync_typing_tickets | async fn(&mut self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
 fn wechat_protocol::AsyncAccountRequest::translate_texts | async fn(&mut self, items: &[wechat_protocol::msg_translate::TranslateTextInput], target_lang: &str) -> anyhow::Result<wechat_protocol::msg_translate::TranslateReply> | Translate texts to another language.
@@ -2504,6 +2592,8 @@ fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::check_voice_trans | async fn(&self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio (`checkvoicetrans`).
+fn wechat_protocol::NativeClient::clear_text_status | async fn(&self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967, `scene = 1`).
+fn wechat_protocol::NativeClient::click_official_account_menu | async fn(&self, username: &str, button_id: u32, key: &str) -> anyhow::Result<()> | Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::contact_rpc_raw | async fn(&self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return authenticated contact reply bytes for protected caller-owned receipt storage.
 fn wechat_protocol::NativeClient::create_message_reminder | async fn(&self, input: &wechat_protocol::message_reminders::MessageReminderInput) -> anyhow::Result<alloc::string::String> | Create a reminder for one chat message (`setmsgremind`) and return its ID. Each call creates another reminder.
@@ -2525,6 +2615,8 @@ fn wechat_protocol::NativeClient::favorites_rename_tags | async fn(&self, rename
 fn wechat_protocol::NativeClient::favorites_star | async fn(&self, id: u32, starred: bool) -> anyhow::Result<wechat_protocol::favorites::writes::FavoriteChangeReply> | Star one item, or take its star away. The reply has one zero result when WeChat made the change; a refused request is a [`crate::ServiceRejected`] with [`crate::Service::Favorites`]. The item's XML then has `<startype>` 1, or 0 without a star, and the item stream announces the change.
 fn wechat_protocol::NativeClient::favorites_sync_page | async fn(&self, selector: wechat_protocol::favorites::FavoriteSyncSelector, key: &[u8], scene: wechat_protocol::favorites::FavoriteSyncScene) -> anyhow::Result<wechat_protocol::favorites::FavoriteSyncPage> | Read one page of the `selector` stream, starting from `key` (empty on the first sync). Store the page's changes and, when [`fav::FavoriteSyncPage::stores_key`] is true, its next key together, and read on while [`fav::FavoriteSyncPage::continues`] is true. Skipped commands come back with their raw bytes; the page still applies.
 fn wechat_protocol::NativeClient::favorites_touch | async fn(&self, id: u32, update_time: u32) -> anyhow::Result<wechat_protocol::favorites::add::FavoriteTouchReply> | Move one Favorites item's time to `update_time` (Unix seconds), as the official client does when a message already in Favorites is added again. A non-zero result comes back in [`fav::FavoriteTouchReply::ret`].
+fn wechat_protocol::NativeClient::fetch_text_status_histories | async fn(&self, limit: u32) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::text_status::TextStatusEntry>> | Fetch recent own TextStatus records (`textstatusgetselfhistories`, CGI 4245).
+fn wechat_protocol::NativeClient::fetch_text_status_icons | async fn(&self, active_at: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::text_status::TextStatusIconCatalog> | Fetch active TextStatus icons (`textstatusgeticonconfig`, CGI 4255).
 fn wechat_protocol::NativeClient::from_account_with_transport | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport) -> anyhow::Result<Self> | Bind an accepted account to a client backed by a pluggable [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::from_account_with_transport_and_persistence | fn(state: wechat_protocol::client::AccountState, options: wechat_protocol::client::NativeOptions, transport: wechat_protocol::transport::ProtocolTransport, persistence: alloc::sync::Arc<dyn wechat_protocol::client::account::AccountPersistence>) -> anyhow::Result<Self> | Bind an accepted account with both a pluggable [`crate::transport::ProtocolTransport`] and a data-only persistence callback. Construction performs no network operation or initial write.
 fn wechat_protocol::NativeClient::get_voice_trans_result | async fn(&self, voice_id: &str) -> anyhow::Result<wechat_protocol::voice_trans::VoiceTransResult> | Read the text recognised so far for `voice_id` (`getvoicetransres`).
@@ -2564,6 +2656,7 @@ fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &s
 fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::notify_session_mark | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices that a conversation was marked unread, or read without naming a message. Sent once; the server does not echo the mark back to this session, so the caller records it locally.
+fn wechat_protocol::NativeClient::official_account_notices | async fn(&self, username: &str, action: wechat_protocol::official_accounts::menus::SubscribeMsgReadAction) -> anyhow::Result<wechat_protocol::official_accounts::menus::SubscribeMsgReply> | Query read-only subscribe-message notification settings for an Official Account (`subscribemsg`, CGI 2920).
 fn wechat_protocol::NativeClient::open_push_connection | async fn(&self) -> anyhow::Result<wechat_protocol::client::account::push::AsyncPushConnection> | Open an authenticated asynchronous notification connection using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::open_red_packet | async fn(&self, request: &wechat_protocol::red_packets::RedPacketOpenRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketOpenReply> | Open a red packet (`openwxhb`, CGI 1685). This claims money and carries no client request ID: after any error the outcome is uncertain. Never resend automatically; call [`Self::receive_red_packet`] instead.
 fn wechat_protocol::NativeClient::own_profile | async fn(&self) -> anyhow::Result<wechat_protocol::own_profile::OwnProfile> | Fetch and decode the logged-in account's personal profile (CGI 302).
@@ -2574,6 +2667,7 @@ fn wechat_protocol::NativeClient::own_qr_code_raw | async fn(&self, style: wecha
 fn wechat_protocol::NativeClient::poll_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::LoginStatus> | Asynchronously poll an issued login challenge using this client's [`crate::transport::ProtocolTransport`].
 fn wechat_protocol::NativeClient::poll_login_guarded_async | #[cfg(not(target_arch = \"wasm32\"))] async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt, deadline: std::time::Instant, cancelled: impl core::ops::function::Fn() -> bool + core::marker::Send + core::marker::Sync + 'static) -> anyhow::Result<wechat_protocol::client::LoginStatus> | As [`Self::poll_login_async`], with a bound on any LAN risk-challenge listener: it closes at `deadline` (or the attempt's 15-minute limit, whichever is first) or as soon as `cancelled` returns true. The guard is polled while the listener runs; it must not block.
 fn wechat_protocol::NativeClient::prepare_logout | fn(&self) -> anyhow::Result<wechat_protocol::client::account::PendingLogout> | Reserve one terminal operation before the embedding application commits its own local inhibition. No network work is started by reservation.
+fn wechat_protocol::NativeClient::publish_text_status | async fn(&self, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Publish or update the account's own 24-hour status (`modtextstatus`, CGI 5293).
 fn wechat_protocol::NativeClient::query_red_packet_detail | async fn(&self, request: &wechat_protocol::red_packets::RedPacketDetailRequest) -> anyhow::Result<wechat_protocol::red_packets::RedPacketDetailReply> | Query a red packet's receipt totals and claim records (`qrydetailwxhb`, CGI 1585). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::query_transfer | async fn(&self, transfer: &wechat_protocol::payments::TransferRef) -> anyhow::Result<wechat_protocol::payments::TransferQuery> | Ask the service for a received transfer's status (command 84). It moves no money and may be repeated.
 fn wechat_protocol::NativeClient::quiesce_and_export | async fn(&self) -> anyhow::Result<wechat_protocol::client::AccountState> | Stop and drain the client, then move its credentials out exactly once. All cloned handles remain stopped and cannot export the transferred state.
@@ -2627,6 +2721,7 @@ fn wechat_protocol::NativeClient::sticker_pack_page_raw | async fn(&self, feed: 
 fn wechat_protocol::NativeClient::stop | fn(&self) -> anyhow::Result<()> | Fence new submissions immediately. Network requests already handed off retain their uncertain outcome; shutdown waits for their workers to exit.
 fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()> | Completes when this account owner stops, including through another clone.
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
+fn wechat_protocol::NativeClient::sync_official_account_attributes | async fn(&self, username: &str, last_attr_version: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::BizAttrSyncReply> | Fetch an Official Account's public attributes (`bizattrsync`). Passing an empty `last_attr_version` asks WeChat for the complete attribute list.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::translate_texts | async fn(&self, items: &[wechat_protocol::msg_translate::TranslateTextInput], target_lang: &str) -> anyhow::Result<wechat_protocol::msg_translate::TranslateReply> | Translate up to [`msg_translate::MAX_TRANSLATE_BATCH`] texts to `target_lang` (`gettranstext`).
@@ -3322,6 +3417,16 @@ fn wechat_protocol::music_card::MusicCard::cover | fn(&self) -> core::option::Op
 fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the wire XML of a song or music-video card: `<appmsg>…</appmsg>` followed by `<fromusername>`, with no outer `<msg>`. Send it with AppMsg type `draft.subtype`, and store the account's own copy wrapped in `<msg>`.
 fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
+fn wechat_protocol::official_accounts::BizAttrSyncReply::get | fn(&self, name: &str) -> core::option::Option<&str> | Look up the first attribute with the exact key `name`.
+fn wechat_protocol::official_accounts::SubscribeMsgReadAction::as_u32 | const fn(self) -> u32 | Wire integer value encoded into `SubscribeMsgReq` field 3.
+fn wechat_protocol::official_accounts::click_official_account_menu_request | fn(state: &wechat_protocol::client::AccountState, biz_username: &str, button_id: u32, key: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an Official Account custom menu click RPC (`clickcommand`, CGI 359).
+fn wechat_protocol::official_accounts::decode_click_official_account_menu | fn(reply: &[u8]) -> anyhow::Result<()> | Decode a `ClickCommandResponse` (CGI 359), validating `BaseResponse.Ret` against the `Service::Biz` boundary (preserving session rejection on `-13`) and mapping malformed wire bytes to [`super::BizReplyInvalid`].
+fn wechat_protocol::official_accounts::decode_follow_official_account | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::FollowOfficialAccountReply> | Decode a `verifyuser` reply for following an Official Account, preserving the server-returned canonical username (field 2) when present.
+fn wechat_protocol::official_accounts::decode_official_account_notices_reply | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::menus::SubscribeMsgReply> | Decode a read-only `SubscribeMsgResp` (CGI 2920) reply.
+fn wechat_protocol::official_accounts::decode_official_account_search | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::OfficialAccountSearchMatch> | Decode an Official Account `searchcontact` reply.
+fn wechat_protocol::official_accounts::encode_official_account_notices_request | fn(state: &wechat_protocol::client::AccountState, biz_username: &str, action: wechat_protocol::official_accounts::menus::SubscribeMsgReadAction) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode a read-only `SubscribeMsgReq` (CGI 2920) body for one Official Account.
+fn wechat_protocol::official_accounts::follow_official_account_request | fn(state: &wechat_protocol::client::AccountState, target: &wechat_protocol::official_accounts::FollowOfficialAccountTarget) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an Official Account follow request (CGI 137 `/cgi-bin/micromsg-bin/verifyuser`, `OpCode = 1`).
+fn wechat_protocol::official_accounts::search_official_account_request | fn(state: &wechat_protocol::client::AccountState, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an exact-ID Official Account discovery request (CGI 106 `/cgi-bin/micromsg-bin/searchcontact`).
 fn wechat_protocol::openim::ContactSyncScene::wire | fn(self) -> u64 | The request's scene number.
 fn wechat_protocol::openim::OpenImChatroomRecord::local_type | fn(&self) -> u32 | The `contact.local_type` Linux stores: 1 for a group saved to contacts, 2 otherwise.
 fn wechat_protocol::openim::OpenImContactRecord::is_friend | fn(&self) -> bool | Whether field 3 marks this person as a saved contact.
@@ -3441,6 +3546,16 @@ fn wechat_protocol::sticker_send::sticker_send_request | fn(state: &wechat_proto
 fn wechat_protocol::sticker_send::sticker_wire_type | fn(bytes: &[u8]) -> i32 | Official CGI 175 (`sendemoji`) and `<emoji type="...">` format code derived from verified sticker bytes: PNG is `1`, JPEG is `5`, and GIF, WXGF or any other fallback is `2`.
 fn wechat_protocol::sticker_upload::decode_sticker_upload | fn(raw: &[u8], offset: u32, total: u32, expected_md5: &str) -> anyhow::Result<wechat_protocol::sticker_upload::StickerUploadAcknowledgement> | Validate chunk progress or identity-bound completion of an existing upload. Rejected, stale, nonadvancing and mismatched replies never grant a resend.
 fn wechat_protocol::sticker_upload::sticker_upload_request | fn(source: &[u8], offset: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode one direct upload chunk from an owned source. Unlike chat sticker sends this request carries raw bytes immediately, without a BaseRequest or a nested builtin buffer. Offsets are bounded signed-32-bit wire scalars.
+fn wechat_protocol::text_status::decode_clear_text_status_response | fn(raw: &[u8]) -> anyhow::Result<()> | Decode `TextStatusDeleteSelfHistoryResponse` (CGI 5967).
+fn wechat_protocol::text_status::decode_mod_text_status_response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::text_status::TextStatusEntry> | Decode `ModTextStatusResponse` (CGI 5293).
+fn wechat_protocol::text_status::decode_text_status_histories_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::text_status::TextStatusEntry>> | Decode `TextStatusGetSelfHistoriesResponse` (CGI 4245).
+fn wechat_protocol::text_status::decode_text_status_icon_config_response | fn(raw: &[u8], active_at: core::option::Option<u32>) -> anyhow::Result<wechat_protocol::text_status::TextStatusIconCatalog> | Decode `TextStatusGetIconConfigResponse` (CGI 4255). When `active_at` is `Some(now_unix)`, filters out expired or future icon windows and ungrouped entries to match the active Android icon picker.
+fn wechat_protocol::text_status::encode_clear_text_status_request | fn(account: &wechat_protocol::client::AccountState, status_id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `TextStatusDeleteSelfHistoryRequest` (CGI 5967, `scene = 1`) to end the currently active status.
+fn wechat_protocol::text_status::encode_mod_text_status_request | fn(account: &wechat_protocol::client::AccountState, input: &wechat_protocol::text_status::PublishTextStatusInput) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `ModTextStatusRequest` (CGI 5293) to publish or update the account's own 24-hour status.
+fn wechat_protocol::text_status::encode_text_status_histories_request | fn(account: &wechat_protocol::client::AccountState, limit: u32) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `TextStatusGetSelfHistoriesRequest` (CGI 4245).
+fn wechat_protocol::text_status::encode_text_status_icon_config_request | fn(account: &wechat_protocol::client::AccountState) -> anyhow::Result<alloc::vec::Vec<u8>> | Encode `TextStatusGetIconConfigRequest` (CGI 4255).
+fn wechat_protocol::text_status::normalize_text_status_text | fn(raw: &str) -> anyhow::Result<alloc::string::String> | Normalize and validate status text according to Android's status composer: reject control characters other than tab and newline, collapse repeated blank lines to a single blank line, trim leading and trailing newlines, and enforce [`MAX_TEXT_STATUS_UNITS`]. Blank text normalizes to an empty string.
+fn wechat_protocol::text_status::text_status_units | fn(text: &str) -> usize | Count half-width units matching WeChat's `MODE_CHINESE_AS_2` text limit: ASCII characters count as 1 unit and non-ASCII Unicode scalars count as 2.
 fn wechat_protocol::transport::AsyncByteStream::close | required fn<'a>(&'a mut self) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Best-effort prompt teardown of the underlying stream.
 fn wechat_protocol::transport::AsyncByteStream::read | required fn<'a>(&'a mut self, buf: &'a mut [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<wechat_protocol::transport::ReadOutcome>> | Read at least one byte (up to `buf.len()`) before `timeout` elapses.
 fn wechat_protocol::transport::AsyncByteStream::write_all | required fn<'a>(&'a mut self, buf: &'a [u8], timeout: core::time::Duration) -> wechat_protocol::transport::TransportFuture<'a, anyhow::Result<()>> | Write every byte in `buf` before `timeout` elapses.
@@ -3830,6 +3945,15 @@ impl core::clone::Clone for wechat_protocol::msg_translate::TranslateTextInput |
 impl core::clone::Clone for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::clone::Clone for wechat_protocol::music_card::MusicCard | impl | -
 impl core::clone::Clone for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::clone::Clone for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -3900,6 +4024,12 @@ impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackPage | im
 impl core::clone::Clone for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::clone::Clone for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::clone::Clone for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::clone::Clone for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::clone::Clone for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::clone::Clone for wechat_protocol::transport::HttpMethod | impl | -
@@ -4149,6 +4279,15 @@ impl core::cmp::Eq for wechat_protocol::msg_translate::TranslateTextInput | impl
 impl core::cmp::Eq for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::cmp::Eq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::cmp::Eq for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4209,6 +4348,12 @@ impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRealNameInfo | imp
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::Eq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::Eq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::cmp::Eq for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::Eq for wechat_protocol::transport::HttpMethod | impl | -
@@ -4446,6 +4591,15 @@ impl core::cmp::PartialEq for wechat_protocol::msg_translate::TranslateTextInput
 impl core::cmp::PartialEq for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4506,6 +4660,12 @@ impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRealNameInf
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::cmp::PartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::cmp::PartialEq for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::cmp::PartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -4595,6 +4755,9 @@ impl core::default::Default for wechat_protocol::moments::UserPageRequest | impl
 impl core::default::Default for wechat_protocol::moments::UserPageStatus | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCard | impl | -
 impl core::default::Default for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::default::Default for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::default::Default for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::default::Default for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserImgSync | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserInfoPersonCard | impl | -
 impl core::default::Default for wechat_protocol::own_profile::ModUserInfoSync | impl | -
@@ -4615,6 +4778,7 @@ impl core::default::Default for wechat_protocol::red_packets::RedPacketOpenReply
 impl core::default::Default for wechat_protocol::red_packets::RedPacketRealNameInfo | impl | -
 impl core::default::Default for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::default::Default for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::default::Default for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
 impl core::default::Default for wechat_protocol::transport::SystemClock | impl | -
 impl core::default::Default for wechat_protocol::transport::TokioStreamTransport | impl | -
 impl core::default::Default for wechat_protocol::voice_trans::VoiceTransText | impl | -
@@ -4636,6 +4800,7 @@ impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch 
 impl core::error::Error for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::error::Error for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::error::Error for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
@@ -4871,6 +5036,15 @@ impl core::fmt::Debug for wechat_protocol::msg_translate::TranslateTextInput | i
 impl core::fmt::Debug for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCard | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4931,6 +5105,12 @@ impl core::fmt::Debug for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_packs::StickerPackFeed | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_send::StickerChunkSize | impl | -
 impl core::fmt::Debug for wechat_protocol::sticker_upload::StickerUploadAcknowledgement | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::fmt::Debug for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::fmt::Debug for wechat_protocol::transport::HttpMethod | impl | -
@@ -4984,6 +5164,7 @@ impl core::fmt::Display for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::fmt::Display for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::fmt::Display for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Display for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
@@ -5084,6 +5265,8 @@ impl core::marker::Copy for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsUploadKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::marker::Copy for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::marker::Copy for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
 impl core::marker::Copy for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImAddOutcome | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -5317,6 +5500,15 @@ impl core::marker::StructuralPartialEq for wechat_protocol::msg_translate::Trans
 impl core::marker::StructuralPartialEq for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5377,6 +5569,12 @@ impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPack
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketReceiveReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::red_packets::RedPacketRef | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::sticker_send::StickerChunkSize | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::DestinationPolicy | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::transport::HttpMethod | impl | -
@@ -5557,6 +5755,14 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::moments::SyncReply | 
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TextLangDetectReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TranslateReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TranslatedText | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::BizAttrEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::BizAttrSyncReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::SubscribeMsgItem | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::SubscribeMsgReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::ContactSyncScene | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAccountTypeResource | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAddOutcome | impl<'de> | -
@@ -5601,6 +5807,12 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::Sticke
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackItem | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackPage | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::sticker_packs::StickerPackSummary | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::PublishTextStatusInput | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusIcon | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusIconCatalog | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusIconGroup | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::text_status::TextStatusVisibility | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatus | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingStatusPush | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::typing::TypingTicketItem | impl<'de> | -
@@ -5758,6 +5970,14 @@ impl serde_core::ser::Serialize for wechat_protocol::moments::SyncReply | impl |
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TextLangDetectReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TranslateReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TranslatedText | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::SubscribeMsgItem | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::SubscribeMsgReadAction | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::SubscribeMsgReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::ContactSyncScene | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5802,6 +6022,12 @@ impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackD
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackItem | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackPage | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::sticker_packs::StickerPackSummary | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::PublishTextStatusInput | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusIcon | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusIconCatalog | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusIconGroup | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::text_status::TextStatusVisibility | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatus | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingStatusPush | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::typing::TypingTicketItem | impl | -
@@ -5873,6 +6099,7 @@ mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated 
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); pinning one of its posts (CGI 11969 `mmsnsstickyontop`) and reading a person's pinned posts (CGI 7678 `mmsnstoplist`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::msg_translate | - | Message translation and language detection wire codecs: - `gettranstext` (CGI 631): batch text translation. - `textlangdetect` (CGI 15957, `/cgi-bin/spr-bin/textlangdetect`): language detection.
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
+mod wechat_protocol::official_accounts | - | Official Accounts protocol operations (`bizattrsync`, exact-ID discovery, follow, custom menu clicks, and read-only subscribe-message queries).
 mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and removal (CGI 806).
 mod wechat_protocol::own_profile | - | Personal profile wire codecs for the logged-in account:
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
@@ -5886,6 +6113,7 @@ mod wechat_protocol::silk | - | Bounded independent SILK SDK wrapper. Public sou
 mod wechat_protocol::sticker_packs | - | Official pack metadata reads and membership requests. Media acquisition and profile installation are separate operations; these records contain private URLs.
 mod wechat_protocol::sticker_send | - | Single-intent sticker sends with a probe and bounded byte continuations.
 mod wechat_protocol::sticker_upload | - | Direct custom-sticker upload chunks. This operation does not send a chat message.
+mod wechat_protocol::text_status | - | Codecs for own 24-hour TextStatus (`modtextstatus`, icon catalog, self history readback, and ending an active status).
 mod wechat_protocol::transport | - | Pluggable async stream, HTTP, and clock abstractions for native and WebAssembly (`wasm32-unknown-unknown`) hosts.
 mod wechat_protocol::typing | - | Wire codecs for WeChat's native typing and voice-recording indicators.
 mod wechat_protocol::voice_trans | - | Voice-to-text transcription wire codecs (`checkvoicetrans` CGI 546, `uploadvoicefortrans` CGI 547, and `getvoicetransres` CGI 548).
@@ -6182,6 +6410,13 @@ struct wechat_protocol::msg_translate::TranslateTextInput | struct { public fiel
 struct wechat_protocol::msg_translate::TranslatedText | struct { public fields } | One translated text returned by `gettranstext` (CGI 631).
 struct wechat_protocol::music_card::MusicCard | #[non_exhaustive] struct { public fields } | A received music card. A field is absent when the card leaves it out or it fails validation; addresses are kept only when they are http or https without credentials. Where a field names two tags, the second is read when the first is missing, as the official client does.
 struct wechat_protocol::music_card::MusicCardDraft | struct { public fields } | A music card to send. Only `subtype`, `title` and `url` are required; the `mv_` fields belong to a music-video card and are refused on a song card.
+struct wechat_protocol::official_accounts::BizAttrEntry | struct { public fields } | One key/value attribute returned by `bizattrsync`.
+struct wechat_protocol::official_accounts::BizAttrSyncReply | struct { public fields } | Decoded `bizattrsync` reply for one Official Account.
+struct wechat_protocol::official_accounts::BizReplyInvalid | struct unit | WeChat's reply about an Official Account could not be decoded.
+struct wechat_protocol::official_accounts::FollowOfficialAccountReply | struct { public fields } | Decoded reply to a `verifyuser` Official Account follow request.
+struct wechat_protocol::official_accounts::OfficialAccountSearchMatch | struct { public fields } | Public profile and private verification handle returned by Official Account search (CGI 106).
+struct wechat_protocol::official_accounts::SubscribeMsgItem | struct { public fields } | One subscribe-message notification template returned by `subscribemsg` (CGI 2920).
+struct wechat_protocol::official_accounts::SubscribeMsgReply | struct { public fields } | Decoded read-only reply from `subscribemsg` (CGI 2920).
 struct wechat_protocol::openim::OpenImAccountTypeResource | struct { public fields } | Reply field 3 (`AcctTypeResource`).
 struct wechat_protocol::openim::OpenImAppResource | struct { public fields } | Reply field 2 (`AppIdResource`).
 struct wechat_protocol::openim::OpenImChatroomRecord | struct { public fields } | The fields of one `OpenIMChatRoomContact` that Linux writes to the group's `contact` row. The other fields (2, 4, 5, 7, 11, and data fields 1, 4 and 8 to 11) are not used.
@@ -6244,6 +6479,11 @@ struct wechat_protocol::sticker_packs::StickerPackSummary | struct { public fiel
 struct wechat_protocol::sticker_send::StickerSendAcknowledgement | struct { public fields } | Validated progress. A server ID alone does not establish final acceptance.
 struct wechat_protocol::sticker_send::StickerSendChunk | struct<'a> { public fields } | Journaled request identity and bytes, shared by the probe and all continuations.
 struct wechat_protocol::sticker_upload::StickerUploadAcknowledgement | struct { public fields } | A validated acknowledgement for one direct upload chunk.
+struct wechat_protocol::text_status::PublishTextStatusInput | struct { public fields } | Parameters for publishing an own 24-hour TextStatus via `modtextstatus` (CGI 5293).
+struct wechat_protocol::text_status::TextStatusEntry | struct { public fields } | One decoded own-status entry from `modtextstatus` (CGI 5293) or `textstatusgetselfhistories` (CGI 4245).
+struct wechat_protocol::text_status::TextStatusIcon | struct { public fields } | One status icon entry from `textstatusgeticonconfig` (CGI 4255).
+struct wechat_protocol::text_status::TextStatusIconCatalog | struct { public fields } | Catalog of active status icons grouped by category.
+struct wechat_protocol::text_status::TextStatusIconGroup | struct { public fields } | One category of status icons from `textstatusgeticonconfig` (CGI 4255).
 struct wechat_protocol::transport::CertificateNameMismatch | #[non_exhaustive] struct { public fields } | The server's certificate chain is trusted, but the certificate is not valid for the host requested, so the connection closed before anything was sent.
 struct wechat_protocol::transport::HttpOverStream | struct<S> { private fields } | Strict plaintext HTTP/1.1 client layered on top of a [`StreamTransport`].
 struct wechat_protocol::transport::HttpRequest | struct { public fields } | Bounded HTTP request prepared by `wechat-protocol` after host, route, and payload validation.
@@ -6334,6 +6574,7 @@ variant wechat_protocol::Service::AccountAuthentication | - | Credential exchang
 variant wechat_protocol::Service::AppAttachment | - | Application attachment chunk download.
 variant wechat_protocol::Service::AutomaticAuthentication | - | Session renewal with saved credentials.
 variant wechat_protocol::Service::Avatar | - | Avatar lookup.
+variant wechat_protocol::Service::Biz | - | Official Accounts service (`bizattrsync`, `clickcommand`, `subscribemsg`).
 variant wechat_protocol::Service::CdnBootstrap | - | CDN credential bootstrap.
 variant wechat_protocol::Service::CdnDownload | - | CDN download.
 variant wechat_protocol::Service::CdnUpload | - | CDN upload.
@@ -6364,6 +6605,7 @@ variant wechat_protocol::Service::QrLogin | - | QR challenge creation.
 variant wechat_protocol::Service::Room | - | Group member roster.
 variant wechat_protocol::Service::SavedDeviceLogin | - | Confirmation push for a saved device.
 variant wechat_protocol::Service::Sync | - | Message sync.
+variant wechat_protocol::Service::TextStatus | - | Own 24-hour text status service (`modtextstatus`, icon catalog, self history, clear).
 variant wechat_protocol::Service::Translation | - | Message translation and language detection (`gettranstext`, `textlangdetect`).
 variant wechat_protocol::Service::TypingTicketSync | - | Per-contact typing ticket sync (`bypinfosynctypingcontactticket`).
 variant wechat_protocol::Service::UploadAvatar | - | Logged-in account's avatar upload (`uploadhdheadimg`).
@@ -6625,6 +6867,11 @@ variant wechat_protocol::moments::UserPageStatus::End | - | The album ends: code
 variant wechat_protocol::moments::UserPageStatus::EndAfter203 | - | The album ends: code 203.
 variant wechat_protocol::moments::UserPageStatus::Limited | - | The album ends: codes 2001, 2003, 2004 and 2005, which the server sends for an album the author limits (inferred from its footer text).
 variant wechat_protocol::moments::UserPageStatus::More | - | More posts may follow: code 0 with posts, or 2002.
+variant wechat_protocol::official_accounts::FollowOfficialAccountTarget::DirectId | { public fields } | Follow a known Official Account username directly (`Scene = 33`, no ticket).
+variant wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch | { public fields } | Follow an account found via `searchcontact` (`Scene = 3`, ticket in `VerifyUser.3`).
+variant wechat_protocol::official_accounts::SubscribeMsgReadAction::BatchSync | = 5 | Batch-sync query for subscribe-message settings (`actionType = 5`).
+variant wechat_protocol::official_accounts::SubscribeMsgReadAction::Settings | = 2 | Query one Official Account's subscribe-message settings (`actionType = 2`).
+variant wechat_protocol::official_accounts::SubscribeMsgReadAction::UiList | = 3 | Query the UI list representation for one Official Account (`actionType = 3`).
 variant wechat_protocol::openim::ContactSyncScene::AutoAuth | - | The sync after automatic authentication (scene 1).
 variant wechat_protocol::openim::ContactSyncScene::Continuation | - | The next page while a continue flag is set (scene 4).
 variant wechat_protocol::openim::ContactSyncScene::Login | - | The sync after login (scene 7).
@@ -6668,6 +6915,10 @@ variant wechat_protocol::sticker_packs::StickerPackFeed::Added | - | Complete ac
 variant wechat_protocol::sticker_packs::StickerPackFeed::Catalog | - | Available public feed; reaching its end does not imply a global inventory.
 variant wechat_protocol::sticker_send::StickerChunkSize::LongLink | - | 128 KiB on a persistent connection, split across MMTLS records as needed.
 variant wechat_protocol::sticker_send::StickerChunkSize::Standard | - | 8 KiB, used by short links and the default push method.
+variant wechat_protocol::text_status::TextStatusVisibility::Everyone | - | Visible to all contacts (subject to per-contact privacy settings).
+variant wechat_protocol::text_status::TextStatusVisibility::HiddenFrom | { public fields } | Visible to all contacts except these contacts and contact labels.
+variant wechat_protocol::text_status::TextStatusVisibility::OnlyMe | - | Visible only to this account.
+variant wechat_protocol::text_status::TextStatusVisibility::VisibleTo | { public fields } | Visible only to these contacts and contact labels.
 variant wechat_protocol::transport::DestinationPolicy::PublicOnly | - | Require every address a host resolves to, and any IP address written in the URL, to be a public unicast address, and connect only to those checked addresses. A refused destination fails with [`TransportError::DestinationNotAllowed`] before any connection is made. Use this for media URLs carried in messages: avatars, stickers, link thumbnails, Enterprise WeChat media and Channels videos.
 variant wechat_protocol::transport::DestinationPolicy::System | - | Connect to whatever the system resolver returns. Use this for WeChat service endpoints that `wechat-protocol` validates itself: MMTLS short links on allowlisted hosts and CDN addresses from a server-signed configuration.
 variant wechat_protocol::transport::HttpMethod::Get | - | HTTP `GET`.

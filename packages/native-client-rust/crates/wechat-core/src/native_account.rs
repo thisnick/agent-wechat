@@ -554,6 +554,14 @@ impl crate::upstream::Upstream for BoundUpstream {
         version: u32,
         md5: &str
     ) -> wechat_protocol::miniprogram::MiniProgramPackageLink => mini_program_package_link);
+    forward!(sync_official_account_attributes(
+        username: &str,
+        last_attr_version: &[u8]
+    ) -> wechat_protocol::official_accounts::BizAttrSyncReply => sync_official_account_attributes);
+    forward!(official_account_notices(
+        username: &str,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction
+    ) -> wechat_protocol::official_accounts::SubscribeMsgReply => official_account_notices);
     forward!(receive_red_packet(
         red_packet: &wechat_protocol::red_packets::RedPacketRef
     ) -> wechat_protocol::red_packets::RedPacketReceiveReply => receive_red_packet);
@@ -569,6 +577,16 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(remove_message_reminder(id: &str) -> () => remove_message_reminder);
     forward!(message_reminders(
     ) -> Vec<wechat_protocol::message_reminders::PendingMessageReminder> => message_reminders);
+    forward!(fetch_text_status_icons(
+        active_at: Option<u32>
+    ) -> wechat_protocol::text_status::TextStatusIconCatalog => fetch_text_status_icons);
+    forward!(fetch_text_status_histories(
+        limit: u32
+    ) -> Vec<wechat_protocol::text_status::TextStatusEntry> => fetch_text_status_histories);
+    forward!(publish_text_status(
+        input: &wechat_protocol::text_status::PublishTextStatusInput
+    ) -> wechat_protocol::text_status::TextStatusEntry => publish_text_status);
+    forward!(clear_text_status(status_id: &str) -> () => clear_text_status);
     forward!(translate_texts(
         items: &[wechat_protocol::msg_translate::TranslateTextInput],
         target_lang: &str

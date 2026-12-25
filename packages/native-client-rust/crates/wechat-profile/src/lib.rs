@@ -69,6 +69,8 @@ mod message_routing;
 mod message_security;
 mod mmkv;
 mod model;
+mod official_accounts;
+pub use official_accounts::*;
 mod openim;
 pub use openim::*;
 mod own_profile;

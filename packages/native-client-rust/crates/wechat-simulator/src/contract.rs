@@ -189,6 +189,21 @@ pub enum Request {
         session: Session,
         cover_bytes: Vec<u8>,
     },
+    TextStatusIcons {
+        session: Session,
+    },
+    TextStatusHistories {
+        session: Session,
+        limit: u32,
+    },
+    PublishTextStatus {
+        session: Session,
+        input: wechat_protocol::text_status::PublishTextStatusInput,
+    },
+    ClearTextStatus {
+        session: Session,
+        status_id: String,
+    },
     Room {
         session: Session,
         room: String,
@@ -215,6 +230,18 @@ pub enum Request {
         session: Session,
         receiver: String,
         status: wechat_protocol::typing::TypingStatus,
+    },
+    /// Refresh an Official Account's public attributes (`bizattrsync`, CGI 1075).
+    SyncOfficialAccountAttributes {
+        session: Session,
+        username: String,
+        last_attr_version: Vec<u8>,
+    },
+    /// Query read-only subscribe-message settings for an Official Account (`subscribemsg`, CGI 2920).
+    OfficialAccountNotices {
+        session: Session,
+        username: String,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
     },
 }
 impl Request {
@@ -256,11 +283,17 @@ impl Request {
             Self::OwnQrCode { .. } => "own_qr_code",
             Self::DownloadOwnCover { .. } => "download_own_cover",
             Self::UploadOwnCover { .. } => "upload_own_cover",
+            Self::TextStatusIcons { .. } => "text_status_icons",
+            Self::TextStatusHistories { .. } => "text_status_histories",
+            Self::PublishTextStatus { .. } => "publish_text_status",
+            Self::ClearTextStatus { .. } => "clear_text_status",
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
             Self::Favorites { request, .. } => request.op(),
             Self::SyncTypingTickets { .. } => "sync_typing_tickets",
             Self::SendTyping { .. } => "send_typing",
+            Self::SyncOfficialAccountAttributes { .. } => "sync_official_account_attributes",
+            Self::OfficialAccountNotices { .. } => "official_account_notices",
         }
     }
 }
@@ -603,6 +636,11 @@ pub enum Control {
     /// Seed a synthetic WeCom (`@openim`) friend (`sim_wecom@openim`) with
     /// company wording and custom profile fields via OpenIM sync (CGI 810).
     SeedWecom {
+        account: String,
+    },
+    /// Seed two synthetic followed Official Accounts (`gh_sim_harbour` and
+    /// `gh_sim_transit`) along with a multi-article push and a template card.
+    SeedOfficialAccounts {
         account: String,
     },
     /// The account's next `count` valid lookups of one metadata kind, for any

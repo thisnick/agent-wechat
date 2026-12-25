@@ -229,6 +229,41 @@ impl Upstream for SimulatorUpstream {
             cover_bytes: prepared.thumb.bytes.clone(),
         })
     }
+    fn fetch_text_status_icons(
+        &self,
+        state: &mut AccountState,
+        _active_at: Option<u32>,
+    ) -> Result<wechat_protocol::text_status::TextStatusIconCatalog> {
+        self.rpc(&Request::TextStatusIcons {
+            session: self.session(state)?,
+        })
+    }
+    fn fetch_text_status_histories(
+        &self,
+        state: &mut AccountState,
+        limit: u32,
+    ) -> Result<Vec<wechat_protocol::text_status::TextStatusEntry>> {
+        self.rpc(&Request::TextStatusHistories {
+            session: self.session(state)?,
+            limit,
+        })
+    }
+    fn publish_text_status(
+        &self,
+        state: &mut AccountState,
+        input: &wechat_protocol::text_status::PublishTextStatusInput,
+    ) -> Result<wechat_protocol::text_status::TextStatusEntry> {
+        self.rpc(&Request::PublishTextStatus {
+            session: self.session(state)?,
+            input: input.clone(),
+        })
+    }
+    fn clear_text_status(&self, state: &mut AccountState, status_id: &str) -> Result<()> {
+        self.rpc(&Request::ClearTextStatus {
+            session: self.session(state)?,
+            status_id: status_id.into(),
+        })
+    }
     fn group_detail_raw(&self, state: &mut AccountState, room: &str) -> Result<Vec<u8>> {
         self.rpc(&Request::GroupDetail {
             session: self.session(state)?,
@@ -651,6 +686,30 @@ impl Upstream for SimulatorUpstream {
     ) -> Result<wechat_protocol::miniprogram::MiniProgramInfo> {
         self.validate_state(state)?;
         crate::miniprogram_fixture::info(app_id)
+    }
+    fn sync_official_account_attributes(
+        &self,
+        state: &mut AccountState,
+        username: &str,
+        last_attr_version: &[u8],
+    ) -> Result<wechat_protocol::official_accounts::BizAttrSyncReply> {
+        self.rpc(&Request::SyncOfficialAccountAttributes {
+            session: self.session(state)?,
+            username: username.to_owned(),
+            last_attr_version: last_attr_version.to_vec(),
+        })
+    }
+    fn official_account_notices(
+        &self,
+        state: &mut AccountState,
+        username: &str,
+        action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+    ) -> Result<wechat_protocol::official_accounts::SubscribeMsgReply> {
+        self.rpc(&Request::OfficialAccountNotices {
+            session: self.session(state)?,
+            username: username.to_owned(),
+            action,
+        })
     }
     fn mini_program_package_link(
         &self,

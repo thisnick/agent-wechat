@@ -1,6 +1,9 @@
 //! Plain-text renderings of [`MessageSummary`]: the `body` fallback older clients read, the
 //! chat-list text, and the bounded copy a chat's `lastMessage` carries.
-use crate::{CallMedia, CallOutcome, ContactCardKind, MessageSummary, TransferStatus};
+use crate::{
+    CallMedia, CallOutcome, ContactCardKind, MessageSummary, OfficialAccountArticleItem,
+    TemplateNotificationField, TransferStatus,
+};
 
 fn format_call_duration(seconds: u32) -> String {
     if seconds >= 3600 {
@@ -89,6 +92,121 @@ fn bound_opt_preview(value: &Option<String>) -> Option<String> {
         .as_deref()
         .map(bound_preview_text)
         .filter(|s| !s.is_empty())
+}
+
+fn bound_official_account_articles(
+    account_name: &Option<String>,
+    account_id: &Option<String>,
+    items: &[OfficialAccountArticleItem],
+) -> MessageSummary {
+    let total_count = u32::try_from(items.len()).ok();
+    MessageSummary::OfficialAccountArticles {
+        account_name: bound_opt_preview(account_name),
+        account_id: bound_opt_preview(account_id),
+        total_count,
+        items: items
+            .iter()
+            .take(1)
+            .map(|item| OfficialAccountArticleItem {
+                index: item.index,
+                title: bound_preview_text(&item.title),
+                digest: bound_opt_preview(&item.digest),
+                url: None,
+                cover_url: None,
+                published_at: item.published_at.clone(),
+                article_readable: item.article_readable,
+            })
+            .collect(),
+    }
+}
+
+fn bound_template_notification(
+    title: &Option<String>,
+    subtitle: &Option<String>,
+    account_name: &Option<String>,
+    fields: &[TemplateNotificationField],
+) -> MessageSummary {
+    MessageSummary::TemplateNotification {
+        title: bound_opt_preview(title),
+        subtitle: bound_opt_preview(subtitle),
+        account_name: bound_opt_preview(account_name),
+        fields: fields
+            .iter()
+            .take(2)
+            .map(|f| TemplateNotificationField {
+                label: bound_preview_text(&f.label),
+                value: bound_preview_text(&f.value),
+            })
+            .collect(),
+        url: None,
+    }
+}
+
+fn official_account_articles_body(
+    account_name: Option<&str>,
+    items: &[OfficialAccountArticleItem],
+) -> String {
+    let mut lines = Vec::new();
+    if let Some(name) = account_name.filter(|s| !s.trim().is_empty()) {
+        lines.push(format!("[Official Account] {name}"));
+    } else {
+        lines.push("[Official Account]".to_owned());
+    }
+    for item in items {
+        let title = item.title.trim();
+        let url = item.url.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let heading = if !title.is_empty() {
+            title
+        } else {
+            url.unwrap_or("Article")
+        };
+        if items.len() > 1 {
+            lines.push(format!("{}. {heading}", item.index + 1));
+        } else {
+            lines.push(heading.to_owned());
+        }
+        if let Some(digest) = item
+            .digest
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != heading)
+        {
+            lines.push(digest.to_owned());
+        }
+        if let Some(url) = url.filter(|s| *s != heading) {
+            lines.push(url.to_owned());
+        }
+    }
+    lines.join("\n")
+}
+
+fn template_notification_body(
+    title: Option<&str>,
+    subtitle: Option<&str>,
+    fields: &[TemplateNotificationField],
+    url: Option<&str>,
+) -> String {
+    let mut lines = Vec::new();
+    if let Some(title) = title.filter(|s| !s.trim().is_empty()) {
+        lines.push(format!("[Notification] {title}"));
+    } else {
+        lines.push("[Notification]".to_owned());
+    }
+    if let Some(sub) = subtitle.filter(|s| !s.trim().is_empty()) {
+        lines.push(sub.to_owned());
+    }
+    for field in fields {
+        match (field.label.trim(), field.value.trim()) {
+            ("", "") => {}
+            ("", v) => lines.push(v.to_owned()),
+            (l, "") => lines.push(l.to_owned()),
+            (l, v) => lines.push(format!("{l}: {v}")),
+        }
+    }
+    if let Some(url) = url.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(url.to_owned());
+    }
+    lines.join("\n")
 }
 
 impl MessageSummary {
@@ -229,6 +347,19 @@ impl MessageSummary {
                 template: bound_preview_text(template),
                 suffix: bound_opt_preview(suffix),
             },
+            Self::OfficialAccountArticles {
+                account_name,
+                account_id,
+                items,
+                ..
+            } => bound_official_account_articles(account_name, account_id, items),
+            Self::TemplateNotification {
+                title,
+                subtitle,
+                account_name,
+                fields,
+                ..
+            } => bound_template_notification(title, subtitle, account_name, fields),
         }
     }
 
@@ -365,6 +496,23 @@ impl MessageSummary {
                 extra.as_deref(),
             ),
             Self::Pat { template, .. } => crate::pats::render(template, str::to_owned),
+            Self::OfficialAccountArticles {
+                account_name,
+                items,
+                ..
+            } => official_account_articles_body(account_name.as_deref(), items),
+            Self::TemplateNotification {
+                title,
+                subtitle,
+                fields,
+                url,
+                ..
+            } => template_notification_body(
+                title.as_deref(),
+                subtitle.as_deref(),
+                fields,
+                url.as_deref(),
+            ),
         }
     }
 
@@ -440,6 +588,22 @@ impl MessageSummary {
                 _ => "Group Note".to_owned(),
             },
             Self::Pat { template, .. } => crate::pats::render(template, str::to_owned),
+            Self::OfficialAccountArticles { items, .. } => match items.first() {
+                Some(first) if !first.title.trim().is_empty() => {
+                    if items.len() > 1 {
+                        format!("[Article] {} (+{})", first.title, items.len() - 1)
+                    } else {
+                        format!("[Article] {}", first.title)
+                    }
+                }
+                _ => "Official Account post".to_owned(),
+            },
+            Self::TemplateNotification {
+                title, subtitle, ..
+            } => match title.as_deref().or(subtitle.as_deref()) {
+                Some(text) if !text.trim().is_empty() => format!("[Notification] {text}"),
+                _ => "Notification".to_owned(),
+            },
         }
     }
 }

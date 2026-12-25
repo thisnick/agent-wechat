@@ -21,6 +21,8 @@ History and search read only what is stored on your computer. They never fetch o
 | Read a group's details and members | `wechat_group_info` | On, for you as owner only |
 | Check or change your WeChat login | `wechat_login` | On, needs the `login` token scope |
 | Find contacts, and send or accept friend requests | `wechat_contacts`, `wechat_contact_request` | Optional. Owner's private chat only |
+| View, set or clear your own 24-hour status | `wechat_text_status` | Optional. Owner's private chat only |
+| Browse, follow, read and interact with Official Accounts | `wechat_official_accounts` | Optional. Owner's private chat only |
 | Place or join voice calls | `wechat_call` | Optional. Needs calling permissions |
 | Read any chat, not just this one | `wechat_archive_threads`, `wechat_archive_search`, `wechat_archive_history`, `wechat_archive_message`, `wechat_archive_media` | Optional. Off until you grant them |
 
@@ -106,7 +108,19 @@ An agent-level `alsoAllow` replaces the global list, so copy any global entries 
 
 `wechat_contacts` and `wechat_contact_request` are optional too. They work only in your own private chat with the agent. Add them the same way as `wechat_call`. Accepting a friend never changes OpenClaw's allowlists or owner permissions. The daemon token needs `read` for lookups and `admin` for changes. See [Manage contacts](/use/contacts/).
 
-With a CLI backend, each person needs their own direct-chat session: set `session.dmScope` to `per-peer`, `per-channel-peer` or `per-account-channel-peer`. With the default `main`, all direct chats share one session, so the plugin can't tell the chat is yours alone and the contact tools stay unavailable.
+With a CLI backend, each person needs their own direct-chat session: set `session.dmScope` to `per-peer`, `per-channel-peer` or `per-account-channel-peer`. With the default `main`, all direct chats share one session, so the plugin can't tell the chat is yours alone and the contact, text-status and Official Accounts tools stay unavailable.
+
+## Text status
+
+`wechat_text_status` is optional and off by default, and works only in your own private chat with the agent. Grant it through `tools.alsoAllow` with the same per-person `session.dmScope` setting as `wechat_contacts` above.
+
+Once enabled, you can ask your agent to check your current 24-hour status, list available status icons, set a status (for example, "set my status to Coffee, only visible to me"), or clear it. The agent must choose an explicit audience before posting and reports back who can see the status. Status reads come live from WeChat, while an encrypted record of each publish is kept for 7 days so retries don't post twice. The daemon token needs `read` for viewing status or icons and `admin` for setting or clearing. See [Personal profile](/use/settings/#personal-profile) and the [OpenClaw tools reference](/reference/openclaw-tools/).
+
+## Official Accounts
+
+`wechat_official_accounts` is optional and off by default. Like `wechat_contacts`, it works only in your own private chat with the agent; add it to `tools.alsoAllow` the same way as `wechat_call`. It supports listing followed accounts, inspecting a profile and its saved custom menu (`get`), reading the saved article feed, reading article text by message ID and optional `item` index (`read`), searching by exact public WeChat ID, following, unfollowing, and clicking a custom menu button (`menu_click`).
+
+Changing actions (`follow`, `unfollow` and `menu_click`) require your clear request. `follow` and `menu_click` take a stable idempotency key; `unfollow` takes no key and keeps local chat history. Returned account profiles, feed items, search results and article text come from external Official Accounts and are marked as untrusted data. The daemon token needs `read` for lookups and reading, `admin` for follow and unfollow, and `send` for `menu_click`. See [Read and manage Official Accounts](/use/read/#read-and-manage-official-accounts).
 
 ## Log in through your agent
 

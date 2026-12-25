@@ -1,4 +1,13 @@
-import type { OwnProfilePatchInput, OwnProfileView, OwnQrCodeStyle } from "./native.generated.js";
+import type {
+  OwnProfilePatchInput,
+  OwnProfileView,
+  OwnQrCodeStyle,
+  OwnTextStatus,
+  OwnTextStatusClearResult,
+  OwnTextStatusView,
+  SetOwnTextStatusInput,
+  TextStatusIconCatalog,
+} from "./native.generated.js";
 import { imageBody } from "./native-images.ts";
 import { NativeSocialMethods } from "./native-social.ts";
 import { id } from "./native-transport.ts";
@@ -157,5 +166,33 @@ export class NativeProfileMethods extends NativeSocialMethods {
       url: response.headers.get("x-qr-code-url"),
       footer: decodeHeaderValue(response.headers.get("x-qr-code-footer")),
     };
+  }
+
+  /** Read the logged-in account's currently active 24-hour personal text status live from WeChat. */
+  ownTextStatus(accountId: string, signal?: AbortSignal): Promise<OwnTextStatusView> {
+    return this.request(`v1/accounts/${id(accountId)}/profile/status`, { signal });
+  }
+
+  /** Publish or replace the logged-in account's 24-hour personal text status with an explicit audience and idempotency key. */
+  setOwnTextStatus(accountId: string, input: SetOwnTextStatusInput, idempotencyKey: string, signal?: AbortSignal): Promise<OwnTextStatus> {
+    return this.request(`v1/accounts/${id(accountId)}/profile/status`, {
+      method: "PUT",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+
+  /** End the logged-in account's currently active 24-hour personal text status (no-op when none is active). */
+  clearOwnTextStatus(accountId: string, signal?: AbortSignal): Promise<OwnTextStatusClearResult> {
+    return this.request(`v1/accounts/${id(accountId)}/profile/status`, {
+      method: "DELETE",
+      signal,
+    });
+  }
+
+  /** Fetch the live catalog of active personal text-status icons grouped by category from WeChat. */
+  textStatusIcons(accountId: string, signal?: AbortSignal): Promise<TextStatusIconCatalog> {
+    return this.request(`v1/accounts/${id(accountId)}/profile/status/icons`, { signal });
   }
 }

@@ -67,6 +67,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
     (codes::ARTICLE_BLOCKED, 502, "article_blocked"),
+    (codes::ARTICLE_ITEM_NOT_FOUND, 404, "article_item_not_found"),
     (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
     (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
     (
@@ -620,6 +621,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "invalid_moments_request",
     ),
     (
+        codes::INVALID_OFFICIAL_ACCOUNT,
+        400,
+        "invalid_official_account",
+    ),
+    (
         codes::INVALID_OWN_PROFILE_FIELD,
         400,
         "invalid_own_profile_field",
@@ -697,6 +703,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_STICKER_SOURCE, 400, "invalid_sticker_source"),
     (codes::INVALID_STORED_MESSAGE_TYPE, 400, "invalid_request"),
+    (codes::INVALID_TEXT_STATUS, 400, "invalid_text_status"),
     (codes::INVALID_TOKEN_ACCOUNTS, 400, "invalid_token_accounts"),
     (codes::INVALID_TOKEN_EXPIRY, 400, "invalid_token_expiry"),
     (codes::INVALID_TOKEN_NAME, 400, "invalid_token_name"),

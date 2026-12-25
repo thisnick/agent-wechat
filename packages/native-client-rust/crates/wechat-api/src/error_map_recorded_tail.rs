@@ -111,6 +111,31 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::NORMAL_VIDEO_SIZE_LIMIT, 500, "operation_failed"),
     (codes::NOT_FOUND, 404, "not_found"),
     (
+        codes::OFFICIAL_ACCOUNT_NOT_FOUND,
+        404,
+        "official_account_not_found",
+    ),
+    (
+        codes::OFFICIAL_ACCOUNT_REPLY_INVALID,
+        502,
+        "official_account_reply_invalid",
+    ),
+    (
+        codes::OFFICIAL_ACCOUNT_TARGET_INVALID,
+        400,
+        "official_account_target_invalid",
+    ),
+    (
+        codes::OFFICIAL_ACCOUNT_TARGET_STALE,
+        409,
+        "official_account_target_stale",
+    ),
+    (
+        codes::OFFICIAL_ACCOUNT_UPSTREAM_REJECTED,
+        502,
+        "official_account_upstream_rejected",
+    ),
+    (
         codes::OFFICIAL_PROFILE_AMBIGUOUS,
         409,
         "official_profile_ambiguous",
@@ -557,6 +582,8 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::TEXT_SEND_ADMISSION_REVOKED, 500, "operation_failed"),
+    (codes::TEXT_STATUS_REJECTED, 502, "text_status_rejected"),
+    (codes::TEXT_STATUS_UNCERTAIN, 502, "text_status_uncertain"),
     (
         codes::THREAD_FOLDING_UNAVAILABLE,
         409,

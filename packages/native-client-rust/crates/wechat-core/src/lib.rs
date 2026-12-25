@@ -69,7 +69,8 @@ mod message_summary;
 mod message_summary_text;
 pub use message_summary::{
     CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, GroupNoteEntry, MessageSummary,
-    RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
+    OfficialAccountArticleItem, RedPacketScene, RedPacketStatus, SplitBillInvolvement,
+    TemplateNotificationField, TransferStatus,
 };
 mod mention_send;
 mod mini_programs;
@@ -101,7 +102,25 @@ pub use moments_post_types::*;
 pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
+mod official_account_manage;
+mod official_account_menus;
+mod official_account_messages;
+mod official_account_types;
+mod official_accounts;
 pub use mention_send::{TextMentionPosition, TextMentions};
+pub use official_account_manage::{
+    FollowOfficialAccountRequest, OfficialAccountSearchRequest, OfficialAccountSearchResult,
+    OfficialAccountStarRequest,
+};
+pub use official_account_menus::{
+    OfficialAccountMenu, OfficialAccountMenuClickRequest, OfficialAccountNoticeTemplate,
+    OfficialAccountNotices,
+};
+pub use official_accounts::{
+    OfficialAccount, OfficialAccountFeed, OfficialAccountFeedItem, OfficialAccountFeedQuery,
+    OfficialAccountKind, OfficialAccountList, OfficialAccountMenuItem, OfficialAccountMenuItemKind,
+    OfficialAccountSubMenuItem, OfficialAccountsQuery,
+};
 /// Official `htmlid` value marking a Favorites note's HTML/Markdown body entry.
 pub use wechat_protocol::favorites::NOTE_BODY_HTML_ID as FAVORITE_NOTE_BODY_HTML_ID;
 /// Official per-file size limit for Favorites notes (200 MiB).
@@ -121,9 +140,15 @@ mod native_compat_tests;
 mod own_profile;
 mod own_profile_types;
 mod pagination;
+mod text_status_types;
 pub use own_profile::{
     OwnCoverImage, OwnProfileCover, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion,
     OwnProfileView, OwnQrCodeStyle, OwnQrImage,
+};
+pub use text_status_types::{
+    OwnTextStatus, OwnTextStatusClearResult, OwnTextStatusView, SetOwnTextStatusInput,
+    TextStatusIcon, TextStatusIconCatalog, TextStatusIconGroup, TextStatusVisibility,
+    CUSTOM_TEXT_STATUS_ICON_ID, MAX_CUSTOM_ICON_LABEL_UNITS,
 };
 /// Prepared Moments cover thumbnail and full-resolution image pair.
 pub use wechat_media::PreparedMomentsCover;

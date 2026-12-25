@@ -215,6 +215,24 @@ pub trait Upstream: Send + Sync {
     ) -> Result<wechat_protocol::miniprogram::MiniProgramPackageLink> {
         bail!(unavailable(self.kind()))
     }
+    /// Fetch an Official Account's public attributes (`bizattrsync`).
+    fn sync_official_account_attributes(
+        &self,
+        _state: &mut AccountState,
+        _username: &str,
+        _last_attr_version: &[u8],
+    ) -> Result<wechat_protocol::official_accounts::BizAttrSyncReply> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Query read-only subscribe-message settings for an Official Account (`subscribemsg`, CGI 2920).
+    fn official_account_notices(
+        &self,
+        _state: &mut AccountState,
+        _username: &str,
+        _action: wechat_protocol::official_accounts::SubscribeMsgReadAction,
+    ) -> Result<wechat_protocol::official_accounts::SubscribeMsgReply> {
+        bail!(unavailable(self.kind()))
+    }
     fn group_detail_raw(&self, _state: &mut AccountState, _room: &str) -> Result<Vec<u8>> {
         bail!(
             "{}",
@@ -704,6 +722,34 @@ pub trait Upstream: Send + Sync {
         &self,
         _state: &mut AccountState,
     ) -> Result<Vec<wechat_protocol::message_reminders::PendingMessageReminder>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Fetch active personal text-status icons (CGI 4255).
+    fn fetch_text_status_icons(
+        &self,
+        _state: &mut AccountState,
+        _active_at: Option<u32>,
+    ) -> Result<wechat_protocol::text_status::TextStatusIconCatalog> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Fetch recent own personal text-status entries (CGI 4245).
+    fn fetch_text_status_histories(
+        &self,
+        _state: &mut AccountState,
+        _limit: u32,
+    ) -> Result<Vec<wechat_protocol::text_status::TextStatusEntry>> {
+        bail!(unavailable(self.kind()))
+    }
+    /// Publish or replace the logged-in account's 24-hour personal text status (CGI 5293).
+    fn publish_text_status(
+        &self,
+        _state: &mut AccountState,
+        _input: &wechat_protocol::text_status::PublishTextStatusInput,
+    ) -> Result<wechat_protocol::text_status::TextStatusEntry> {
+        bail!(unavailable(self.kind()))
+    }
+    /// End the logged-in account's active 24-hour personal text status (CGI 5967, `scene = 1`).
+    fn clear_text_status(&self, _state: &mut AccountState, _status_id: &str) -> Result<()> {
         bail!(unavailable(self.kind()))
     }
     /// Translate texts to another language (CGI 631).
