@@ -851,3 +851,212 @@ fn accepted_grouped_image_send_projects_media_group_into_profile() {
         .expect("plain outgoing message");
     assert!(plain.get("mediaGroup").is_none());
 }
+
+fn synthetic_jpeg_bytes(width: u32, height: u32, seed: u8) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([
+            ((x * 19 + y * 37) as u8).wrapping_add(seed),
+            ((x * 23 + y * 11) as u8).wrapping_add(seed.wrapping_mul(3)),
+            ((x * 13 + y * 29) as u8).wrapping_add(seed.wrapping_mul(5)),
+        ])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgb8(img)
+        .write_to(&mut out, image::ImageFormat::Jpeg)
+        .unwrap();
+    let mut bytes = out.into_inner();
+    while bytes.len() < 1200 {
+        bytes.push(0);
+    }
+    bytes
+}
+
+fn count_original_dat_files(root: &std::path::Path) -> usize {
+    let mut total = 0;
+    let mut stack = vec![root.join("msg/attach")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_h.dat"))
+            {
+                total += 1;
+            }
+        }
+    }
+    total
+}
+
+#[test]
+fn duplicate_profile_original_image_remains_readable_after_standard_writeback_and_restart() {
+    let (dir, core) = profile_core();
+    let orig = synthetic_jpeg_bytes(64, 48, 7);
+    let std_img = synthetic_jpeg_bytes(32, 24, 17);
+    let thumb = synthetic_jpeg_bytes(16, 12, 27);
+    let orig_md5 = hex_string(&wechat_protocol::crypto::md5(&orig));
+    let image_xml = |tag: &str| {
+        format!(
+            "<msg><img aeskey=\"{}\" cdnbigimgurl=\"big-{tag}\" cdnmidimgurl=\"mid-{tag}\" cdnthumburl=\"thumb-{tag}\" cdnthumbaeskey=\"{}\" md5=\"{orig_md5}\" hdlength=\"{}\" length=\"{}\" cdnthumblength=\"{}\"/></msg>",
+            "11".repeat(16),
+            "22".repeat(16),
+            orig.len(),
+            std_img.len(),
+            thumb.len(),
+        )
+    };
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let project_msg = |tag: &str, ts: u64, sid: &str| {
+        core.project_accepted_media(
+            "one",
+            "filehelper",
+            3,
+            &image_xml(tag),
+            "",
+            ts,
+            sid,
+            &format!("dup-orig-{tag}"),
+        )
+        .unwrap()
+    };
+    let cache_variant = |src: &wechat_profile::SourceMessageId,
+                         tag: &str,
+                         quality: wechat_profile::ImageQuality,
+                         bytes: &[u8]| {
+        let opts = core
+            .write_options("one", &format!("dup-orig-{tag}"))
+            .unwrap();
+        wechat_profile::cache_image_projection(
+            &location,
+            &keys,
+            src,
+            "filehelper",
+            quality,
+            bytes,
+            &opts,
+        )
+        .unwrap()
+    };
+
+    // 1. Message 1 writes its Original into the official profile.
+    let msg1_src = project_msg("m1", 1_700_000_100, "9000000000000000101");
+    let orig_written = cache_variant(
+        &msg1_src,
+        "m1",
+        wechat_profile::ImageQuality::Original,
+        &orig,
+    );
+    assert_eq!(count_original_dat_files(location.root()), 1);
+
+    // 2. Message 2 arrives with the same original MD5 and is adopted before its Standard lands.
+    let msg2_src = project_msg("m2", 1_700_000_200, "9000000000000000102");
+    let msg2_id = crate::message_id(&msg2_src).unwrap();
+    let msg2_orig = core
+        .media_assets("one", &msg2_id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Original)
+        .unwrap();
+    assert_eq!(msg2_orig.state, "available");
+    assert_eq!(msg2_orig.actual_variant, Some(MediaVariant::Original));
+    assert_eq!(msg2_orig.official_writeback, "complete");
+    assert_eq!(msg2_orig.byte_length, Some(orig.len() as u64));
+    assert_eq!(msg2_orig.sha256.as_deref(), Some(digest(&orig).as_str()));
+    assert_eq!(msg2_orig.job_id, None);
+    assert_eq!(
+        core.store
+            .media_asset_profile_key("one", &msg2_orig.id)
+            .unwrap()
+            .as_deref(),
+        Some("message")
+    );
+    assert!(media_files(&dir).is_empty());
+
+    // 3. Auto-download caches Message 2's Standard and Thumbnail, creating MessageResourceInfo
+    //    for Message 2 without detail 65537.
+    cache_variant(
+        &msg2_src,
+        "m2",
+        wechat_profile::ImageQuality::Standard,
+        &std_img,
+    );
+    cache_variant(
+        &msg2_src,
+        "m2",
+        wechat_profile::ImageQuality::Thumbnail,
+        &thumb,
+    );
+
+    // 4. Content read, content stream, and direct image read must all serve the owned original
+    //    without copying or re-downloading.
+    let content = core.media_content("one", &msg2_orig.id).unwrap();
+    assert_eq!(content.bytes, orig);
+    assert_eq!(content.sha256, digest(&orig));
+    let mut streamed = Vec::new();
+    core.media_content_stream("one", &msg2_orig.id, |_, _| None)
+        .unwrap()
+        .body
+        .read_to_end(&mut streamed)
+        .unwrap();
+    assert_eq!(streamed, orig);
+    assert_eq!(
+        core.image("one", &msg2_id, wechat_profile::ImageQuality::Original)
+            .unwrap()
+            .media
+            .bytes,
+        orig
+    );
+    assert_eq!(
+        core.image("one", &msg2_id, wechat_profile::ImageQuality::Standard)
+            .unwrap()
+            .media
+            .bytes,
+        std_img
+    );
+    assert!(media_files(&dir).is_empty());
+    assert_eq!(count_original_dat_files(location.root()), 1);
+
+    // 5. Reverse order: Message 3 caches Standard first, then listing adopts Original directly.
+    let msg3_src = project_msg("m3", 1_700_000_300, "9000000000000000103");
+    cache_variant(
+        &msg3_src,
+        "m3",
+        wechat_profile::ImageQuality::Standard,
+        &std_img,
+    );
+    let msg3_id = crate::message_id(&msg3_src).unwrap();
+    let msg3_orig = core
+        .media_assets("one", &msg3_id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Original)
+        .unwrap();
+    assert_eq!(msg3_orig.state, "available");
+    assert_eq!(
+        core.media_content("one", &msg3_orig.id).unwrap().bytes,
+        orig
+    );
+    assert_eq!(count_original_dat_files(location.root()), 1);
+
+    // 6. Restart recovers persisted affected rows automatically without migration or user action.
+    let orig_asset_id = msg2_orig.id.clone();
+    drop(core);
+    let core = reopen(&dir);
+    assert_eq!(
+        core.media_content("one", &orig_asset_id).unwrap().bytes,
+        orig
+    );
+
+    // 7. Genuinely missing backing file still returns media_not_cached (404 is not weakened).
+    std::fs::remove_file(location.root().join(&orig_written.relative_path)).unwrap();
+    assert_eq!(
+        error_code(core.media_content("one", &orig_asset_id)),
+        "media_not_cached"
+    );
+}
