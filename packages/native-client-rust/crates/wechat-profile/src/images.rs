@@ -238,14 +238,18 @@ impl ProfileReader {
         }))
     }
     /// Resolve one exact local message through its message-resource binding or
-    /// advertised original hash and hardlink namespace. Ambiguous
-    /// message-resource groups are rejected. Standard and Thumbnail require the
-    /// exact resource basename/type/status/encoded-size join; Original and Best
-    /// accept either that exact resource join (type 65537, including
-    /// server-transcoded JPEG copies) or an XML content MD5 match across
-    /// `image_hardlink_info_v4` when the message's own copy is missing,
-    /// returning the first verified copy (and falling back to the message's own
-    /// verified copy for Best). A filename suffix alone is not a quality proof.
+    /// advertised original hash and hardlink namespace. Ambiguous groups are
+    /// rejected. Standard and Thumbnail require the exact resource
+    /// basename/type/status/encoded-size join; Original accepts either that
+    /// exact resource join (type 65537, including server-transcoded JPEG
+    /// copies) or the XML content MD5. A filename suffix alone is not a quality
+    /// proof.
+    ///
+    /// Ambiguity rejection applies to the message's own message-resource group.
+    /// For `Original` and `Best`, when the message's own copy is missing,
+    /// lookup falls back to the XML content MD5 across `image_hardlink_info_v4`
+    /// and returns the first verified copy (`Best` falls back to the message's
+    /// own verified copy if that lookup fails for any non-I/O reason).
     pub fn cached_image(&self, id: &SourceMessageId, quality: ImageQuality) -> Result<CachedImage> {
         if !crate::schema::message_table(&id.table) {
             return Err(ProfileError::InvalidQuery);
