@@ -648,16 +648,23 @@ mod tests {
         assert_eq!(feed["items"].as_array().unwrap().len(), 0);
         assert!(feed.get("scanComplete").is_none());
 
-        // `search`, `query`, and `q` aliases all work on GET /official-accounts.
-        for uri in [
-            "/v1/accounts/one/official-accounts?q=demo",
-            "/v1/accounts/one/official-accounts?search=demo",
-            "/v1/accounts/one/official-accounts?query=demo",
+        // `search`, `query`, and `q` aliases all work on GET /official-accounts,
+        // and the existing list route stays lenient for tabs/newlines and >256-byte Chinese queries.
+        let long_cn = "%E5%B0%91".repeat(100); // 100 Chinese chars (300 UTF-8 bytes)
+        let long_cn_uri = format!("/v1/accounts/one/official-accounts?q={long_cn}");
+        for (uri, expected_total) in [
+            ("/v1/accounts/one/official-accounts?q=demo", 1),
+            ("/v1/accounts/one/official-accounts?search=demo", 1),
+            ("/v1/accounts/one/official-accounts?query=demo", 1),
+            ("/v1/accounts/one/official-accounts?q=demo%09oa%0ademo", 1),
+            (long_cn_uri.as_str(), 0),
         ] {
             let (status, matched) = send(&app, "GET", uri).await;
             assert_eq!(status, StatusCode::OK, "{uri}: {matched}");
-            assert_eq!(matched["total"], 1, "{uri}");
-            assert_eq!(matched["items"][0]["id"], "gh_demo", "{uri}");
+            assert_eq!(matched["total"], expected_total, "{uri}");
+            if expected_total > 0 {
+                assert_eq!(matched["items"][0]["id"], "gh_demo", "{uri}");
+            }
         }
 
         // `search`, `q`, and `query` aliases work on GET /official-accounts/feed and return scanComplete.

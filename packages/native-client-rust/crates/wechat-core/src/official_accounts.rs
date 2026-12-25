@@ -114,7 +114,7 @@ impl Core {
     ) -> Result<OfficialAccountList> {
         let limit = checked_limit(query.limit)?;
         let offset = decode_offset_cursor(query.cursor.as_deref())?;
-        let terms = parse_list_search_terms(query.q.as_deref())?;
+        let terms = parse_list_search_terms(query.q.as_deref());
         let reader = self.profile_reader_owned(account)?;
         let rows = reader.official_accounts()?;
         let pinyin_map = if terms.is_empty() {

@@ -10,7 +10,7 @@ use anyhow::{ensure, Result};
 use wechat_error::codes;
 use wechat_profile::{ContactPinyin, OfficialAccountRow};
 
-/// Maximum UTF-8 byte length accepted for Official Account list/feed search queries.
+/// Maximum UTF-8 byte length accepted for `GET /official-accounts/feed?search=...`.
 pub(crate) const MAX_SEARCH_QUERY_BYTES: usize = 256;
 
 /// Deterministic maximum number of saved Official Account pushes inspected in
@@ -47,21 +47,18 @@ pub(crate) fn fold_search_text(input: &str) -> String {
 }
 
 /// Parse an optional `GET /official-accounts` search string into folded
-/// whitespace-separated AND terms. Empty or whitespace-only input produces an
-/// empty term list (backwards-compatible with existing `q` callers), while
-/// oversized inputs or control characters fail with `INVALID_REQUEST`.
-pub(crate) fn parse_list_search_terms(raw: Option<&str>) -> Result<Vec<String>> {
+/// whitespace-separated AND terms. Keeps the existing list route lenient for
+/// backwards compatibility: empty/whitespace-only input produces an empty term
+/// list, tabs and newlines act as term separators, and long queries (such as
+/// OpenClaw's 512-character `list` tool input) are accepted without 400 errors.
+pub(crate) fn parse_list_search_terms(raw: Option<&str>) -> Vec<String> {
     let Some(raw) = raw else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
-    ensure!(
-        raw.len() <= MAX_SEARCH_QUERY_BYTES && !raw.chars().any(char::is_control),
-        codes::INVALID_REQUEST
-    );
-    Ok(fold_search_text(raw)
+    fold_search_text(raw)
         .split_whitespace()
         .map(str::to_owned)
-        .collect())
+        .collect()
 }
 
 /// Parse an optional `GET /official-accounts/feed` `search` query into folded
