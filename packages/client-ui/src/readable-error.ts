@@ -3,6 +3,7 @@ import { ContactCardSendError } from "./contact-card-helpers.ts";
 import { FavoriteActionError } from "./favorites/favorites-helpers.ts";
 import { ForwardError } from "./forward-helpers.ts";
 import { t } from "./i18n.ts";
+import { OfficialAccountActionError } from "./official-accounts/official-account-error.ts";
 import { partialQuoteErrorMessages } from "./selection-quote.ts";
 import { StickerJobError } from "./sticker-jobs.ts";
 
@@ -11,6 +12,7 @@ export function readableError(error: unknown): string {
   if (error instanceof ContactCardSendError) return error.message;
   if (error instanceof ForwardError) return error.message;
   if (error instanceof FavoriteActionError) return error.message;
+  if (error instanceof OfficialAccountActionError) return error.message;
   if (error instanceof NativeApiError)
     return (
       (

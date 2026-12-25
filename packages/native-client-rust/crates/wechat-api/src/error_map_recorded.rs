@@ -67,6 +67,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::AMBIGUOUS_APP_MESSAGE_TITLE, 500, "operation_failed"),
     (codes::ARTICLE_BLOCKED, 502, "article_blocked"),
+    (codes::ARTICLE_ITEM_NOT_FOUND, 404, "article_item_not_found"),
     (codes::ARTICLE_LINK_REQUIRED, 409, "article_link_required"),
     (codes::ARTICLE_UNAVAILABLE, 502, "article_unavailable"),
     (
@@ -618,6 +619,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         codes::INVALID_MOMENTS_REQUEST,
         400,
         "invalid_moments_request",
+    ),
+    (
+        codes::INVALID_OFFICIAL_ACCOUNT,
+        400,
+        "invalid_official_account",
     ),
     (
         codes::INVALID_OWN_PROFILE_FIELD,

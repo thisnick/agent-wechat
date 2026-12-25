@@ -159,7 +159,7 @@ export function createNativeTextStatusTools(
       "Check the active status with action get before retrying; reuse the previous idempotencyKey only for a timed-out set, or use a new key if set returned text_status_uncertain and get shows nothing is live.",
   });
   if (!gate) return [];
-  const { accountId, guard, ownerSessionCurrent } = gate;
+  const { accountId, guard, ownerSessionCurrent, recheckAfterCall } = gate;
 
   return [
     {
@@ -263,9 +263,7 @@ export function createNativeTextStatusTools(
           }
         }
 
-        guard(signal);
-        await ownerSessionCurrent(CHANGE_ACTIONS.has(action));
-        guard(signal);
+        await recheckAfterCall(CHANGE_ACTIONS.has(action), undefined, signal);
         return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
       },
     },

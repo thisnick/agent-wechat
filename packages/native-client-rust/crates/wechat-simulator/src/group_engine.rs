@@ -119,6 +119,9 @@ pub(super) fn profile_fields(username: &str) -> Vec<Vec<u8>> {
     ]
 }
 pub(super) fn contact(db: &Connection, account: &str, username: &str) -> Result<Vec<u8>> {
+    if super::official_accounts::is_known(username) {
+        return super::official_accounts::contact(db, account, username);
+    }
     let group = username.ends_with("@chatroom");
     let is_self = username == super::own(account);
     let (remark, privacy) = if group {
@@ -253,12 +256,15 @@ fn apply_oplog_contact(
     }
     let flag = p::scalar(payload, 8)?;
     let group = room.ends_with("@chatroom");
+    let oa = super::official_accounts::is_known(room);
     // A group's bit 0x1 is save-to-contacts and 0x1000_0000 is fold; direct chats carry Star/Block mark bits.
     let allowed = 0x200
         | 0x800
         | super::contacts::PRIVACY_MASKS
         | if group {
             1 | GROUP_FOLDED
+        } else if oa {
+            2 | super::contacts::MARK_MASKS
         } else {
             super::contacts::MARK_MASKS
         };
@@ -614,4 +620,40 @@ pub(super) fn detail(db: &Connection, session: &Session, room: &str) -> Result<V
             &p::buffer(&group_pins::list(db, &session.account, room)?),
         ),
     ])
+}
+
+pub(super) fn seed_groups(db: &mut Connection, account: &str, count: u32) -> Result<Value> {
+    ensure!((1..=200).contains(&count), "invalid_group_seed_count");
+    seed(db, account)?;
+    let tx = db.transaction()?;
+    let existing: u64 = tx.query_row(
+        "SELECT COUNT(*) FROM groups WHERE account=?1",
+        [account],
+        |r| r.get(0),
+    )?;
+    let members = serde_json::to_string(&["sim_mei", "sim_daniel"])?;
+    let mut rooms = Vec::with_capacity(count as usize);
+    for offset in 1..=u64::from(count) {
+        let number = existing + offset;
+        let room = format!("simseed_{number:04}@chatroom");
+        let name = format!("Seeded group {number}");
+        // Version 2 emits member (53) and detail (64) version signals so
+        // the hub queues a background refresh after projecting the sync record.
+        tx.execute(
+            "INSERT INTO groups(account,room,name,members,version) VALUES(?1,?2,?3,?4,2)",
+            params![account, room, name, members],
+        )?;
+        append(
+            &tx,
+            account,
+            &SyncCommand {
+                id: 2,
+                payload: contact(&tx, account, &room)?,
+            },
+        )?;
+        rooms.push(room);
+    }
+    notify(&tx, account, 1)?;
+    tx.commit()?;
+    Ok(json!({"ok":true,"clock":clock(db)?,"groups":rooms}))
 }

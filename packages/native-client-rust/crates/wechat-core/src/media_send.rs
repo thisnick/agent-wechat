@@ -392,7 +392,7 @@ impl Core {
                 .map(|s| self.source_bytes(account, s))
                 .transpose()?
                 .map(|v| v.1);
-            let sizing = ImageVariantSizing::Official;
+            let sizing = ImageVariantSizing::OfficialStripPng;
             let quality = plan.request.image_quality.unwrap_or_default();
             let bytes = source_file.read_bounded(MediaKind::Image.max_source_bytes())?;
             let copies = image_variants(&bytes, standard, thumb, sizing, quality)?;

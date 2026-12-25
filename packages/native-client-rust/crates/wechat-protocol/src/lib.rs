@@ -106,6 +106,7 @@ pub mod moments;
 pub mod msg_translate;
 pub mod music_card;
 mod notice;
+pub mod official_accounts;
 pub mod openim;
 pub mod own_profile;
 mod partial_quote;
