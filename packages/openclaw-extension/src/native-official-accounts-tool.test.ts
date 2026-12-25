@@ -289,12 +289,13 @@ function fixture(
   };
 }
 
+const ownerDelivery = { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default" };
 const ownerChat = {
   sessionId: "s1",
   chatType: "direct",
   delivery: {
     kind: "external",
-    context: { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default" },
+    context: ownerDelivery,
   },
 } as unknown as StoredSession;
 
@@ -306,28 +307,45 @@ function cliBridge(
     sessionKey: `agent:main:${input.channel}:direct:${String(input.peer?.id ?? "").toLowerCase()}`,
     dmScope: "per-channel-peer",
   })) as unknown as OwnerRouteResolver["resolveAgentRoute"],
+  mode: "async-only" | "both" | "sync-only" = "async-only",
 ) {
   const store: {
     entry: StoredSession;
     reads: number;
+    syncReads: number;
     failReads: boolean;
     changeAtRead: number;
     laterEntry: StoredSession;
   } = {
     entry: stored,
     reads: 0,
+    syncReads: 0,
     failReads: false,
     changeAtRead: Number.POSITIVE_INFINITY,
     laterEntry: undefined,
   };
   const sessions: OwnerSessionReader = {
     resolveStorePath: () => "/private/store",
-    getSessionEntry: () => store.entry,
-    getSessionEntryAsync: async () => {
-      store.reads += 1;
-      if (store.failReads) throw Error("store busy");
-      return store.reads >= store.changeAtRead ? store.laterEntry : store.entry;
-    },
+    ...(mode !== "async-only"
+      ? {
+          getSessionEntry: () => {
+            store.syncReads += 1;
+            if (mode === "both") {
+              throw Error("deprecated sync getSessionEntry must not be called when getSessionEntryAsync exists");
+            }
+            return store.entry;
+          },
+        }
+      : {}),
+    ...(mode !== "sync-only"
+      ? {
+          getSessionEntryAsync: async () => {
+            store.reads += 1;
+            if (store.failReads) throw Error("store busy");
+            return store.reads >= store.changeAtRead ? store.laterEntry : store.entry;
+          },
+        }
+      : {}),
   };
   const routing: OwnerRouteResolver = { resolveAgentRoute: resolve };
   const f = fixture(
@@ -338,6 +356,9 @@ function cliBridge(
       sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
       sessionId: "s1",
       requesterSenderId: "wxid_owner",
+      messageChannel: "agent-wechat",
+      agentAccountId: "default",
+      deliveryContext: ownerDelivery,
       ...extra,
     },
     { sessions, routing },
@@ -518,15 +539,92 @@ test("rejects unknown actions, commenting, account spoofing, bad ids, and missin
   assert.equal(f.hostStarts.count, 0);
 });
 
+test("CLI bridge enforces context visibility without sync reads on async hosts and refuses every action on invalid stored sessions", async () => {
+  // Async-only host (no sync getSessionEntry) and 2026.12.20 host with both methods:
+  // visibility uses context only and never calls deprecated sync getSessionEntry.
+  for (const mode of ["async-only", "both"] as const) {
+    const f = cliBridge({}, ownerChat, undefined, mode);
+    assert.equal(f.tools.length, 1, mode);
+    await f.run({ action: "list" });
+    assert.equal(f.calls.length, 1, mode);
+    assert.equal(f.store.syncReads, 0, mode);
+    assert.equal(f.store.reads, 3, mode);
+  }
+
+  // Context without deliveryContext.to still lists the tool for the owner's direct chat.
+  const noTo = cliBridge({ deliveryContext: { channel: "agent-wechat", accountId: "default" } }, ownerChat, undefined, "both");
+  assert.equal(noTo.tools.length, 1);
+  await noTo.run({ action: "list" });
+  assert.equal(noTo.store.syncReads, 0);
+  assert.equal(noTo.store.reads, 3);
+
+  // Hidden on async hosts from group chats, non-owners, disagreeing deliveryContext,
+  // internal channels, background runs, and non-external input provenance.
+  for (const extra of [
+    { senderIsOwner: false },
+    {
+      sessionKey: "agent:main:agent-wechat:group:12345@chatroom",
+      deliveryContext: { channel: "agent-wechat", to: "wechat:12345@chatroom", accountId: "default" },
+    },
+    {
+      sessionKey: "agent:main:agent-wechat:group:12345@chatroom",
+      deliveryContext: { channel: "agent-wechat", accountId: "default" },
+    },
+    { deliveryContext: { channel: "agent-wechat", to: "wechat:wxid_alice", accountId: "default" } },
+    { messageChannel: "webchat", deliveryContext: { channel: "webchat", to: "wxid_owner" } },
+    { backgroundRun: { sourceSessionKey: "agent:main:main" } },
+    { inputProvenance: { kind: "internal_system" } },
+    { inputProvenance: { kind: "inter_session" } },
+  ]) {
+    const hidden = cliBridge(extra, ownerChat, undefined, "both");
+    assert.equal(hidden.tools.length, 0, JSON.stringify(extra));
+    assert.equal(hidden.store.syncReads, 0, JSON.stringify(extra));
+  }
+
+  // Older hosts without getSessionEntryAsync keep synchronous stored-session visibility.
+  const legacy = cliBridge({ deliveryContext: undefined }, ownerChat, undefined, "sync-only");
+  assert.equal(legacy.tools.length, 1);
+  assert.equal(legacy.store.syncReads, 1);
+  assert.equal(
+    cliBridge({ deliveryContext: undefined }, { ...ownerChat, chatType: "group" } as unknown as StoredSession, undefined, "sync-only").tools.length,
+    0,
+  );
+  assert.equal(cliBridge({ deliveryContext: undefined }, null as unknown as StoredSession, undefined, "sync-only").tools.length, 0);
+
+  // On async hosts, if the stored session is invalid (group, reset/stale, missing,
+  // spawned, internal, or cron/none), the tool may be listed from context but every
+  // action — reads and writes alike — must be refused before host start or daemon call.
+  const invalidStoredSessions = [
+    ["reset or stale session", { ...ownerChat, sessionId: "s0" }],
+    ["missing session", null],
+    ["spawned sub-agent", { ...ownerChat, spawnedBy: "agent:main:main" }],
+    ["non-direct (group)", { ...ownerChat, chatType: "group" }],
+    ["internal delivery", { ...ownerChat, delivery: { kind: "internal" } }],
+    ["no external delivery (cron)", { ...ownerChat, delivery: { kind: "none" } }],
+  ] as const;
+  const allActions: Array<Record<string, unknown>> = [
+    { action: "list" },
+    { action: "get", id: "gh_demo" },
+    { action: "feed" },
+    { action: "read", messageId: "m_1" },
+    { action: "search", query: "exact_id" },
+    { action: "follow", id: "gh_demo", idempotencyKey: "k-refuse-follow" },
+    { action: "unfollow", id: "gh_demo" },
+    { action: "menu_click", id: "gh_with_menu", buttonId: 101, key: "k_help", idempotencyKey: "k-refuse-click" },
+  ];
+  for (const [label, stored] of invalidStoredSessions) {
+    const denied = cliBridge({}, stored as unknown as StoredSession, undefined, "both");
+    assert.equal(denied.tools.length, 1, `${label}: visible from context on async host`);
+    for (const input of allActions) {
+      await assert.rejects(denied.run(input), /private OpenClaw owner session is required/, `${label} ${String(input.action)}`);
+    }
+    assert.equal(denied.calls.length, 0, `${label}: no daemon calls`);
+    assert.equal(denied.hostStarts.count, 0, `${label}: refused before host start`);
+    assert.equal(denied.store.syncReads, 0, `${label}: never called sync getSessionEntry`);
+  }
+});
+
 test("CLI bridge rechecks stored owner session before host, before call, and before release with after-change guidance", async () => {
-  const f = cliBridge();
-  await f.run({ action: "list" });
-  assert.equal(f.calls.length, 1);
-  assert.equal(f.store.reads, 3);
-
-  const denied = cliBridge({}, { ...ownerChat, chatType: "group" } as unknown as StoredSession);
-  assert.equal(denied.tools.length, 0);
-
   const followChanged = cliBridge();
   followChanged.store.changeAtRead = 3;
   followChanged.store.laterEntry = { ...ownerChat, sessionId: "other" } as unknown as StoredSession;
@@ -537,7 +635,8 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
   unfollowChanged.store.laterEntry = { ...ownerChat, sessionId: "other" } as unknown as StoredSession;
   await assert.rejects(unfollowChanged.run({ action: "unfollow", id: "gh_demo" }), /may already have been made.*Inspect the Official Account/);
 
-  // resolveStorePath throwing on post-mutation recheck must still emit the after-change warning.
+  // resolveStorePath throwing on post-mutation recheck (call 3: after pre-host and pre-effect reads)
+  // must still emit the after-change warning without touching deprecated sync getSessionEntry.
   let resolveCalls = 0;
   const resolveThrows = fixture(
     {
@@ -547,15 +646,20 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
       sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
       sessionId: "s1",
       requesterSenderId: "wxid_owner",
+      messageChannel: "agent-wechat",
+      agentAccountId: "default",
+      deliveryContext: ownerDelivery,
     },
     {
       sessions: {
         resolveStorePath: () => {
           resolveCalls += 1;
-          if (resolveCalls >= 4) throw Error("store path failed");
+          if (resolveCalls >= 3) throw Error("store path failed");
           return "/private/store";
         },
-        getSessionEntry: () => ownerChat,
+        getSessionEntry: () => {
+          throw Error("deprecated sync getSessionEntry must not be called when getSessionEntryAsync exists");
+        },
         getSessionEntryAsync: async () => ownerChat,
       },
       routing: {
@@ -571,6 +675,8 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
     resolveThrows.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-throw" }),
     /Could not reread the OpenClaw session before returning; a change may already have been made.*same idempotency key/,
   );
+  assert.equal(resolveThrows.calls.length, 1);
+  assert.equal(resolveCalls, 3);
 
   const configChanged = fixture();
   configChanged.after(() => {
