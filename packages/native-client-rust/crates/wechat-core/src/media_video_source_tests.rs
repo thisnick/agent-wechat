@@ -118,6 +118,41 @@ fn corrupt_packets(path: &Path, stream_spec: &str, damaged_count: usize, flip_le
     std::fs::write(path, bytes).unwrap();
 }
 
+/// Corrupt `flip_len` bytes in one non-keyframe (P/B) video packet early in a
+/// multi-frame GOP, leaving container boxes intact.
+fn corrupt_non_keyframe_packet(path: &Path, flip_len: usize) {
+    let report = ffprobe_json(
+        path,
+        &[
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pos,size,flags",
+        ],
+    );
+    let packets = report["packets"].as_array().unwrap();
+    let target = packets
+        .iter()
+        .skip(5)
+        .find(|packet| {
+            let is_key = packet["flags"].as_str().unwrap_or_default().contains('K');
+            let size = packet["size"]
+                .as_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            !is_key && size > flip_len + 16
+        })
+        .expect("expected a non-keyframe packet in normal-GOP fixture");
+    let pos: usize = target["pos"].as_str().unwrap().parse().unwrap();
+    let size: usize = target["size"].as_str().unwrap().parse().unwrap();
+    let mut bytes = std::fs::read(path).unwrap();
+    let start = pos + size / 2;
+    for byte in &mut bytes[start..start + flip_len] {
+        *byte ^= 0xff;
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
 /// Overwrite `length` bytes inside the `mdat` payload without corrupting `moov`.
 fn corrupt_mdat(path: &Path, fraction_num: usize, fraction_den: usize) {
     let mut bytes = std::fs::read(path).unwrap();
@@ -674,6 +709,74 @@ fn slightly_damaged_video_is_encoded_whole() {
     );
     corrupt_packets(&delayed, "v:0", 1, 8);
     assert!(files.prepare(&delayed).is_ok());
+}
+
+#[test]
+fn normal_gop_single_damaged_p_frame_is_accepted_and_heavy_damage_is_refused() {
+    let files = Fixture::new();
+    // Four seconds at 30 fps (120 frames) with normal multi-frame GOPs (-g 60
+    // and x264 default B-frames), within copy limits so the damaged P-frame
+    // trips strict copy verification, falls back to encoding, and runs
+    // `verify_source_damage` with `-err_detect explode`.
+    let base = files.ffmpeg(
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("{PICTURE}360x640:rate=30:duration=4"),
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=4",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-g",
+            "60",
+            "-pix_fmt",
+            "yuv420p",
+            "-b:v",
+            "900k",
+            "-maxrate",
+            "900k",
+            "-bufsize",
+            "900k",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "64000",
+        ],
+        "normal_gop_base.mp4",
+    );
+    let whole = std::fs::read(&base).unwrap();
+
+    // 1) One lightly damaged P-frame early in a 60-frame GOP must trigger
+    // decode errors (forcing encode fallback + strict damage check) and still
+    // succeed because dependent frames remain countable as undamaged.
+    let single_p = files.path("normal_gop_single_p.mp4");
+    std::fs::write(&single_p, &whole).unwrap();
+    corrupt_non_keyframe_packet(&single_p, 8);
+    let deadline = Instant::now() + PREPARE_TIMEOUT;
+    let mut strict = ffmpeg(&single_p, true);
+    strict.args(["-f", "null", "-"]);
+    assert!(
+        execute(strict, None, deadline, &mut || Ok(())).is_err(),
+        "damaged P-frame fixture must trigger decode errors"
+    );
+    let normal = files.prepare(&single_p).unwrap();
+    assert_ne!(video_hash(&normal), video_hash(&single_p));
+    let result = probe(&normal, true, Frames::Decoded, deadline, &mut || Ok(())).unwrap();
+    assert!((result.duration - 4.0).abs() < 0.1);
+
+    // 2) >10% damaged packets in the same normal-GOP video must still be refused.
+    let heavy = files.path("normal_gop_15pct.mp4");
+    std::fs::write(&heavy, &whole).unwrap();
+    corrupt_packets(&heavy, "v:0", 18, 8);
+    assert!(
+        prepare_normal_file(&heavy, 4, || Ok(())).is_err(),
+        "15% damaged normal-GOP video must be refused"
+    );
 }
 
 #[test]
