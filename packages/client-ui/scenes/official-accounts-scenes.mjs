@@ -109,4 +109,24 @@ export const officialAccountsScenes = [
       await expect(dialog.getByText("Essential checklist")).toBeVisible();
     },
   },
+  {
+    name: "official-account-follow-dialog",
+    route: "official-accounts",
+    description: "Follow Official Account dialog showing a verified search match ready to follow.",
+    viewports: ["desktop"],
+    setup: officialAccountsWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("button", { name: "Follow Official Account" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Follow Official Account" }).click();
+      const dialog = page.getByRole("dialog", { name: "Follow Official Account" });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole("textbox", { name: "Exact WeChat ID or gh_ ID" }).fill("harbourweather");
+      await dialog.getByRole("button", { name: "Look up" }).click();
+      await expect(dialog.getByRole("heading", { name: "Harbour Weather" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Follow", exact: true })).toBeVisible();
+    },
+  },
 ];

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, ArrowUpRight, BadgeCheck, BookOpen, MessageSquare, Newspaper, RefreshCw, Star } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, BadgeCheck, BookOpen, MessageSquare, Newspaper, RefreshCw, Star, UserMinus } from "lucide-react";
 import type { OfficialAccount, OfficialAccountArticleItem, OfficialAccountFeedItem } from "@agent-wechat/shared";
 import { webAddress } from "../article-markdown.ts";
 import { ArticleReaderDialog } from "../article-reader.tsx";
@@ -12,6 +12,7 @@ import { Spinner } from "../primitives/spinner.tsx";
 import { router } from "../router.ts";
 import type { ViewRoute } from "../routes.ts";
 import { Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
+import { FollowOfficialAccountDialog, UnfollowOfficialAccountDialog } from "./official-account-dialogs.tsx";
 import { officialAccountKindLabel } from "./official-accounts-sidebar.tsx";
 import type { OfficialAccountsState } from "./use-official-accounts.ts";
 import "./official-accounts.css";
@@ -34,16 +35,25 @@ function OfficialAccountProfileCard({
   accountId,
   officialAccount,
   refreshing,
+  starring,
+  unfollowing,
   onRefresh,
+  onToggleStar,
+  onRequestUnfollow,
   onOpenChat,
 }: {
   connection: Connection;
   accountId: string;
   officialAccount: OfficialAccount;
   refreshing: boolean;
+  starring: boolean;
+  unfollowing: boolean;
   onRefresh: () => void;
+  onToggleStar: () => void;
+  onRequestUnfollow: () => void;
   onOpenChat: () => void;
 }) {
+  const mutating = starring || unfollowing;
   return (
     <section className="oa-profile-card" aria-label={officialAccount.displayName}>
       <div className="oa-profile-head">
@@ -70,10 +80,24 @@ function OfficialAccountProfileCard({
           <p className="oa-profile-id">{t("officialAccounts.wechatIdLabel", { id: officialAccount.alias || officialAccount.id })}</p>
         </div>
         <div className="oa-profile-actions">
-          <button type="button" className="oa-action-btn" disabled={refreshing} onClick={onRefresh}>
+          {officialAccount.followed && (
+            <button type="button" className="oa-action-btn" disabled={mutating} onClick={onToggleStar}>
+              <Star size={14} aria-hidden="true" />
+              <span>
+                {starring ? t("officialAccounts.updating") : officialAccount.starred ? t("officialAccounts.unstarAction") : t("officialAccounts.starAction")}
+              </span>
+            </button>
+          )}
+          <button type="button" className="oa-action-btn" disabled={refreshing || mutating} onClick={onRefresh}>
             <RefreshCw size={14} className={refreshing ? "oa-spin" : undefined} aria-hidden="true" />
             <span>{refreshing ? t("officialAccounts.refreshing") : t("officialAccounts.refresh")}</span>
           </button>
+          {officialAccount.followed && (
+            <button type="button" className="oa-action-btn is-subtle-danger" disabled={mutating} onClick={onRequestUnfollow}>
+              <UserMinus size={14} aria-hidden="true" />
+              <span>{t("officialAccounts.unfollowAction")}</span>
+            </button>
+          )}
           <button type="button" className="oa-primary-btn" onClick={onOpenChat}>
             <MessageSquare size={14} aria-hidden="true" />
             <span>{t("officialAccounts.openChat")}</span>
@@ -198,10 +222,16 @@ export function OfficialAccountsWorkspace({
   onOpenChat: (threadId: string) => void;
 }) {
   const [activeArticle, setActiveArticle] = useState<ActiveArticle | null>(null);
+  const [confirmUnfollow, setConfirmUnfollow] = useState<{ account: string; target: OfficialAccount } | null>(null);
   const selectedId = view.name === "official-account" ? view.officialAccount : null;
   const selected = officialAccounts.selectedAccount;
   const refreshingSelected = selectedId != null && officialAccounts.refreshingAccountId === selectedId;
   const showBack = Boolean(selectedId) || mobileFeedOpen;
+  const starringSelected = selectedId != null && officialAccounts.mutatingAction?.accountId === selectedId && officialAccounts.mutatingAction.kind === "star";
+  const unfollowingSelected =
+    selectedId != null && officialAccounts.mutatingAction?.accountId === selectedId && officialAccounts.mutatingAction.kind === "unfollow";
+  const activeConfirmUnfollow =
+    confirmUnfollow && confirmUnfollow.account === here.account && confirmUnfollow.target.id === selectedId ? confirmUnfollow.target : null;
 
   return (
     <main className="workspace oa-workspace">
@@ -250,7 +280,11 @@ export function OfficialAccountsWorkspace({
               accountId={here.account}
               officialAccount={selected}
               refreshing={refreshingSelected}
+              starring={starringSelected}
+              unfollowing={unfollowingSelected}
               onRefresh={() => void officialAccounts.refreshAccount(selected.id)}
+              onToggleStar={() => void officialAccounts.toggleStarAccount(selected.id, !selected.starred)}
+              onRequestUnfollow={() => setConfirmUnfollow({ account: here.account, target: selected })}
               onOpenChat={() => onOpenChat(selected.id)}
             />
           )}
@@ -258,6 +292,20 @@ export function OfficialAccountsWorkspace({
           {selectedId && !selected && !officialAccounts.selectedAccountLoading && !officialAccounts.accountsError && (
             <Notice tone="error">
               <NoticeTitle>{t("officialAccounts.accountNotFound")}</NoticeTitle>
+            </Notice>
+          )}
+
+          {officialAccounts.mutationError && (
+            <Notice tone="error">
+              <NoticeTitle>
+                {officialAccounts.mutationError.kind === "unfollow" ? t("officialAccounts.couldntUnfollow") : t("officialAccounts.couldntUpdateStar")}
+              </NoticeTitle>
+              <NoticeDescription>{officialAccounts.mutationError.message}</NoticeDescription>
+              <NoticeAction>
+                <button type="button" onClick={officialAccounts.clearMutationError}>
+                  {t("main.dismiss")}
+                </button>
+              </NoticeAction>
             </Notice>
           )}
 
@@ -336,6 +384,30 @@ export function OfficialAccountsWorkspace({
           fallbackUrl={activeArticle.item.url}
           connection={connection}
           close={() => setActiveArticle(null)}
+        />
+      )}
+
+      {officialAccounts.followDialogOpen && (
+        <FollowOfficialAccountDialog
+          onSearch={officialAccounts.searchAccount}
+          onFollow={officialAccounts.followAccount}
+          onOpenExisting={(id) => router.push({ name: "official-account", ...here, officialAccount: id })}
+          onClose={() => officialAccounts.setFollowDialogOpen(false)}
+        />
+      )}
+
+      {activeConfirmUnfollow && (
+        <UnfollowOfficialAccountDialog
+          displayName={activeConfirmUnfollow.displayName}
+          busy={officialAccounts.mutatingAction?.accountId === activeConfirmUnfollow.id && officialAccounts.mutatingAction.kind === "unfollow"}
+          onConfirm={() => {
+            const target = activeConfirmUnfollow;
+            void officialAccounts.unfollowAccount(target.id).then((ok) => {
+              setConfirmUnfollow(null);
+              if (ok) router.push({ name: "official-accounts", ...here });
+            });
+          }}
+          onClose={() => setConfirmUnfollow(null)}
         />
       )}
     </main>

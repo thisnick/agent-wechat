@@ -3679,6 +3679,27 @@
         ],
         "type": "object"
       },
+      "FollowOfficialAccountRequest": {
+        "additionalProperties": false,
+        "description": "Request body for following an Official Account by direct ID (`gh_…`) or search `targetRef`.",
+        "properties": {
+          "id": {
+            "description": "Direct Official Account username (for example `gh_…`). Mutually exclusive with `targetRef`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetRef": {
+            "description": "Opaque `targetRef` returned by `POST /official-accounts/search`. Mutually exclusive with `id`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "ForwardKeyQuery": {
         "additionalProperties": false,
         "description": "Query parameters for looking up a message-forward operation by its idempotency key.",
@@ -12154,6 +12175,127 @@
         "required": [
           "items",
           "total"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountSearchRequest": {
+        "additionalProperties": false,
+        "description": "Request body for searching an Official Account by exact public WeChat ID / alias.",
+        "properties": {
+          "query": {
+            "description": "Exact public WeChat ID / alias of the Official Account to look up.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountSearchResult": {
+        "description": "Public profile and opaque follow handle returned by exact-ID Official Account search.",
+        "properties": {
+          "alias": {
+            "description": "Public WeChat alias when returned.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "displayName": {
+            "description": "Display name returned by WeChat (nickname, alias, or query).",
+            "type": "string"
+          },
+          "existingAccountId": {
+            "description": "Existing local Official Account username (`gh_…`) when `followed` is true.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "description": "Unix timestamp in seconds when `targetRef` expires.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "followed": {
+            "description": "True when this Official Account already matches a followed account in the profile.",
+            "type": "boolean"
+          },
+          "hasMenu": {
+            "description": "True when the account advertises custom menu buttons.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OfficialAccountKind",
+            "description": "Category of the Official Account (`subscription`, `service`, `other`)."
+          },
+          "menuItemCount": {
+            "description": "Total count of advertised custom menu buttons.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "nickname": {
+            "description": "Account nickname when returned.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Submitted discovery query.",
+            "type": "string"
+          },
+          "signature": {
+            "description": "Account introduction / signature when returned.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetRef": {
+            "description": "Account- and session-bound opaque token to pass to `POST /official-accounts` to follow.\nOmitted if WeChat did not issue a follow ticket.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "description": "True when WeChat's Official Account verification bit is set (`verify_flag & 8`).",
+            "type": "boolean"
+          },
+          "verifyInfo": {
+            "description": "Verification authority or organization description when returned.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "query",
+          "displayName",
+          "kind",
+          "verified",
+          "hasMenu",
+          "menuItemCount",
+          "followed",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountStarRequest": {
+        "additionalProperties": false,
+        "description": "Request body for starring or unstarring a followed Official Account.",
+        "properties": {
+          "starred": {
+            "description": "True to star the Official Account; false to remove the star.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "starred"
         ],
         "type": "object"
       },
@@ -24730,6 +24872,80 @@
             "$ref": "#/components/schemas/OfficialAccountList"
           }
         ]
+      },
+      "post": {
+        "operationId": "followOfficialAccount",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowOfficialAccountRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Follow an Official Account using either an opaque search targetRef or a direct Official Account ID.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/FollowOfficialAccountRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
       }
     },
     "/v1/accounts/{a}/official-accounts/feed": {
@@ -24792,7 +25008,129 @@
         ]
       }
     },
+    "/v1/accounts/{a}/official-accounts/search": {
+      "post": {
+        "operationId": "searchOfficialAccounts",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfficialAccountSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccountSearchResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Search for an Official Account by exact public WeChat ID or alias and return a session-bound follow handle.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountSearchRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountSearchResult"
+          }
+        ]
+      }
+    },
     "/v1/accounts/{a}/official-accounts/{id}": {
+      "delete": {
+        "operationId": "unfollowOfficialAccount",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Unfollow a saved Official Account while retaining its local chat history.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
+          }
+        ]
+      },
       "get": {
         "operationId": "getOfficialAccount",
         "parameters": [
@@ -24906,6 +25244,80 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/OfficialAccount"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts/{id}/star": {
+      "put": {
+        "operationId": "setOfficialAccountStarred",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfficialAccountStarRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Star or unstar a followed Official Account.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountStarRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
           }
         ]
       }

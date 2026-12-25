@@ -54,6 +54,11 @@ pub(crate) fn is_active_operation(op: &Value) -> bool {
     )
 }
 
+pub(crate) fn is_awaiting_contact_sync(op: &Value) -> bool {
+    op["state"].as_str() == Some("succeeded")
+        && op["result"]["profileProjection"].as_str() == Some("awaiting_contact_sync")
+}
+
 /// Polls a daemon resource until it leaves an active state, the wait expires, or Ctrl-C arrives.
 pub async fn wait_resource(r: &Remote, value: Value, kind: Polled, wait: u64) -> Result<Value> {
     let (value, interrupted) =
@@ -149,13 +154,58 @@ pub(crate) async fn wait_operation_checked(
     Ok(op)
 }
 
+/// Polls a daemon account operation until `still_waiting` returns false, the
+/// wait expires, or Ctrl-C arrives.
+pub(crate) async fn wait_operation_until(
+    r: &Remote,
+    op: Value,
+    wait: u64,
+    still_waiting: impl Fn(&Value) -> bool,
+) -> Result<Value> {
+    let (op, interrupted) = wait_operation_until_with(
+        r,
+        op,
+        wait,
+        POLL_INTERVAL,
+        CtrlC::register,
+        |_| Ok(()),
+        still_waiting,
+    )
+    .await?;
+    if interrupted {
+        set_exit(130);
+    }
+    Ok(op)
+}
+
 async fn wait_operation_checked_with(
+    r: &Remote,
+    op: Value,
+    wait: u64,
+    poll_interval: Duration,
+    register_ctrl_c: impl FnOnce() -> io::Result<CtrlC>,
+    validate: impl Fn(&Value) -> Result<()>,
+) -> Result<(Value, bool)> {
+    wait_operation_until_with(
+        r,
+        op,
+        wait,
+        poll_interval,
+        register_ctrl_c,
+        validate,
+        is_active_operation,
+    )
+    .await
+}
+
+async fn wait_operation_until_with(
     r: &Remote,
     mut op: Value,
     wait: u64,
     poll_interval: Duration,
     register_ctrl_c: impl FnOnce() -> io::Result<CtrlC>,
     validate: impl Fn(&Value) -> Result<()>,
+    still_waiting: impl Fn(&Value) -> bool,
 ) -> Result<(Value, bool)> {
     validate(&op)?;
     if wait == 0 {
@@ -164,12 +214,12 @@ async fn wait_operation_checked_with(
     if wait > 900 {
         bail!("wait must be at most900seconds");
     }
-    if !is_active_operation(&op) {
+    if !still_waiting(&op) {
         return Ok((op, false));
     }
     let mut ctrl_c = register_ctrl_c()?;
     let deadline = std::time::Instant::now() + Duration::from_secs(wait);
-    while is_active_operation(&op) {
+    while still_waiting(&op) {
         if ctrl_c.check()? {
             op["clientInterrupted"] = json!(true);
             return Ok((op, true));
@@ -398,5 +448,62 @@ mod tests {
         assert!(!registered);
         assert!(!interrupted);
         assert_eq!(op["state"], "succeeded");
+    }
+
+    #[tokio::test]
+    async fn wait_operation_until_polls_through_awaiting_contact_sync() {
+        let requests = Arc::new(AtomicUsize::new(0));
+        let seen = requests.clone();
+        let app = Router::new().route(
+            "/v1/accounts/synthetic/account-operations/op_oa",
+            get(move || {
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        Json(json!({
+                            "id": "op_oa",
+                            "state": "succeeded",
+                            "result": { "profileProjection": "awaiting_contact_sync" }
+                        }))
+                    } else {
+                        Json(json!({
+                            "id": "op_oa",
+                            "state": "succeeded",
+                            "result": { "profileProjection": "complete", "relationship": "followed" }
+                        }))
+                    }
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let (tx, _) = tokio::sync::broadcast::channel::<()>(1);
+        let (op, interrupted) = wait_operation_until_with(
+            &remote,
+            json!({
+                "id": "op_oa",
+                "state": "succeeded",
+                "result": { "profileProjection": "awaiting_contact_sync" }
+            }),
+            10,
+            Duration::from_millis(1),
+            || CtrlC::from_future(simulated_sigint(tx.clone())),
+            |_| Ok(()),
+            |op| is_active_operation(op) || is_awaiting_contact_sync(op),
+        )
+        .await
+        .unwrap();
+        assert!(!interrupted);
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert_eq!(op["result"]["profileProjection"], "complete");
     }
 }

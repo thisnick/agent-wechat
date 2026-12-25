@@ -989,6 +989,12 @@ wx official-accounts feed | - | Read saved Official Account article pushes in ne
 wx official-accounts feed --account-id | takes <ACCOUNT_ID> | Show only pushes from this Official Account username
 wx official-accounts feed --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
 wx official-accounts feed --limit | takes <LIMIT> | Maximum number of pushes to return (1 to 200)
+wx official-accounts follow | - | Follow an Official Account by direct ID (gh_...) or by --target-ref from `search`
+wx official-accounts follow --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts follow --idempotency-key | takes <IDEMPOTENCY_KEY> | Stable idempotency key for this follow request. Generated automatically if omitted
+wx official-accounts follow --target-ref | takes <TARGET_REF> | Opaque targetRef returned by `wx official-accounts search`
+wx official-accounts follow --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts follow <ID> | position 1 | Direct Official Account username (for example gh_...). Omit when passing --target-ref
 wx official-accounts get | - | Show one followed Official Account's profile, flags and menu summary
 wx official-accounts get <ID> | position 1, required | Official Account username (for example gh_... or weixin)
 wx official-accounts list | - | List followed Official Accounts from the saved profile
@@ -999,6 +1005,20 @@ wx official-accounts list --q | takes <Q> | Filter by case-insensitive text matc
 wx official-accounts list --starred | switch | Show only starred Official Accounts
 wx official-accounts refresh | - | Fetch the latest public attributes and menu metadata for one followed Official Account from WeChat
 wx official-accounts refresh <ID> | position 1, required | Official Account username (for example gh_... or weixin)
+wx official-accounts search | - | Search for an Official Account by exact public WeChat ID or alias
+wx official-accounts search <QUERY> | position 1, required | Exact public WeChat ID or alias to look up
+wx official-accounts star | - | Star a followed Official Account so it sorts at the top of the list
+wx official-accounts star --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts star --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts star <ID> | position 1, required | Official Account username to star
+wx official-accounts unfollow | - | Unfollow a saved Official Account while keeping local chat history
+wx official-accounts unfollow --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts unfollow --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts unfollow <ID> | position 1, required | Official Account username to unfollow
+wx official-accounts unstar | - | Remove the star from a followed Official Account
+wx official-accounts unstar --detach | switch | Return the queued operation immediately without waiting
+wx official-accounts unstar --wait | takes <WAIT>, default 30 | Seconds to wait for the operation to finish (0 returns immediately)
+wx official-accounts unstar <ID> | position 1, required | Official Account username to unstar
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

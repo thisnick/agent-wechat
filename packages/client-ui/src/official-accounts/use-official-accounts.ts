@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isEventKind, type OfficialAccount, type OfficialAccountFeedItem } from "@agent-wechat/shared";
+import {
+  isEventKind,
+  type FollowOfficialAccountRequest,
+  type NativeOperation,
+  type OfficialAccount,
+  type OfficialAccountFeedItem,
+  type OfficialAccountSearchResult,
+} from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
+import { t } from "../i18n.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { readableError } from "../session.ts";
+import { OfficialAccountActionError } from "./official-account-error.ts";
 
 export type OfficialAccountFilterId = "all" | "subscription" | "service" | "starred";
 
 const ACCOUNTS_LIMIT = 200;
 const MAX_ACCOUNT_PAGES = 20;
 const FEED_PAGE_LIMIT = 30;
+const OP_POLL_MS = 200;
+const OP_TIMEOUT_MS = 30_000;
 
 export type OfficialAccountsState = {
   accounts: OfficialAccount[];
@@ -29,11 +40,64 @@ export type OfficialAccountsState = {
   refreshingAccountId: string | null;
   refreshNotice: string | null;
   refreshError: string | null;
+  mutatingAction: { accountId: string; kind: "star" | "unfollow" } | null;
+  mutationError: { kind: "star" | "unfollow"; message: string } | null;
+  followDialogOpen: boolean;
+  setFollowDialogOpen: (open: boolean) => void;
   clearRefreshFeedback: () => void;
+  clearMutationError: () => void;
   reloadAll: () => void;
   loadMoreFeed: () => Promise<void>;
   refreshAccount: (id: string) => Promise<void>;
+  searchAccount: (query: string) => Promise<OfficialAccountSearchResult>;
+  followAccount: (input: FollowOfficialAccountRequest, idempotencyKey?: string) => Promise<string | null>;
+  unfollowAccount: (id: string) => Promise<boolean>;
+  toggleStarAccount: (id: string, starred: boolean) => Promise<void>;
 };
+
+function opStringField(result: unknown, key: string): string | null {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const value = (result as Record<string, unknown>)[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function opNumberField(result: unknown, key: string): number | null {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+  const value = (result as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function describeOperationFailure(done: NativeOperation): string {
+  if (done.state === "needs_review") {
+    return t("officialAccounts.operationNeedsReview");
+  }
+  if (opStringField(done.result, "remoteOutcome") === "rejected") {
+    const serviceCode = opNumberField(done.result, "serviceCode");
+    return serviceCode != null ? t("officialAccounts.operationRejectedCode", { code: serviceCode }) : t("officialAccounts.operationRejected");
+  }
+  return opStringField(done.result, "code") ?? done.state;
+}
+
+async function waitForContactOperation(
+  client: Connection["session"]["client"],
+  accountId: string,
+  operationId: string,
+  isStale: () => boolean,
+): Promise<NativeOperation | null> {
+  const deadline = Date.now() + OP_TIMEOUT_MS;
+  for (;;) {
+    if (isStale()) return null;
+    const current = await client.operation(accountId, operationId);
+    if (isStale()) return null;
+    if (["succeeded", "failed", "needs_review", "cancelled"].includes(current.state)) {
+      return current;
+    }
+    if (Date.now() > deadline) {
+      throw new OfficialAccountActionError(t("officialAccounts.operationTimedOut"));
+    }
+    await new Promise((resolve) => setTimeout(resolve, OP_POLL_MS));
+  }
+}
 
 export function useOfficialAccounts({
   connection,
@@ -63,6 +127,17 @@ export function useOfficialAccounts({
   const [refreshingAccountId, setRefreshingAccountId] = useState<string | null>(null);
   const [refreshNotice, setRefreshNotice] = useState<{ accountId: string; status: string } | null>(null);
   const [refreshError, setRefreshError] = useState<{ accountId: string; message: string } | null>(null);
+  const [mutatingAction, setMutatingAction] = useState<{ accountId: string; kind: "star" | "unfollow" } | null>(null);
+  const [mutationError, setMutationError] = useState<{ accountId: string; kind: "star" | "unfollow"; message: string } | null>(null);
+  const [followDialogOpen, setFollowDialogOpen] = useState(false);
+
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
 
   const generationRef = useRef(0);
   const accountsRequestRef = useRef(0);
@@ -102,6 +177,9 @@ export function useOfficialAccounts({
     setRefreshingAccountId(null);
     setRefreshNotice(null);
     setRefreshError(null);
+    setMutatingAction(null);
+    setMutationError(null);
+    setFollowDialogOpen(false);
   }, []);
 
   const lastScopeRef = useRef<string | null>(null);
@@ -240,14 +318,13 @@ export function useOfficialAccounts({
     if (!active || !account) return;
     setRefreshNotice(null);
     setRefreshError(null);
+    setMutationError(null);
     const generation = generationRef.current;
     void fetchFeed(account, generation, selectedId, { clearExisting: true });
   }, [active, account, selectedId, fetchFeed]);
 
   const inListSelected = selectedId ? (accounts.find((item) => item.id === selectedId) ?? null) : null;
 
-  // Fetch an individual Official Account when selected directly (e.g. an unfollowed
-  // saved account or one beyond the sidebar list) so detail views do not show a false error.
   useEffect(() => {
     const request = ++fallbackRequestRef.current;
     if (!active || !account || !selectedId || inListSelected || accountsLoading) {
@@ -366,6 +443,127 @@ export function useOfficialAccounts({
     [account, refreshingAccountId, session.client],
   );
 
+  const searchAccount = useCallback(
+    async (query: string) => {
+      if (!account) throw new Error("No active account");
+      return session.client.searchOfficialAccounts(account, query);
+    },
+    [account, session.client],
+  );
+
+  const followAccount = useCallback(
+    async (input: FollowOfficialAccountRequest, idempotencyKey?: string) => {
+      if (!account) throw new Error("No active account");
+      const generation = generationRef.current;
+      const isStale = () => unmountedRef.current || generation !== generationRef.current;
+      const key = idempotencyKey ?? `oa-follow-${crypto.randomUUID()}`;
+      const op = await session.client.followOfficialAccount(account, input, key);
+      const done = await waitForContactOperation(session.client, account, op.id, isStale);
+      if (!done || isStale()) return null;
+      if (done.state !== "succeeded") {
+        throw new OfficialAccountActionError(describeOperationFailure(done), done.state);
+      }
+      const canonical = opStringField(done.result, "accountId") ?? opStringField(done.result, "peerId") ?? input.id ?? null;
+      void session.client.sync(account).catch(() => {});
+      // Poll the single account record until it projects as followed (works past 200 accounts).
+      if (canonical) {
+        const deadline = Date.now() + 8_000;
+        for (;;) {
+          if (isStale()) return null;
+          try {
+            const detail = await session.client.officialAccount(account, canonical);
+            if (detail.followed) break;
+          } catch {
+            // Account row may not be projected yet.
+          }
+          if (Date.now() > deadline) break;
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      }
+      if (isStale()) return null;
+      await fetchAccounts(account, generation, true);
+      if (isStale()) return null;
+      return canonical;
+    },
+    [account, fetchAccounts, session.client],
+  );
+
+  const unfollowAccount = useCallback(
+    async (id: string) => {
+      if (!account || mutatingAction) return false;
+      const generation = generationRef.current;
+      const isStale = () => unmountedRef.current || generation !== generationRef.current;
+      setMutatingAction({ accountId: id, kind: "unfollow" });
+      setMutationError(null);
+      try {
+        const op = await session.client.unfollowOfficialAccount(account, id);
+        const done = await waitForContactOperation(session.client, account, op.id, isStale);
+        if (!done || isStale()) return false;
+        if (done.state !== "succeeded") {
+          throw new OfficialAccountActionError(describeOperationFailure(done), done.state);
+        }
+        void session.client.sync(account).catch(() => {});
+        // Poll the single account record until followed becomes false or the row disappears.
+        const deadline = Date.now() + 8_000;
+        for (;;) {
+          if (isStale()) return false;
+          try {
+            const detail = await session.client.officialAccount(account, id);
+            if (!detail.followed) break;
+          } catch {
+            break;
+          }
+          if (Date.now() > deadline) break;
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+        if (isStale()) return false;
+        await fetchAccounts(account, generation, true);
+        return !isStale();
+      } catch (err) {
+        if (!isStale() && selectedIdRef.current === id) {
+          setMutationError({ accountId: id, kind: "unfollow", message: readableError(err) });
+        }
+        return false;
+      } finally {
+        if (!isStale()) {
+          setMutatingAction(null);
+        }
+      }
+    },
+    [account, fetchAccounts, mutatingAction, session.client],
+  );
+
+  const toggleStarAccount = useCallback(
+    async (id: string, starred: boolean) => {
+      if (!account || mutatingAction) return;
+      const generation = generationRef.current;
+      const isStale = () => unmountedRef.current || generation !== generationRef.current;
+      setMutatingAction({ accountId: id, kind: "star" });
+      setMutationError(null);
+      try {
+        const op = await session.client.setOfficialAccountStarred(account, id, starred);
+        const done = await waitForContactOperation(session.client, account, op.id, isStale);
+        if (!done || isStale()) return;
+        if (done.state !== "succeeded") {
+          throw new OfficialAccountActionError(describeOperationFailure(done), done.state);
+        }
+        await fetchAccounts(account, generation, true);
+        if (!isStale()) {
+          setFallbackAccount((current) => (current?.id === id ? { ...current, starred } : current));
+        }
+      } catch (err) {
+        if (!isStale() && selectedIdRef.current === id) {
+          setMutationError({ accountId: id, kind: "star", message: readableError(err) });
+        }
+      } finally {
+        if (!isStale()) {
+          setMutatingAction(null);
+        }
+      }
+    },
+    [account, fetchAccounts, mutatingAction, session.client],
+  );
+
   const reloadAll = useCallback(() => {
     if (!account) return;
     const generation = generationRef.current;
@@ -376,6 +574,10 @@ export function useOfficialAccounts({
   const clearRefreshFeedback = useCallback(() => {
     setRefreshNotice(null);
     setRefreshError(null);
+  }, []);
+
+  const clearMutationError = useCallback(() => {
+    setMutationError(null);
   }, []);
 
   const selectedAccount = inListSelected ?? (fallbackAccount?.id === selectedId ? fallbackAccount : null);
@@ -400,9 +602,18 @@ export function useOfficialAccounts({
     refreshingAccountId,
     refreshNotice: refreshNotice?.accountId === selectedId ? refreshNotice.status : null,
     refreshError: refreshError?.accountId === selectedId ? refreshError.message : null,
+    mutatingAction,
+    mutationError: mutationError?.accountId === selectedId ? { kind: mutationError.kind, message: mutationError.message } : null,
+    followDialogOpen,
+    setFollowDialogOpen,
     clearRefreshFeedback,
+    clearMutationError,
     reloadAll,
     loadMoreFeed,
     refreshAccount,
+    searchAccount,
+    followAccount,
+    unfollowAccount,
+    toggleStarAccount,
   };
 }

@@ -11,6 +11,9 @@ use wechat_store::Store;
 #[derive(Default)]
 struct MockState {
     attr_replies: Mutex<VecDeque<Result<BizAttrSyncReply>>>,
+    contact_rpc_replies: Mutex<VecDeque<Result<Vec<u8>>>>,
+    seen_contact_rpcs: Mutex<Vec<wechat_protocol::ContactRpc>>,
+    contact_lookup_replies: Mutex<VecDeque<Result<Vec<u8>>>>,
     http_pages: Mutex<VecDeque<Result<HttpResponse>>>,
     seen_urls: Mutex<Vec<String>>,
 }
@@ -67,6 +70,31 @@ impl Upstream for MockUpstream {
             .unwrap()
             .pop_front()
             .unwrap_or_else(|| Err(anyhow::anyhow!("no mock bizattrsync queued")))
+    }
+    fn contact_rpc_raw(
+        &self,
+        _: &mut AccountState,
+        request: &wechat_protocol::ContactRpc,
+    ) -> Result<Vec<u8>> {
+        self.0
+            .seen_contact_rpcs
+            .lock()
+            .unwrap()
+            .push(request.clone());
+        self.0
+            .contact_rpc_replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(anyhow::anyhow!("no mock contact_rpc queued")))
+    }
+    fn lookup_contacts_raw(&self, _: &mut AccountState, _: &[String]) -> Result<Vec<u8>> {
+        self.0
+            .contact_lookup_replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(anyhow::anyhow!("no mock lookup_contacts_raw queued")))
     }
 }
 
@@ -426,6 +454,546 @@ async fn feed_pagination_and_secondary_article_read() {
         )
         .unwrap_err();
     assert!(codes::INVALID_CURSOR.is(&bad));
+}
+
+async fn wait_contact_op(core: &Core, id: &str) -> wechat_store::Operation {
+    for _ in 0..200 {
+        let op = core.store.operation("one", id).unwrap();
+        if matches!(op.state.as_str(), "succeeded" | "failed" | "needs_review") {
+            return op;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting for operation {id}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn search_follow_unfollow_and_star_official_accounts() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // 1. Search returns verified OA profile with sealed targetRef (never raw @stranger/ticket).
+    let customized = p::message(&[p::uint(1, 0), p::bytes(2, br#"{"ServiceType":1}"#)]).unwrap();
+    let search_raw = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_abc@stranger")),
+        p::bytes(3, &p::bytes(1, b"Demo OA")),
+        p::bytes(10, b"Brief"),
+        p::uint(12, 24),
+        p::bytes(13, b"Org"),
+        p::bytes(24, &customized),
+        p::bytes(26, b"demo-oa"),
+        p::bytes(30, b"v4_tkt@stranger"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(search_raw));
+    let found = core
+        .search_official_account("one", "demo-oa")
+        .await
+        .unwrap();
+    assert_eq!(found.display_name, "Demo OA");
+    assert_eq!(found.kind, OfficialAccountKind::Service);
+    assert!(found.verified);
+    assert!(!found.followed);
+    let target_ref = found.target_ref.expect("sealed targetRef");
+    assert!(!target_ref.contains("stranger"));
+    assert!(!target_ref.contains("v4_tkt"));
+
+    // 2. Follow using sealed targetRef submits CGI 137 OpCode=1 Scene=3 and returns canonical gh_ ID.
+    let follow_reply =
+        p::message(&[p::bytes(1, &p::int32(1, 0)), p::bytes(2, b"gh_demo")]).unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(follow_reply));
+    let op = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: None,
+                target_ref: Some(target_ref),
+            },
+            "follow-key-1",
+        )
+        .await
+        .unwrap();
+    let done = wait_contact_op(&core, &op.id).await;
+    assert_eq!(done.state, "succeeded", "{}", done.result);
+    assert_eq!(done.result["accountId"], "gh_demo");
+    assert_eq!(done.result["profileProjection"], "awaiting_contact_sync");
+
+    // 3. Star a followed OA (gh_news) projects flag bit 0x40 immediately.
+    let raw_record = p::message(&[
+        p::bytes(1, &p::bytes(1, b"gh_news")),
+        p::bytes(2, &p::bytes(1, b"Daily News")),
+        p::bytes(3, &p::bytes(1, b"DN")),
+        p::bytes(4, &p::bytes(1, b"DailyNews")),
+        p::uint(5, 0),
+        p::bytes(6, &p::buffer(b"")),
+        p::uint(7, u64::from(u32::MAX)),
+        p::uint(8, 3),
+        p::uint(9, 0),
+        p::bytes(10, &p::bytes(1, b"")),
+        p::bytes(11, &p::bytes(1, b"")),
+        p::bytes(12, &p::bytes(1, b"")),
+        p::uint(13, 0),
+        p::uint(14, 0),
+    ])
+    .unwrap();
+    let lookup_raw = p::message(&[
+        p::bytes(1, &p::uint(1, 0)),
+        p::uint(2, 1),
+        p::bytes(3, &raw_record),
+        p::uint(4, 0),
+    ])
+    .unwrap();
+    mock.contact_lookup_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(lookup_raw));
+    let oplog_ok = p::message(&[
+        p::int32(1, 0),
+        p::bytes(
+            2,
+            &p::message(&[p::uint(1, 1), p::bytes(2, &p::varint(0)), p::bytes(3, b"")]).unwrap(),
+        ),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(oplog_ok.clone()));
+    let star_op = core
+        .set_official_account_starred("one", "gh_news", true, "star-key-1")
+        .await
+        .unwrap();
+    let star_done = wait_contact_op(&core, &star_op.id).await;
+    assert_eq!(star_done.state, "succeeded", "{}", star_done.result);
+    assert!(core.official_account("one", "gh_news").unwrap().starred);
+
+    // 4. Unfollow gh_news sends CGI 681 opcode 4.
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(oplog_ok));
+    let unfollow_op = core
+        .unfollow_official_account("one", "gh_news", "unfollow-key-1")
+        .await
+        .unwrap();
+    let unfollow_done = wait_contact_op(&core, &unfollow_op.id).await;
+    assert_eq!(unfollow_done.state, "succeeded", "{}", unfollow_done.result);
+    assert_eq!(unfollow_done.result["peerId"], "gh_news");
+
+    // 5. Reject folding an Official Account while allowing pin/mute target admission.
+    let fold_err = core
+        .check_group_target(
+            "one",
+            &wechat_protocol::GroupMutation::Fold {
+                thread_id: "gh_news".into(),
+                folded: true,
+            },
+        )
+        .unwrap_err();
+    assert!(codes::ORDINARY_CONTACT_REQUIRED.is(&fold_err));
+    assert!(core
+        .check_group_target(
+            "one",
+            &wechat_protocol::GroupMutation::Mute {
+                thread_id: "gh_news".into(),
+                muted: true,
+            },
+        )
+        .is_ok());
+    // Seed a session row via an incoming message so thread_exists("gh_news") is true for Pin.
+    let session_cmd = add_msg_cmd(1, "gh_news", "synthetic_self", "Hello", 9901, 1_735_000_900);
+    core.apply_sync_command("one", &session_cmd, "oa-pin-session", "live")
+        .unwrap();
+    assert!(core
+        .check_group_target(
+            "one",
+            &wechat_protocol::GroupMutation::Pin {
+                thread_id: "gh_news".into(),
+                pinned: true,
+            },
+        )
+        .is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn direct_gh_follow_already_followed_noop_and_stranger_filter() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // Direct gh_* follow uses Scene=33, already-followed direct follow is a no-op,
+    // and bare "gh_" or "@stranger" echo never leaks into public operation result.
+    let stranger_echo = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, b"v3_leak@stranger"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(stranger_echo));
+    let direct_op = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: Some("gh_direct_only".into()),
+                target_ref: None,
+            },
+            "follow-direct-1",
+        )
+        .await
+        .unwrap();
+    let direct_done = wait_contact_op(&core, &direct_op.id).await;
+    assert_eq!(direct_done.state, "succeeded", "{}", direct_done.result);
+    assert_eq!(direct_done.result["accountId"], "gh_direct_only");
+
+    // Already-followed OA succeeds without an upstream RPC.
+    let noop_op = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: Some("weixin".into()),
+                target_ref: None,
+            },
+            "follow-already-1",
+        )
+        .await
+        .unwrap();
+    let noop_done = wait_contact_op(&core, &noop_op.id).await;
+    assert_eq!(noop_done.state, "succeeded", "{}", noop_done.result);
+    assert_eq!(noop_done.result["changed"], false);
+    assert_eq!(noop_done.result["relationship"], "followed");
+
+    // Bare "gh_" is rejected.
+    let bare_err = core
+        .follow_official_account_rpc(
+            "one",
+            Some("gh_"),
+            None,
+            &crate::sync_projection::encrypted_roundtrip::state(),
+        )
+        .err()
+        .expect("bare gh_ should fail");
+    assert!(codes::INVALID_OFFICIAL_ACCOUNT.is(&bare_err));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn target_ref_already_followed_skips_rpc_and_contact_sync_settles_follow() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // 1. Search matching an already-followed OA ("dailynews" -> gh_news):
+    // following with that targetRef skips CGI 137 completely.
+    let existing_search = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_existing@stranger")),
+        p::bytes(3, &p::bytes(1, b"Daily News")),
+        p::uint(12, 24),
+        p::bytes(16, b"dailynews"),
+        p::bytes(30, b"v4_existing@stranger"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(existing_search));
+    let found_existing = core
+        .search_official_account("one", "dailynews")
+        .await
+        .unwrap();
+    assert!(found_existing.followed);
+    let rpcs_before = mock.seen_contact_rpcs.lock().unwrap().len();
+    let noop_ref_op = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: None,
+                target_ref: found_existing.target_ref,
+            },
+            "follow-existing-ref-1",
+        )
+        .await
+        .unwrap();
+    let noop_ref_done = wait_contact_op(&core, &noop_ref_op.id).await;
+    assert_eq!(noop_ref_done.state, "succeeded", "{}", noop_ref_done.result);
+    assert_eq!(noop_ref_done.result["changed"], false);
+    assert_eq!(noop_ref_done.result["relationship"], "followed");
+    assert_eq!(noop_ref_done.result["accountId"], "gh_news");
+    assert_eq!(mock.seen_contact_rpcs.lock().unwrap().len(), rpcs_before);
+
+    // 2. Follow with canonical username in CGI 137 reply settles via contact sync.
+    let follow_ok = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, b"gh_settled_direct"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(follow_ok));
+    let op1 = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: Some("gh_settled_direct".into()),
+                target_ref: None,
+            },
+            "follow-settle-1",
+        )
+        .await
+        .unwrap();
+    let pending1 = wait_contact_op(&core, &op1.id).await;
+    assert_eq!(
+        pending1.result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    core.settle_contact_relationship("one", "gh_settled_direct", true, "rcpt-1")
+        .unwrap();
+    let settled1 = core.store.operation("one", &op1.id).unwrap();
+    assert_eq!(settled1.result["relationship"], "followed");
+    assert_eq!(settled1.result["profileProjection"], "complete");
+    assert_eq!(settled1.result["accountId"], "gh_settled_direct");
+
+    // 3. Follow by targetRef where CGI 137 omits canonical username settles through
+    // encrypt_username (@stranger) lookup in contact.db once ModContact projects.
+    let anon_search = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_settle_anon@stranger")),
+        p::bytes(3, &p::bytes(1, b"Anon OA")),
+        p::uint(12, 24),
+        p::bytes(16, b"anonoa"),
+        p::bytes(30, b"v4_settle_anon@stranger"),
+    ])
+    .unwrap();
+    let follow_no_username = p::message(&[p::bytes(1, &p::int32(1, 0))]).unwrap();
+    {
+        let mut q = mock.contact_rpc_replies.lock().unwrap();
+        q.push_back(Ok(anon_search));
+        q.push_back(Ok(follow_no_username));
+    }
+    let found_anon = core.search_official_account("one", "anonoa").await.unwrap();
+    let op2 = core
+        .follow_official_account(
+            "one",
+            crate::FollowOfficialAccountRequest {
+                id: None,
+                target_ref: found_anon.target_ref,
+            },
+            "follow-settle-anon-1",
+        )
+        .await
+        .unwrap();
+    let pending2 = wait_contact_op(&core, &op2.id).await;
+    assert_eq!(
+        pending2.result["profileProjection"],
+        "awaiting_contact_sync"
+    );
+    assert!(pending2.result["accountId"].is_null());
+
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let conn =
+        rusqlite::Connection::open(location.root().join("db_storage/contact/contact.db")).unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(conn.handle(), [7u8; 32].as_ptr().cast(), 32) },
+        0
+    );
+    conn.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO contact(id,username,local_type,alias,encrypt_username,flag,delete_flag,\
+         verify_flag,remark,remark_quan_pin,remark_pin_yin_initial,nick_name,pin_yin_initial,\
+         quan_pin,big_head_url,small_head_url,head_img_md5,chat_room_notify,is_in_chat_room,\
+         description,extra_buffer,chat_room_type) VALUES \
+         (20,'gh_settled_anon',1,'anonoa','v3_settle_anon@stranger',3,0,24,'','','','Anon OA',\
+          'AO','AnonOA','','','',0,0,'',X'',0)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    core.settle_contact_relationship("one", "gh_settled_anon", true, "rcpt-2")
+        .unwrap();
+    let settled2 = core.store.operation("one", &op2.id).unwrap();
+    assert_eq!(settled2.result["relationship"], "followed");
+    assert_eq!(settled2.result["profileProjection"], "complete");
+    assert_eq!(settled2.result["accountId"], "gh_settled_anon");
+    assert_eq!(settled2.result["peerId"], "gh_settled_anon");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn official_account_target_ref_security_and_search_errors() {
+    let (_dir, core, mock) = fixture();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    core.store
+        .put_runtime(
+            "one",
+            "validated-generation",
+            core.ownership_generation.as_bytes(),
+        )
+        .unwrap();
+
+    // Non-OA search match (verify_flag == 0) maps to OFFICIAL_ACCOUNT_NOT_FOUND.
+    let person_raw = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_person@stranger")),
+        p::bytes(3, &p::bytes(1, b"Regular Person")),
+        p::uint(12, 0),
+        p::bytes(30, b"v4_person@stranger"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(person_raw));
+    let err = core
+        .search_official_account("one", "regular-person")
+        .await
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_NOT_FOUND.is(&err));
+
+    // Ret = -4 maps to OFFICIAL_ACCOUNT_NOT_FOUND.
+    let not_found_raw = p::message(&[p::bytes(1, &p::int32(1, -4))]).unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(not_found_raw));
+    let err = core
+        .search_official_account("one", "missing-oa")
+        .await
+        .unwrap_err();
+    assert!(codes::OFFICIAL_ACCOUNT_NOT_FOUND.is(&err));
+
+    // Mint a valid targetRef, then verify tamper, wrong account, session rotation, and logout epoch.
+    let search_raw = p::message(&[
+        p::bytes(1, &p::int32(1, 0)),
+        p::bytes(2, &p::bytes(1, b"v3_sec@stranger")),
+        p::bytes(3, &p::bytes(1, b"Sec OA")),
+        p::uint(12, 24),
+        p::bytes(30, b"v4_sec@stranger"),
+    ])
+    .unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(search_raw));
+    let found = core.search_official_account("one", "sec-oa").await.unwrap();
+    let target_ref = found.target_ref.expect("targetRef");
+
+    // Ret = -13 preserves AUTH_REQUIRED rather than OFFICIAL_ACCOUNT_UPSTREAM_REJECTED.
+    let auth_raw = p::message(&[p::bytes(1, &p::int32(1, -13))]).unwrap();
+    mock.contact_rpc_replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(auth_raw));
+    let err = core
+        .search_official_account("one", "session-expired-oa")
+        .await
+        .unwrap_err();
+    assert!(codes::AUTH_REQUIRED.is(&err));
+
+    let mut state = crate::sync_projection::encrypted_roundtrip::state();
+    state.session_key = vec![1; 16];
+
+    // Malformed / tampered ref -> OFFICIAL_ACCOUNT_TARGET_INVALID.
+    let err = core
+        .follow_official_account_rpc("one", None, Some("not-valid-base64!!!"), &state)
+        .err()
+        .expect("tampered ref should fail");
+    assert!(codes::OFFICIAL_ACCOUNT_TARGET_INVALID.is(&err));
+
+    // Wrong account cannot open account "one"'s sealed ref.
+    core.store.create_account("two").unwrap();
+    let err = core
+        .follow_official_account_rpc("two", None, Some(&target_ref), &state)
+        .err()
+        .expect("wrong account should fail");
+    assert!(codes::OFFICIAL_ACCOUNT_TARGET_INVALID.is(&err));
+
+    // Session key rotation invalidates with OFFICIAL_ACCOUNT_TARGET_STALE.
+    let mut rotated = state.clone();
+    rotated.session_key = vec![2; 16];
+    let err = core
+        .follow_official_account_rpc("one", None, Some(&target_ref), &rotated)
+        .err()
+        .expect("rotated session should fail");
+    assert!(codes::OFFICIAL_ACCOUNT_TARGET_STALE.is(&err));
+
+    // Logout epoch bump invalidates with OFFICIAL_ACCOUNT_TARGET_STALE.
+    core.store
+        .put_runtime("one", "logout-epoch", b"epoch-2")
+        .unwrap();
+    let err = core
+        .follow_official_account_rpc("one", None, Some(&target_ref), &state)
+        .err()
+        .expect("logout epoch should fail");
+    assert!(codes::OFFICIAL_ACCOUNT_TARGET_STALE.is(&err));
+
+    // Pinning an OA whose ModContact omits optional fields 82/83 builds a valid pin request.
+    let oa_raw = p::message(&[
+        p::bytes(1, &p::bytes(1, b"gh_news")),
+        p::bytes(2, &p::bytes(1, b"Daily News")),
+        p::bytes(3, &p::bytes(1, b"DN")),
+        p::bytes(4, &p::bytes(1, b"DailyNews")),
+        p::uint(5, 0),
+        p::bytes(6, &p::buffer(b"")),
+        p::uint(7, u64::from(u32::MAX)),
+        p::uint(8, 3),
+        p::uint(9, 0),
+        p::bytes(10, &p::bytes(1, b"")),
+        p::bytes(11, &p::bytes(1, b"")),
+        p::bytes(12, &p::bytes(1, b"")),
+        p::uint(13, 0),
+        p::uint(14, 0),
+    ])
+    .unwrap();
+    let oa_record = wechat_protocol::ContactRecord {
+        username: "gh_news".into(),
+        nickname: Some("Daily News".into()),
+        remark: None,
+        alias: Some("dailynews".into()),
+        large_avatar_url: None,
+        small_avatar_url: None,
+        raw: oa_raw,
+    };
+    let requests = wechat_protocol::contact_pinning_requests(&oa_record, true).unwrap();
+    assert!(!requests.is_empty());
 }
 
 #[test]

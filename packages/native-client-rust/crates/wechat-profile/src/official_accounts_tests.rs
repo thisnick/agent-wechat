@@ -468,3 +468,82 @@ fn official_account_messages_tie_breaks_equal_timestamps_across_tables_and_shard
     }
     assert_eq!(paged, expected);
 }
+
+#[test]
+fn followed_official_accounts_support_pin_mute_and_star_but_not_fold() {
+    let (_dir, location, keys, options) = fixture();
+    let conn = open_write(&location, "contact/contact.db", &keys, false).unwrap();
+    conn.execute(
+        "INSERT INTO contact(id,username,local_type,alias,encrypt_username,flag,delete_flag,\
+         verify_flag,remark,remark_quan_pin,remark_pin_yin_initial,nick_name,pin_yin_initial,\
+         quan_pin,big_head_url,small_head_url,head_img_md5,chat_room_notify,is_in_chat_room,\
+         description,extra_buffer,chat_room_type) VALUES \
+         (30,'gh_manage',1,'mng','',3,0,24,'','','','Manage OA','MO','ManageOA',\
+          '','','',0,0,'',X'',0),\
+         (31,'gh_left',1,'lft','',2,0,24,'','','','Left OA','LO','LeftOA',\
+          '','','',0,0,'',X'',0)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let sess = open_write(&location, "session/session.db", &keys, false).unwrap();
+    sess.execute(
+        "INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,is_hidden,\
+         summary,draft,status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,\
+         last_msg_locald_id,last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,\
+         last_msg_ext_type) VALUES ('gh_manage',0,0,0,0,'','',0,1700000000,1700000000,0,0,0,0,'','',0)",
+        [],
+    )
+    .unwrap();
+    drop(sess);
+
+    let r = reader(&location, &keys);
+    let ids = vec!["gh_manage".to_owned(), "gh_left".to_owned()];
+    assert_eq!(
+        r.thread_pinned(&ids).unwrap().get("gh_manage"),
+        Some(&Some(false))
+    );
+    assert_eq!(
+        r.thread_muted(&ids).unwrap().get("gh_manage"),
+        Some(&Some(false))
+    );
+    assert_eq!(r.thread_folded(&ids).unwrap().get("gh_manage"), Some(&None));
+    assert_eq!(r.thread_pinned(&ids).unwrap().get("gh_left"), Some(&None));
+    assert_eq!(r.thread_muted(&ids).unwrap().get("gh_left"), Some(&None));
+    drop(r);
+
+    // Pin, mute, and star patches all apply cleanly to followed Official Accounts.
+    let pin = crate::apply_contact_pin_patch(
+        &location,
+        &keys,
+        "gh_manage",
+        true,
+        false,
+        1_700_000_100,
+        &options,
+    )
+    .unwrap();
+    assert!(pin.is_some());
+    assert!(
+        crate::apply_contact_mute_patch(&location, &keys, "gh_manage", true, &options)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        crate::apply_contact_flag_patch(&location, &keys, "gh_manage", 0x40, true, &options)
+            .unwrap()
+            .is_some()
+    );
+
+    let r = reader(&location, &keys);
+    assert_eq!(
+        r.thread_pinned(&ids).unwrap().get("gh_manage"),
+        Some(&Some(true))
+    );
+    assert_eq!(
+        r.thread_muted(&ids).unwrap().get("gh_manage"),
+        Some(&Some(true))
+    );
+    let oa = r.official_account("gh_manage").unwrap().unwrap();
+    assert_eq!(oa.flag & (0x40 | 0x200 | 0x800), 0x40 | 0x200 | 0x800);
+}

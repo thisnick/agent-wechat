@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { OfficialAccountActionError, shouldResetFollowAttemptKey } from "../src/official-accounts/official-account-error.ts";
 import { useOfficialAccounts } from "../src/official-accounts/use-official-accounts.ts";
 
 class FakeNode {
@@ -462,6 +463,159 @@ test("useOfficialAccounts ignores unrelated chat events, preserves paged tail on
     latest.feedItems.map((item) => item.messageId),
     ["m_beta_1"],
   );
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts handles follow, unfollow, star, rejected serviceCode, and needs_review messages", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  const followedSet = new Set(["gh_alpha"]);
+  const starredSet = new Set();
+  let nextOpResult = { state: "succeeded", result: { accountId: "gh_new" } };
+  const followKeys = [];
+
+  const client = {
+    async officialAccounts() {
+      const items = [...followedSet].map((id) => ({
+        ...makeAccount(id, id),
+        starred: starredSet.has(id),
+      }));
+      return { items, total: items.length };
+    },
+    async officialAccount(_account, id) {
+      return {
+        ...makeAccount(id, id),
+        followed: followedSet.has(id),
+        starred: starredSet.has(id),
+      };
+    },
+    async officialAccountsFeed() {
+      return { items: [], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+    async sync() {
+      return { id: "sync_1" };
+    },
+    async searchOfficialAccounts(_account, query) {
+      return {
+        query,
+        displayName: "New OA",
+        kind: "subscription",
+        verified: true,
+        followed: false,
+        hasMenu: false,
+        menuItemCount: 0,
+        targetRef: "ref-new-1",
+        expiresAt: 1_800_000_000,
+      };
+    },
+    async followOfficialAccount(_account, _input, key) {
+      followKeys.push(key);
+      if (nextOpResult.state === "succeeded") followedSet.add("gh_new");
+      return { id: "op_follow" };
+    },
+    async unfollowOfficialAccount(_account, id) {
+      if (nextOpResult.state === "succeeded") followedSet.delete(id);
+      return { id: "op_unfollow" };
+    },
+    async setOfficialAccountStarred(_account, id, starred) {
+      if (nextOpResult.state === "succeeded") {
+        if (starred) starredSet.add(id);
+        else starredSet.delete(id);
+      }
+      return { id: "op_star" };
+    },
+    async operation(_account, id) {
+      return { id, ...nextOpResult };
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    latest = value;
+  };
+  const root = createRoot(container);
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_alpha", onChange }));
+  });
+
+  // 1. Search and follow with explicit retained idempotency key succeeds and refreshes accounts.
+  const searchMatch = await latest.searchAccount("newoa");
+  assert.equal(searchMatch.targetRef, "ref-new-1");
+  let followedId = null;
+  await act(async () => {
+    followedId = await latest.followAccount({ targetRef: "ref-new-1" }, "stable-follow-key");
+  });
+  assert.equal(followedId, "gh_new");
+  assert.deepEqual(followKeys, ["stable-follow-key"]);
+  assert.ok(latest.accounts.some((a) => a.id === "gh_new"));
+
+  // 2. Rejected follow reports translated message with serviceCode and marks
+  // definitive failed state so a subsequent retry generates a fresh key.
+  nextOpResult = { state: "failed", result: { remoteOutcome: "rejected", serviceCode: -44 } };
+  let rejectedError = null;
+  try {
+    await act(async () => {
+      await latest.followAccount({ targetRef: "ref-new-1" }, "stable-follow-key");
+    });
+  } catch (err) {
+    rejectedError = err;
+  }
+  assert.ok(rejectedError instanceof OfficialAccountActionError);
+  assert.match(rejectedError.message, /code -44/i);
+  assert.equal(rejectedError.operationState, "failed");
+  assert.equal(shouldResetFollowAttemptKey(rejectedError), true);
+
+  // 3. Uncertain follow (needs_review) explains the change may have already gone through
+  // and keeps the retained key (as do timeouts and dropped network errors).
+  nextOpResult = { state: "needs_review", result: {} };
+  let uncertainError = null;
+  try {
+    await act(async () => {
+      await latest.followAccount({ id: "gh_other" });
+    });
+  } catch (err) {
+    uncertainError = err;
+  }
+  assert.ok(uncertainError instanceof OfficialAccountActionError);
+  assert.match(uncertainError.message, /may already have gone through/i);
+  assert.equal(uncertainError.operationState, "needs_review");
+  assert.equal(shouldResetFollowAttemptKey(uncertainError), false);
+  assert.equal(shouldResetFollowAttemptKey(new OfficialAccountActionError("Timed out")), false);
+  assert.equal(shouldResetFollowAttemptKey(new Error("network drop")), false);
+
+  // 4. Star & unstar succeed and update account list.
+  nextOpResult = { state: "succeeded", result: {} };
+  await act(async () => {
+    await latest.toggleStarAccount("gh_alpha", true);
+  });
+  assert.equal(latest.accounts.find((a) => a.id === "gh_alpha")?.starred, true);
+  assert.equal(latest.mutationError, null);
+
+  // Rejected star populates mutationError with translated message + serviceCode.
+  nextOpResult = { state: "failed", result: { remoteOutcome: "rejected", serviceCode: -2 } };
+  await act(async () => {
+    await latest.toggleStarAccount("gh_alpha", false);
+  });
+  assert.equal(latest.mutationError?.kind, "star");
+  assert.match(latest.mutationError?.message ?? "", /code -2/i);
+
+  // 5. Unfollow removes account from followed list and returns true.
+  nextOpResult = { state: "succeeded", result: {} };
+  let unfollowed = false;
+  await act(async () => {
+    unfollowed = await latest.unfollowAccount("gh_alpha");
+  });
+  assert.equal(unfollowed, true);
+  assert.ok(!latest.accounts.some((a) => a.id === "gh_alpha"));
 
   await act(async () => {
     root.unmount();

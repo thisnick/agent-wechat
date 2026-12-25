@@ -36,7 +36,9 @@ impl Core {
         let awaits_contact_sync = matches!(attempt.action, ContactMutation::AcceptRequest { .. })
             || (matches!(
                 attempt.action,
-                ContactMutation::UpdatePrivacy { .. } | ContactMutation::RemoveContact { .. }
+                ContactMutation::UpdatePrivacy { .. }
+                    | ContactMutation::RemoveContact { .. }
+                    | ContactMutation::FollowOfficialAccount { .. }
             ) || wecom_edit)
                 && attempt.rpc.is_some();
         let awaits_remark_refresh = match &attempt.action {
@@ -99,7 +101,8 @@ impl Core {
                         body: rpc.body.clone(),
                         opcode: Some(match attempt.action {
                             ContactMutation::UpdateRemark { .. }
-                            | ContactMutation::SetContactFlag { .. } => 2,
+                            | ContactMutation::SetContactFlag { .. }
+                            | ContactMutation::SetOfficialAccountStar { .. } => 2,
                             ContactMutation::UpdateDescription { .. } => 54,
                             _ => 4,
                         }),
@@ -109,6 +112,29 @@ impl Core {
                 )?;
                 ensure!(!r.uncertain, codes::CONTACT_REPLY_UNVERIFIED);
                 r.accepted
+            } else if matches!(
+                attempt.action,
+                ContactMutation::FollowOfficialAccount { .. }
+            ) && rpc.cgi == 137
+            {
+                let raw_fields = wechat_protocol::protobuf::decode(raw)?;
+                let code = wechat_protocol::protobuf::base_code(&raw_fields)?;
+                op.result["serviceCode"] = json!(code);
+                if code == 0 {
+                    if let Ok(decoded) =
+                        wechat_protocol::official_accounts::decode_follow_official_account(raw)
+                    {
+                        if let Some(canonical) = decoded.username.filter(|u| {
+                            crate::official_accounts::validate_official_account_id(u).is_ok()
+                        }) {
+                            op.result["accountId"] = json!(canonical);
+                            op.result["peerId"] = json!(canonical);
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
             } else {
                 let code =
                     wechat_protocol::protobuf::base_code(&wechat_protocol::protobuf::decode(raw)?)?;
@@ -167,56 +193,15 @@ impl Core {
         let options = self.write_options(account, id)?;
         match &attempt.action {
             ContactMutation::SendRequest { message, .. } => {
-                if receipts.stage.is_none() {
-                    let target = attempt
-                        .target
-                        .as_ref()
-                        .context(codes::CONTACT_TARGET_MISSING)?;
-                    let reader = self.profile_reader_owned(account)?;
-                    let old = match reader.contact_request(&target.username) {
-                        Ok(r) => Some(r),
-                        Err(wechat_profile::ProfileError::NotCached) => None,
-                        Err(e) => return Err(e.into()),
-                    };
-                    let time = receipts.time.context(codes::CONTACT_RECEIPT_TIME_MISSING)?;
-                    let input = ContactRequestProjection {
-                        username: target.username.clone(),
-                        encrypted_username: target.username.clone(),
-                        message_type: 37,
-                        message: ContactRequestMessage {
-                            server_id: "0".into(),
-                            content: message.clone(),
-                            timestamp: time,
-                            sender: true,
-                        },
-                        ticket: String::new(),
-                        scene: target.scene,
-                        attention: true,
-                        waiting: true,
-                        aged: wechat_store::unix_seconds().saturating_sub(time) > 259200,
-                    };
-                    receipts.stage = Some(wechat_profile::stage_contact_request_projection(
-                        old.as_ref(),
-                        &input,
-                    )?);
-                    self.store.update_contact_receipts(
-                        account,
-                        id,
-                        &self.vault.seal(
-                            account,
-                            &purpose(id, "receipts"),
-                            &serde_json::to_vec(receipts)?,
-                        )?,
-                    )?;
-                }
-                wechat_profile::apply_contact_request_projection(
-                    &location,
-                    &keys,
-                    receipts.stage.as_ref().unwrap(),
-                    &options,
+                self.project_send_request(
+                    account,
+                    id,
+                    attempt,
+                    receipts,
+                    message,
+                    (&location, &keys, &options),
+                    op,
                 )?;
-                op.result["requestId"] =
-                    json!(request_id(&attempt.target.as_ref().unwrap().username));
             }
             ContactMutation::DeleteRequest {
                 id: request,
@@ -305,7 +290,108 @@ impl Core {
                 description,
                 ..
             } => self.project_description(account, username, description.as_deref(), id, op)?,
+            ContactMutation::FollowOfficialAccount { .. } => {
+                if op.result["accountId"].is_null() {
+                    if let Some(peer) = attempt
+                        .target
+                        .as_ref()
+                        .map(|t| t.username.as_str())
+                        .filter(|u| !u.contains('@'))
+                    {
+                        op.result["accountId"] = json!(peer);
+                        op.result["peerId"] = json!(peer);
+                    }
+                }
+                op.result["changed"] = json!(attempt.rpc.is_some());
+                op.result["relationship"] = json!(if attempt.rpc.is_some() {
+                    AWAITING_CONTACT_SYNC
+                } else {
+                    "followed"
+                });
+            }
+            ContactMutation::SetOfficialAccountStar { username, starred } => {
+                op.result["peerId"] = json!(username);
+                op.result["accountId"] = json!(username);
+                op.result["starred"] = json!(starred);
+                op.result["changed"] = json!(attempt.rpc.is_some());
+                let applied = wechat_profile::apply_contact_flag_patch(
+                    &location,
+                    &keys,
+                    username,
+                    ContactFlag::Star.bit(),
+                    *starred,
+                    &options,
+                )?;
+                ensure!(applied.is_some(), codes::OFFICIAL_ACCOUNT_NOT_FOUND);
+                self.invalidate_profile_reader(account);
+            }
         }
+        Ok(())
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn project_send_request(
+        &self,
+        account: &str,
+        id: &str,
+        attempt: &Attempt,
+        receipts: &mut Receipts,
+        message: &str,
+        (location, keys, options): (
+            &wechat_profile::ProfileLocation,
+            &wechat_profile::KeyFile,
+            &wechat_profile::WriteOptions,
+        ),
+        op: &mut Operation,
+    ) -> Result<()> {
+        if receipts.stage.is_none() {
+            let target = attempt
+                .target
+                .as_ref()
+                .context(codes::CONTACT_TARGET_MISSING)?;
+            let reader = self.profile_reader_owned(account)?;
+            let old = match reader.contact_request(&target.username) {
+                Ok(r) => Some(r),
+                Err(wechat_profile::ProfileError::NotCached) => None,
+                Err(e) => return Err(e.into()),
+            };
+            let time = receipts.time.context(codes::CONTACT_RECEIPT_TIME_MISSING)?;
+            let input = ContactRequestProjection {
+                username: target.username.clone(),
+                encrypted_username: target.username.clone(),
+                message_type: 37,
+                message: ContactRequestMessage {
+                    server_id: "0".into(),
+                    content: message.to_owned(),
+                    timestamp: time,
+                    sender: true,
+                },
+                ticket: String::new(),
+                scene: target.scene,
+                attention: true,
+                waiting: true,
+                aged: wechat_store::unix_seconds().saturating_sub(time) > 259200,
+            };
+            receipts.stage = Some(wechat_profile::stage_contact_request_projection(
+                old.as_ref(),
+                &input,
+            )?);
+            self.store.update_contact_receipts(
+                account,
+                id,
+                &self.vault.seal(
+                    account,
+                    &purpose(id, "receipts"),
+                    &serde_json::to_vec(receipts)?,
+                )?,
+            )?;
+        }
+        wechat_profile::apply_contact_request_projection(
+            location,
+            keys,
+            receipts.stage.as_ref().unwrap(),
+            options,
+        )?;
+        op.result["requestId"] = json!(request_id(&attempt.target.as_ref().unwrap().username));
         Ok(())
     }
     /// Sync can finish while the network permit is released. Reconcile the
@@ -331,6 +417,10 @@ impl Core {
             ContactMutation::UpdatePrivacy { username, .. } if attempt.rpc.is_some() => {
                 Some(username.as_str())
             }
+            ContactMutation::FollowOfficialAccount { .. } if attempt.rpc.is_some() => op.result
+                ["accountId"]
+                .as_str()
+                .or_else(|| attempt.target.as_ref().map(|t| t.username.as_str())),
             _ => None,
         };
         if let Some(target) = target {
@@ -352,6 +442,7 @@ impl Core {
                         ContactMutation::AcceptRequest { .. }
                             | ContactMutation::SendRequest { .. }
                             | ContactMutation::UpdatePrivacy { .. }
+                            | ContactMutation::FollowOfficialAccount { .. }
                     )
                 {
                     self.settle_contact_relationship(account, &contact.username, member, id)?;
@@ -371,7 +462,9 @@ impl Core {
             | ContactMutation::UpdateRemark { .. }
             | ContactMutation::UpdateDescription { .. }
             | ContactMutation::SetContactFlag { .. }
-            | ContactMutation::SetLabels { .. } => {
+            | ContactMutation::SetLabels { .. }
+            | ContactMutation::FollowOfficialAccount { .. }
+            | ContactMutation::SetOfficialAccountStar { .. } => {
                 let event = crate::ContactUpdatedEvent {
                     action,
                     contact_id: text("peerId"),
@@ -398,7 +491,7 @@ impl Core {
         }
         Ok(())
     }
-    pub(in crate::runtime) fn settle_contact_relationship(
+    pub(crate) fn settle_contact_relationship(
         &self,
         account: &str,
         username: &str,
@@ -505,6 +598,21 @@ impl Core {
                     privacy,
                     ..
                 } => member && peer == username && saved_privacy == Some(*privacy),
+                ContactMutation::FollowOfficialAccount { .. } => {
+                    let expected_peer = record.operation.result["accountId"]
+                        .as_str()
+                        .or_else(|| a.target.as_ref().map(|t| t.username.as_str()));
+                    member
+                        && expected_peer.is_some_and(|peer| {
+                            peer == username
+                                || self
+                                    .profile_reader_owned(account)
+                                    .and_then(|r| Ok(r.contact_for_request(peer)?))
+                                    .ok()
+                                    .flatten()
+                                    .is_some_and(|c| c.username == username)
+                        })
+                }
                 _ => false,
             };
             if matches {
@@ -514,7 +622,22 @@ impl Core {
                 let step = record.step;
                 let mut op = record.operation;
                 op.result["profileProjection"] = json!("complete");
-                op.result["relationship"] = json!(if member { "contact" } else { "removed" });
+                op.result["relationship"] = json!(if matches!(
+                    a.action,
+                    ContactMutation::FollowOfficialAccount { .. }
+                ) {
+                    "followed"
+                } else if member {
+                    "contact"
+                } else {
+                    "removed"
+                });
+                if matches!(a.action, ContactMutation::FollowOfficialAccount { .. })
+                    && op.result["accountId"].is_null()
+                {
+                    op.result["accountId"] = json!(username);
+                    op.result["peerId"] = json!(username);
+                }
                 op.updated_at = now();
                 self.store
                     .advance_contact_mutation(&op, "succeeded", step)?;
@@ -580,5 +703,56 @@ impl Core {
             }
         }
         Ok(())
+    }
+
+    /// Prepare an accept or local-history delete against an inspected request version.
+    pub(super) fn request_row_mutation_rpc(
+        &self,
+        account: &str,
+        action: &ContactMutation,
+        id: &str,
+        expected_version: &str,
+        state: &AccountState,
+    ) -> Result<(Option<ContactRpc>, Option<ContactRequestTarget>)> {
+        let row = self
+            .profile_reader_owned(account)?
+            .contact_request(&request_username(id)?)?;
+        ensure!(
+            row.version == expected_version,
+            codes::STALE_CONTACT_REQUEST
+        );
+        if matches!(action, ContactMutation::AcceptRequest { .. }) {
+            let privacy = match action {
+                ContactMutation::AcceptRequest { privacy, .. } => *privacy,
+                _ => None,
+            };
+            if privacy.is_some() {
+                self.ensure_no_pending_contact_privacy(account, &row.username)?;
+                self.ensure_no_active_contact_privacy(account, &row.username, None)?;
+            }
+            ensure!(
+                self.request_view(account, &row)?["actionable"] == true,
+                codes::CONTACT_REQUEST_NOT_ACTIONABLE
+            );
+            let target = ContactRequestTarget {
+                username: row.username,
+                ticket: row.ticket,
+                scene: row.scene,
+            };
+            let rpc = if super::wecom::is_wecom(&target.username) {
+                super::wecom::wecom_accept_rpc(&target, privacy.as_ref())?
+            } else {
+                wechat_protocol::accept_contact_request_rpc(
+                    state,
+                    &AcceptContactRequest {
+                        target: target.clone(),
+                        privacy,
+                    },
+                )?
+            };
+            Ok((Some(rpc), Some(target)))
+        } else {
+            Ok((None, None))
+        }
     }
 }

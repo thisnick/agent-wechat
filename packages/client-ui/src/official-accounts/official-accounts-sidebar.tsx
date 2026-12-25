@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { BadgeCheck, Newspaper, RefreshCw, Search, Star } from "lucide-react";
+import { BadgeCheck, Newspaper, Plus, RefreshCw, Search, Star } from "lucide-react";
 import type { OfficialAccount, OfficialAccountKind } from "@agent-wechat/shared";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
@@ -90,16 +90,27 @@ export function OfficialAccountsSidebar({
         <div className="eyebrow">{account?.alias || "AgentWechat"}</div>
         <div className="title-row oa-title-row">
           <h1>{t("officialAccounts.heading")}</h1>
-          <button
-            type="button"
-            className={`oa-icon-btn${officialAccounts.accountsLoading ? " is-spinning" : ""}`}
-            aria-label={t("main.refresh")}
-            title={t("main.refresh")}
-            disabled={officialAccounts.accountsLoading}
-            onClick={officialAccounts.reloadAll}
-          >
-            <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
-          </button>
+          <div className="oa-title-actions">
+            <button
+              type="button"
+              className="oa-icon-btn"
+              aria-label={t("officialAccounts.followButton")}
+              title={t("officialAccounts.followButton")}
+              onClick={() => officialAccounts.setFollowDialogOpen(true)}
+            >
+              <Plus size={15} strokeWidth={2} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`oa-icon-btn${officialAccounts.accountsLoading ? " is-spinning" : ""}`}
+              aria-label={t("main.refresh")}
+              title={t("main.refresh")}
+              disabled={officialAccounts.accountsLoading}
+              onClick={officialAccounts.reloadAll}
+            >
+              <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </div>
         </div>
         <div className="search oa-search">
           <Search size={15} strokeWidth={1.8} aria-hidden="true" />

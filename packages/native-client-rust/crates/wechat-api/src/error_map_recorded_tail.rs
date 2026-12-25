@@ -121,6 +121,16 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "official_account_reply_invalid",
     ),
     (
+        codes::OFFICIAL_ACCOUNT_TARGET_INVALID,
+        400,
+        "official_account_target_invalid",
+    ),
+    (
+        codes::OFFICIAL_ACCOUNT_TARGET_STALE,
+        409,
+        "official_account_target_stale",
+    ),
+    (
         codes::OFFICIAL_ACCOUNT_UPSTREAM_REJECTED,
         502,
         "official_account_upstream_rejected",
