@@ -11,6 +11,7 @@ import {
   hasAdminTokenScope,
   isGroupAdministrator,
   isGroupOwner,
+  isGroupPinsRouteUnsupported,
   isOrdinaryGroupId,
 } from "../src/group-admin-helpers.ts";
 import { findPinnedMessage, mergePinnedMessage, pinBannerSignature, removePinnedMessage, sortGroupPins } from "../src/group-pins-state.ts";
@@ -160,6 +161,12 @@ test("describeGroupPinError classifies limit-reached (with earliest pin), refusa
 
   const recalled = describeGroupPinError(new NativeApiError(409, "message_recalled"));
   assert.equal(recalled.rejected, true);
+
+  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(404, "request_failed")), true);
+  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(404, "group_not_found")), false);
+  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(502, "group_pins_unavailable")), false);
+  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(500, "request_failed")), false);
+  assert.equal(isGroupPinsRouteUnsupported(new Error("offline")), false);
 });
 
 test("describeGroupAdminError distinguishes join approval refusal, admin refusal, uncertain, and missing member", () => {

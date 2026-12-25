@@ -23,7 +23,7 @@ export function GroupPinsSection({ canManage, resolveSender }: { canManage: bool
     return () => clearTimeout(timer);
   }, [jumpNotice]);
 
-  if (!groupPins?.isOrdinaryJoinedGroup) return null;
+  if (!groupPins?.isOrdinaryJoinedGroup || !groupPins.supported) return null;
 
   const allowUnpin = canManage && groupPins.canManage;
 

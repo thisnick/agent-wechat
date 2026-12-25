@@ -133,6 +133,7 @@ test("MessageMenu promotes the open menu to top layer via popover and closes cle
             "button",
             {
               type: "button",
+              role: "menuitem",
               onClick: () => {
                 clicked += 1;
                 close();
@@ -160,6 +161,7 @@ test("MessageMenu promotes the open menu to top layer via popover and closes cle
     assert.equal(panel.getAttribute("popover"), "manual");
 
     const itemBtn = panel.childNodes[0];
+    assert.equal(itemBtn.getAttribute("role"), "menuitem");
     const btnPropsKey = Object.keys(itemBtn).find((key) => key.startsWith("__reactProps$"));
     await act(async () => {
       itemBtn[btnPropsKey].onClick({ preventDefault() {}, stopPropagation() {} });

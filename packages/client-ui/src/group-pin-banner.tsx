@@ -10,7 +10,7 @@ import { Icon } from "./ui.tsx";
  */
 export function GroupPinBanner({ resolveName }: { resolveName: (id: string) => string }) {
   const groupPins = useGroupPins();
-  if (!groupPins?.isOrdinaryJoinedGroup || groupPins.pins.length === 0 || groupPins.bannerDismissed) {
+  if (!groupPins?.isOrdinaryJoinedGroup || !groupPins.supported || groupPins.pins.length === 0 || groupPins.bannerDismissed) {
     return null;
   }
 

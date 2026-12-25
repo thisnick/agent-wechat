@@ -387,6 +387,7 @@ function MediaCollageActions({ messages }: { messages: NativeMessage[] }) {
               {gallery && (
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     gallery.open(messages[0]);
                     close();
@@ -398,6 +399,7 @@ function MediaCollageActions({ messages }: { messages: NativeMessage[] }) {
               {selectable.length > 0 && forward && (
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     forward.startSelectMany(selectable);
                     close();
@@ -409,6 +411,7 @@ function MediaCollageActions({ messages }: { messages: NativeMessage[] }) {
               {downloadable.length > 0 && forward && (
                 <button
                   type="button"
+                  role="menuitem"
                   onClick={() => {
                     forward.downloadMany(downloadable);
                     close();

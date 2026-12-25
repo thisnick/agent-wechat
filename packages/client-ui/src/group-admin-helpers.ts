@@ -74,6 +74,14 @@ export function canManageGroupAdministration(group: NativeGroup | null | undefin
   return isGroupOwner(group, ownUsername) && hasAdminTokenScope(auth);
 }
 
+/**
+ * True when `GET /groups/{group}/pins` returned an HTTP 404 without a daemon JSON error code
+ * (`request_failed`), indicating an older hub (< 4.15.0) that does not implement the pins route.
+ */
+export function isGroupPinsRouteUnsupported(error: unknown): boolean {
+  return error instanceof NativeApiError && error.status === 404 && error.code === "request_failed";
+}
+
 export type GroupPinErrorInfo = {
   message: string;
   uncertain: boolean;

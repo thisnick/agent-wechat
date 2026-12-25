@@ -142,7 +142,7 @@ export const groupManagementScenes = [
         await lastMsg.locator('summary[aria-label="More message actions"]').click();
         const geometry = await assertMenuVisibleAboveComposer(page, expect);
         expect(geometry.rect.bottom).toBeLessThanOrEqual((geometry.composerTop ?? geometry.vh) + 1);
-        await expect(page.getByRole("menu").getByRole("button", { name: "Pin in group" })).toBeVisible();
+        await expect(page.getByRole("menu").getByRole("menuitem", { name: "Pin in group" })).toBeVisible();
       }
     },
   },
@@ -163,7 +163,7 @@ export const groupManagementScenes = [
       await lastMsg.hover();
       await lastMsg.locator('summary[aria-label="More message actions"]').click();
       await assertMenuVisibleAboveComposer(page, expect);
-      await expect(page.getByRole("menu").getByRole("button", { name: "Pin in group" })).toBeVisible();
+      await expect(page.getByRole("menu").getByRole("menuitem", { name: "Pin in group" })).toBeVisible();
     },
   },
   {
@@ -182,7 +182,7 @@ export const groupManagementScenes = [
       await sixth.scrollIntoViewIfNeeded();
       await sixth.hover();
       await sixth.locator('summary[aria-label="More message actions"]').click();
-      await page.getByRole("menu").getByRole("button", { name: "Pin in group" }).click();
+      await page.getByRole("menu").getByRole("menuitem", { name: "Pin in group" }).click();
       const confirmDialog = page.getByRole("dialog", { name: "Pin message" });
       await expect(confirmDialog).toBeVisible();
       await confirmDialog.getByRole("button", { name: "Pin", exact: true }).click();
@@ -306,7 +306,7 @@ export const groupManagementScenes = [
       await lastMsg.scrollIntoViewIfNeeded();
       await lastMsg.hover();
       await lastMsg.locator('summary[aria-label="More message actions"]').click();
-      await expect(page.getByRole("menu").getByRole("button", { name: "Pin in group" })).toHaveCount(0);
+      await expect(page.getByRole("menu").getByRole("menuitem", { name: "Pin in group" })).toHaveCount(0);
       await page.keyboard.press("Escape");
       await scrollDetailsToGroupManagement(page);
     },
@@ -332,7 +332,7 @@ export const groupManagementScenes = [
       const msg = page.locator("article.message", { hasText: "Who is driving on Saturday?" });
       await msg.hover();
       await msg.locator('summary[aria-label="More message actions"]').click();
-      await page.getByRole("menu").getByRole("button", { name: "Pin in group" }).click();
+      await page.getByRole("menu").getByRole("menuitem", { name: "Pin in group" }).click();
       const pinDialog = page.getByRole("dialog", { name: "Pin message" });
       await expect(pinDialog).toBeVisible();
       await pinDialog.getByRole("button", { name: "Pin", exact: true }).click();

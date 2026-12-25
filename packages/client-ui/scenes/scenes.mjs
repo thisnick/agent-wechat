@@ -1421,7 +1421,7 @@ export const scenes = [
       const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
       await targetMsg.hover();
       await targetMsg.locator('summary[aria-label="More message actions"]').click();
-      await targetMsg.getByRole("button", { name: "Select messages" }).click();
+      await targetMsg.getByRole("menuitem", { name: "Select messages" }).click();
       const secondRow = page.locator(".message-select-row", {
         hasText: "Are we still on for lunch tomorrow?",
       });

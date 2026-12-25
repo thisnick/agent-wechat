@@ -65,6 +65,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key={groupPinAction === "unpin" ? "unpin-in-group" : "pin-in-group"}
                     type="button"
+                    role="menuitem"
                     disabled={groupPins?.busy}
                     onClick={() => {
                       close();
@@ -80,6 +81,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key="share-to-moments"
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       close();
                       momentComposer.openComposer(momentShare);
@@ -92,6 +94,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key="favorite-message"
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       if (favoriteBusy.current) return;
                       favoriteBusy.current = true;
@@ -117,6 +120,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key="select-messages"
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       forward.startSelect(message);
                       close();
@@ -129,6 +133,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key="save-sticker"
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       if (saveBusy.current) return;
                       saveBusy.current = true;
@@ -170,6 +175,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key="copy-text"
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       void navigator.clipboard
                         .writeText(message.body!)
@@ -185,6 +191,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   <button
                     key="open-photo"
                     type="button"
+                    role="menuitem"
                     onClick={() => {
                       gallery.open(message);
                       close();

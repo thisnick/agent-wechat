@@ -2,9 +2,10 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { GroupPin, NativeGroup, NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { useConversationNavigation } from "./conversation-navigation.tsx";
-import { canManageGroupPins, describeGroupPinError, isOrdinaryGroupId } from "./group-admin-helpers.ts";
+import { canManageGroupPins, describeGroupPinError, isGroupPinsRouteUnsupported, isOrdinaryGroupId } from "./group-admin-helpers.ts";
 import { GroupPinDialog, type GroupPinDialogState } from "./group-pin-dialogs.tsx";
 import { findPinnedMessage, mergePinnedMessage, pinBannerSignature, removePinnedMessage, sortGroupPins } from "./group-pins-state.ts";
+import { useRemoteGroupPinRefresh } from "./group-pins-sync.ts";
 import "./group-pins.css";
 
 export type GroupPinJumpOutcome = "revealed" | "unavailable" | "cancelled";
@@ -13,6 +14,7 @@ export type GroupPinsContextValue = {
   accountId: string | null;
   groupId: string | null;
   isOrdinaryJoinedGroup: boolean;
+  supported: boolean;
   canManage: boolean;
   connected: boolean;
   pins: GroupPin[];
@@ -51,6 +53,7 @@ export function GroupPinsProvider({
   resolveName,
   onOpenDetails,
   onCloseDetails,
+  remoteRefreshDebounceMs,
   children,
 }: {
   connection: Connection;
@@ -62,13 +65,14 @@ export function GroupPinsProvider({
   resolveName: (id: string) => string;
   onOpenDetails: () => void;
   onCloseDetails: () => void;
+  remoteRefreshDebounceMs?: number;
   children: ReactNode;
 }) {
   const navigation = useConversationNavigation();
   const groupId = group && isOrdinaryGroupId(group.id) ? group.id : null;
   const isOrdinaryJoinedGroup = Boolean(accountId && groupId && group?.isInGroup === true);
-  const canManage = Boolean(connected && isOrdinaryJoinedGroup && canManageGroupPins(group, ownUsername, connection.auth));
 
+  const [routeUnsupported, setRouteUnsupported] = useState(false);
   const [pins, setPins] = useState<GroupPin[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -77,7 +81,14 @@ export function GroupPinsProvider({
   const [dialog, setDialog] = useState<GroupPinDialogState | null>(null);
   const [dismissedSignature, setDismissedSignature] = useState("");
 
+  const supported = !routeUnsupported;
+  const canManage = Boolean(connected && isOrdinaryJoinedGroup && supported && canManageGroupPins(group, ownUsername, connection.auth));
+
   const mountedRef = useRef(true);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const connectionRef = useRef(connection);
+  const wasConnectedRef = useRef(connected);
   const generationRef = useRef(0);
   const pinsVersionRef = useRef(0);
   const jumpSeqRef = useRef(0);
@@ -97,9 +108,20 @@ export function GroupPinsProvider({
     };
   }, []);
 
+  useEffect(() => {
+    const connectionChanged = connectionRef.current !== connection;
+    const reconnected = !wasConnectedRef.current && connected;
+    connectionRef.current = connection;
+    wasConnectedRef.current = connected;
+    if (connectionChanged || reconnected) {
+      setRouteUnsupported(false);
+    }
+  }, [connected, connection]);
+
   const startBackgroundResync = useCallback(
     (targetAccountId: string, targetGroupId: string, generation: number) => {
       loadAbortRef.current?.abort();
+      setLoading(false);
       const controller = new AbortController();
       loadAbortRef.current = controller;
       const version = ++pinsVersionRef.current;
@@ -117,7 +139,7 @@ export function GroupPinsProvider({
   );
 
   const refresh = useCallback(async () => {
-    if (!accountId || !groupId || !isOrdinaryJoinedGroup || !connected) return;
+    if (!accountId || !groupId || !isOrdinaryJoinedGroup || !connected || routeUnsupported) return;
     loadAbortRef.current?.abort();
     const controller = new AbortController();
     loadAbortRef.current = controller;
@@ -132,6 +154,13 @@ export function GroupPinsProvider({
       setLoaded(true);
     } catch (cause) {
       if (controller.signal.aborted || generation !== generationRef.current || version !== pinsVersionRef.current) return;
+      if (isGroupPinsRouteUnsupported(cause)) {
+        setRouteUnsupported(true);
+        setPins([]);
+        setLoaded(false);
+        setError(null);
+        return;
+      }
       const info = describeGroupPinError(cause);
       setError({ message: info.message, uncertain: info.uncertain });
     } finally {
@@ -139,7 +168,7 @@ export function GroupPinsProvider({
         setLoading(false);
       }
     }
-  }, [accountId, client, connected, groupId, isOrdinaryJoinedGroup]);
+  }, [accountId, client, connected, groupId, isOrdinaryJoinedGroup, routeUnsupported]);
 
   useEffect(() => {
     const nextTarget = `${accountId ?? ""}:${groupId ?? ""}`;
@@ -177,9 +206,21 @@ export function GroupPinsProvider({
   }, [busy, isOrdinaryJoinedGroup]);
 
   useEffect(() => {
-    if (!isOrdinaryJoinedGroup || !connected) return;
+    if (!isOrdinaryJoinedGroup || !connected || routeUnsupported) return;
     void refresh();
-  }, [isOrdinaryJoinedGroup, connected, refresh]);
+  }, [isOrdinaryJoinedGroup, connected, routeUnsupported, refresh]);
+
+  useRemoteGroupPinRefresh({
+    session: connection.session,
+    accountId,
+    groupId,
+    enabled: isOrdinaryJoinedGroup && connected && supported,
+    busyRef,
+    onRefresh: () => {
+      void refresh();
+    },
+    debounceMs: remoteRefreshDebounceMs,
+  });
 
   const scrollPinsSectionIntoView = useCallback(() => {
     const section = pinsSectionRef.current;
@@ -294,6 +335,7 @@ export function GroupPinsProvider({
         const info = describeGroupPinError(cause);
         if (info.notFound) {
           loadAbortRef.current?.abort();
+          setLoading(false);
           pinsVersionRef.current += 1;
           setPins((current) => removePinnedMessage(current, pin.id));
           setDialog(null);
@@ -321,6 +363,7 @@ export function GroupPinsProvider({
       accountId,
       groupId,
       isOrdinaryJoinedGroup,
+      supported,
       canManage,
       connected,
       pins,
@@ -363,6 +406,7 @@ export function GroupPinsProvider({
       pins,
       refresh,
       registerPinsSection,
+      supported,
     ],
   );
 
