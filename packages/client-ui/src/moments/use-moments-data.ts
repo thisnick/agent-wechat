@@ -4,6 +4,7 @@ import type { Connection } from "../connection.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { mergeRefreshedPage } from "../pull-to-refresh-state.ts";
 import { isMomentNotFoundError, momentErrorMessage } from "./moment-errors.ts";
+import { orderAlbumMoments } from "./moment-helpers.ts";
 
 export type MomentsListState = {
   items: Moment[];
@@ -76,22 +77,39 @@ export function useMomentsList(connection: Connection, account: string, author?:
         loadMoreError: "",
       }));
       try {
-        const page = await connection.session.client.moments(
-          account,
-          {
-            ...(author ? { author } : {}),
-            ...(refresh ? { refresh: true } : {}),
-          },
-          abort.signal,
-        );
+        const [page, pinnedPage] = await Promise.all([
+          connection.session.client.moments(
+            account,
+            {
+              ...(author ? { author } : {}),
+              ...(refresh ? { refresh: true } : {}),
+            },
+            abort.signal,
+          ),
+          author
+            ? connection.session.client
+                .moments(
+                  account,
+                  {
+                    author,
+                    pinned: true,
+                    ...(refresh ? { refresh: true } : {}),
+                  },
+                  abort.signal,
+                )
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
         if (gen !== generation.current || abort.signal.aborted) return false;
         setState((prev) => {
           const merged =
             refresh && prev.items.length > 0
               ? mergeRefreshedPage(prev.items, page.items, (post) => post.id, prev.next, page.next)
               : { items: page.items, next: page.next };
+          const authoritativePinned = pinnedPage && !pinnedPage.next ? new Set(pinnedPage.items.map((post) => post.id)) : undefined;
+          const orderedItems = author ? orderAlbumMoments(merged.items, pinnedPage?.items ?? [], authoritativePinned) : merged.items;
           return {
-            items: merged.items,
+            items: orderedItems,
             next: merged.next,
             notice: page.notice,
             loading: false,
@@ -150,14 +168,17 @@ export function useMomentsList(connection: Connection, account: string, author?:
         abort.signal,
       );
       if (gen !== generation.current || abort.signal.aborted) return;
-      setState((prev) => ({
-        ...prev,
-        items: mergePosts(prev.items, page.items),
-        next: nextCursorGuard(cursor, page.next),
-        notice: page.notice ?? prev.notice,
-        loadingMore: false,
-        loadMoreError: "",
-      }));
+      setState((prev) => {
+        const merged = mergePosts(prev.items, page.items);
+        return {
+          ...prev,
+          items: author ? orderAlbumMoments(merged) : merged,
+          next: nextCursorGuard(cursor, page.next),
+          notice: page.notice ?? prev.notice,
+          loadingMore: false,
+          loadMoreError: "",
+        };
+      });
     } catch (error) {
       if (gen !== generation.current || abort.signal.aborted) return;
       setState((prev) => ({
@@ -170,12 +191,18 @@ export function useMomentsList(connection: Connection, account: string, author?:
     }
   }, [connection, account, author, state.next, state.loadingMore, state.loading]);
 
-  const updatePost = useCallback((updated: Moment) => {
-    setState((prev) => ({
-      ...prev,
-      items: prev.items.map((item) => (item.id === updated.id ? updated : item)),
-    }));
-  }, []);
+  const updatePost = useCallback(
+    (updated: Moment) => {
+      setState((prev) => {
+        const next = prev.items.map((item) => (item.id === updated.id ? updated : item));
+        return {
+          ...prev,
+          items: author ? orderAlbumMoments(next) : next,
+        };
+      });
+    },
+    [author],
+  );
 
   const removePost = useCallback(
     (postId: string) => {

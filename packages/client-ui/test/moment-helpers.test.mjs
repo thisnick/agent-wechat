@@ -10,10 +10,12 @@ import {
   formatMomentTime,
   groupMomentsByMonth,
   momentUnixSeconds,
+  orderAlbumMoments,
   photoCollageLayout,
   resolveMomentAuthor,
   safeMomentShareTarget,
   shouldCollapseCopy,
+  splitAlbumMoments,
 } from "../src/moments/moment-helpers.ts";
 
 test("typed Moments error code mapping never branches on error message text", () => {
@@ -124,4 +126,44 @@ test("photo collage layout, copy collapse, safe share target, and month grouping
   assert.equal(grouped[0].items.length, 2);
   assert.equal(grouped[1].key, "2023-10");
   assert.equal(grouped[1].items.length, 1);
+});
+
+test("orderAlbumMoments and splitAlbumMoments float pinned posts first, deduplicate, and clear stale pins", () => {
+  const oldest = { id: "100", createdAt: 1_700_000_000, pinned: true };
+  const middle = { id: "200", createdAt: 1_700_000_500, pinned: false };
+  const newest = { id: "300", createdAt: 1_700_001_000, pinned: false };
+
+  const ordered = orderAlbumMoments([newest, middle, oldest]);
+  assert.deepEqual(
+    ordered.map((p) => p.id),
+    ["100", "300", "200"],
+  );
+
+  // Deduplicates when ?pinned=true returns an older post not on page 1 alongside an overlapping post.
+  const merged = orderAlbumMoments([newest, middle], [oldest]);
+  assert.deepEqual(
+    merged.map((p) => p.id),
+    ["100", "300", "200"],
+  );
+
+  // Complete ?pinned=true set clears stale pinned flags from previously loaded pages.
+  const refreshed = orderAlbumMoments([newest, { ...oldest, pinned: true }, middle], [], new Set());
+  assert.deepEqual(
+    refreshed.map((p) => [p.id, p.pinned]),
+    [
+      ["300", false],
+      ["200", false],
+      ["100", false],
+    ],
+  );
+
+  const split = splitAlbumMoments(ordered);
+  assert.deepEqual(
+    split.pinned.map((p) => p.id),
+    ["100"],
+  );
+  assert.deepEqual(
+    split.unpinned.map((p) => p.id),
+    ["300", "200"],
+  );
 });

@@ -127,6 +127,54 @@ export function safeMomentShareTarget(url: string | null | undefined): { href: s
   return sharedLinkTarget(url ?? null);
 }
 
+/** Compare two Moments posts newest-first by `createdAt` and descending numeric ID. */
+function compareMomentsNewestFirst(a: Pick<Moment, "id" | "createdAt">, b: Pick<Moment, "id" | "createdAt">): number {
+  const timeDiff = momentUnixSeconds(b.createdAt) - momentUnixSeconds(a.createdAt);
+  if (timeDiff !== 0) return timeDiff;
+  if (/^\d+$/.test(a.id) && /^\d+$/.test(b.id)) {
+    const aBig = BigInt(a.id);
+    const bBig = BigInt(b.id);
+    return bBig > aBig ? 1 : bBig < aBig ? -1 : 0;
+  }
+  return b.id.localeCompare(a.id);
+}
+
+/**
+ * Merge optional album pinned posts with chronological album posts, deduplicating by ID
+ * and floating `pinned: true` posts to the top (newest first within each group).
+ * When `authoritativePinnedIds` is provided (a complete `?pinned=true` response),
+ * any post not in that set has stale `pinned: true` cleared.
+ */
+export function orderAlbumMoments(posts: readonly Moment[], pinnedFirst: readonly Moment[] = [], authoritativePinnedIds?: ReadonlySet<string>): Moment[] {
+  const byId = new Map<string, Moment>();
+  for (const post of pinnedFirst) byId.set(post.id, post);
+  for (const post of posts) {
+    const existing = byId.get(post.id);
+    const pinned = authoritativePinnedIds ? authoritativePinnedIds.has(post.id) : existing?.pinned || post.pinned;
+    byId.set(post.id, post.pinned === pinned ? post : { ...post, pinned });
+  }
+  const pinned: Moment[] = [];
+  const regular: Moment[] = [];
+  for (const post of byId.values()) {
+    if (post.pinned) pinned.push(post);
+    else regular.push(post);
+  }
+  pinned.sort(compareMomentsNewestFirst);
+  regular.sort(compareMomentsNewestFirst);
+  return [...pinned, ...regular];
+}
+
+/** Split an album's posts into pinned posts (shown in the top Pinned section) and unpinned posts. */
+export function splitAlbumMoments(posts: readonly Moment[]): { pinned: Moment[]; unpinned: Moment[] } {
+  const pinned: Moment[] = [];
+  const unpinned: Moment[] = [];
+  for (const post of posts) {
+    if (post.pinned) pinned.push(post);
+    else unpinned.push(post);
+  }
+  return { pinned, unpinned };
+}
+
 /** Group album posts by year and month for the My Album grid view. */
 export function groupMomentsByMonth(posts: readonly Moment[]): Array<{ key: string; label: string; items: Moment[] }> {
   const groups: Array<{ key: string; label: string; items: Moment[] }> = [];

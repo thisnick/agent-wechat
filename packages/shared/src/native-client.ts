@@ -299,7 +299,7 @@ export class NativeWeChatClient extends NativeProfileMethods {
   /** List saved favorites, newest change first. Reading the list also starts reading changes from WeChat in the background. */
   favorites(
     accountId: string,
-    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; limit?: number; cursor?: string },
+    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; starred?: boolean; limit?: number; cursor?: string },
     signal?: AbortSignal,
   ): Promise<import("./native.generated.js").FavoriteList> {
     const query = new URLSearchParams();

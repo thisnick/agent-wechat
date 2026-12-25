@@ -156,6 +156,28 @@ async function seedMomentsWorld(sim) {
   };
 }
 
+/** Seeds an own-album world with 3 own posts where the oldest post is pinned. */
+export function momentsPinnedWorld(sim) {
+  return sim.snapshot("moments-own-album-pinned", async () => {
+    const base = await seedMomentsWorld(sim);
+    const profile = await sim.client.ownProfile(ACCOUNT.id, { refresh: true });
+    await sim.advance(3600);
+    const secondOwn = await sim.momentPost({
+      text: "Afternoon notebook sketches and pour-over coffee.",
+      media: [{ kind: "image", art: "bench", width: 960, height: 640 }],
+    });
+    await sim.advance(3600);
+    const thirdOwn = await sim.momentPost({
+      text: "Clear winter light down at the harbor after work.",
+      media: [{ kind: "image", art: "harbor", width: 960, height: 640 }],
+    });
+    await sim.client.setMomentPinned(ACCOUNT.id, base.ownPost, true);
+    await sim.client.moments(ACCOUNT.id, { author: profile.username, refresh: true });
+    await sim.client.moments(ACCOUNT.id, { author: profile.username, pinned: true, refresh: true });
+    return { ...base, ownUsername: profile.username, pinnedPost: base.ownPost, secondOwn, thirdOwn };
+  });
+}
+
 /**
  * Seeds a focused Moments world highlighting a playable Channels video card
  * (with cover art, author, title, and 1:36 duration) and a Channels live card.
@@ -1089,6 +1111,69 @@ export const momentsScenes = [
       await expect(page.locator(".moments-tab-dot")).toHaveCount(0);
       await expect(wakeup).toHaveCount(0);
       await expect.poll(async () => (await world.feedStatus()).feed?.hasUnread).toBe(false);
+    },
+  },
+  {
+    name: "moments-own-album-pinned",
+    route: "moment-album",
+    description: "Own Moments album in Feed view with a pinned older post floated to the top, Pinned pill, and overflow menu showing Unpin from album.",
+    viewports: ["desktop", "narrow"],
+    setup: momentsPinnedWorld,
+    target: (world) => ({ account: ACCOUNT.id, username: world.ownUsername }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("3 posts · 1 pinned")).toBeVisible();
+      await expect(page.locator(".moments-pinned-group")).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      await page.locator(".own-hero-segmented-btn", { hasText: "Feed" }).click();
+      const firstCard = page.locator(".moments-card").first();
+      await expect(firstCard).toHaveAttribute("data-moment-id", world.pinnedPost);
+      await expect(firstCard.locator(".moments-pinned-pill")).toHaveText("Pinned");
+      await firstCard.getByRole("button", { name: "Post actions", exact: true }).click();
+      const menu = page.getByRole("menu");
+      await expect(menu.getByRole("menuitem", { name: "Unpin from album", exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: "moments-own-album-pinned-grid",
+    route: "moment-album",
+    description: "Own Moments album in Grid view showing the dedicated Pinned section at top with a corner Pinned badge.",
+    viewports: ["desktop", "narrow"],
+    setup: momentsPinnedWorld,
+    target: (world) => ({ account: ACCOUNT.id, username: world.ownUsername }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("3 posts · 1 pinned")).toBeVisible();
+      await expect(page.locator(".moments-pinned-group .moments-grid-pin-badge")).toHaveText("Pinned");
+    },
+  },
+  {
+    name: "moments-album-pin-toggle",
+    route: "moment-album",
+    coveredBy: "moments-own-album-pinned",
+    description: "Unpinning a post returns it to chronological order and pinning another floats it to the top through the simulator.",
+    viewports: ["desktop"],
+    setup: momentsPinnedWorld,
+    target: (world) => ({ account: ACCOUNT.id, username: world.ownUsername }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("3 posts · 1 pinned")).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      await page.locator(".own-hero-segmented-btn", { hasText: "Feed" }).click();
+      const cards = page.locator(".moments-card");
+      await expect(cards.first()).toHaveAttribute("data-moment-id", world.pinnedPost);
+
+      // Unpin oldest post -> newest post returns to the top.
+      await cards.first().getByRole("button", { name: "Post actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Unpin from album", exact: true }).click();
+      await expect(page.getByText("3 posts", { exact: true })).toBeVisible();
+      await expect(cards.first()).toHaveAttribute("data-moment-id", world.thirdOwn);
+
+      // Pin the middle post -> floats to top with Pinned pill.
+      const middleCard = page.locator(`[data-moment-id="${world.secondOwn}"]`);
+      await middleCard.getByRole("button", { name: "Post actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Pin to album", exact: true }).click();
+      await expect(cards.first()).toHaveAttribute("data-moment-id", world.secondOwn);
+      await expect(cards.first().locator(".moments-pinned-pill")).toHaveText("Pinned");
     },
   },
 ];

@@ -411,10 +411,16 @@ If WeChat's answer is lost when you mark a chat read, `phoneNotification.state` 
 ## Read your Favorites
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Open **Favorites** in the left rail to browse, search, and filter saved items by type, tag, or **Starred**. Starred favorites show a star icon in the list.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
 wx favorites list
+wx favorites list --starred
 wx favorites list --type link --tag Work
 wx favorites get FAVORITE_ID
 wx favorites media FAVORITE_ID --output ./saved-photo.jpg
@@ -427,6 +433,7 @@ wx favorites tags list
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?starred=true"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -434,6 +441,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media-transfers"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 ```
+
+Pass `starred=true` for starred favorites or `starred=false` for unstarred favorites; items whose star status is unknown (`starred: null`) are left out of both.
 
 </TabItem>
 </Tabs>
@@ -443,6 +452,11 @@ Favorites are read from WeChat after the account connects, whenever WeChat repor
 ### Add, edit, remove and tag favorites
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Open any favorite and click **Star** or **Starred** in the top bar to star or unstar it. Items whose star status WeChat has not reported yet show an info note instead of guessing.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -513,6 +527,11 @@ The token needs `admin` scope. Each result says whether WeChat `applied` the cha
 List the Moments feed, or one person's album, newest first. Each post shows its text, photos or video, shared link, likes and comments.
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Open **Moments** in the left rail to read the feed or open an album. Pinned posts appear at the top of an album with a **Pinned** badge (and in a dedicated **Pinned** section in Grid view on **My Album**).
+
+</TabItem>
 <TabItem label="CLI">
 
 1. List the feed, or an album with `--author`:

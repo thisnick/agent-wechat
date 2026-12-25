@@ -1,5 +1,5 @@
 import type { Moment, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Camera, Images, MessageSquare, Pencil, Play } from "lucide-react";
+import { AlertCircle, Camera, Images, MessageSquare, Pencil, Pin, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
@@ -11,7 +11,7 @@ import { useOwnProfile } from "../me/use-own-profile.ts";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
-import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
+import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor, splitAlbumMoments } from "./moment-helpers.ts";
 import { MomentMediaTile } from "./moment-media.tsx";
 import { MomentPostCard } from "./moment-post-card.tsx";
 import { MomentsTopbar } from "./moments-topbar.tsx";
@@ -90,14 +90,22 @@ export function MomentsAlbum({
 
   const contact = contacts.find((item) => item.id === username || item.username === username);
   const authorName = resolveMomentAuthor(username, list.items[0]?.authorName, contacts, account);
-  const subtitle = isOwnAlbum
-    ? list.loading && list.items.length === 0
+  const { pinned: pinnedPosts, unpinned: unpinnedPosts } = splitAlbumMoments(list.items);
+  const ownSubtitle =
+    list.loading && list.items.length === 0
       ? ""
-      : t("moments.albumPostCount", { count: list.items.length })
-    : contact?.signature?.trim() || (list.items.length > 0 ? t("moments.albumPostCount", { count: list.items.length }) : "");
+      : pinnedPosts.length > 0
+        ? t("moments.albumPostCountWithPinned", { count: list.items.length, pinned: pinnedPosts.length })
+        : t("moments.albumPostCount", { count: list.items.length });
+  const friendBase = contact?.signature?.trim() || (list.items.length > 0 ? t("moments.albumPostCount", { count: list.items.length }) : "");
+  const subtitle = isOwnAlbum
+    ? ownSubtitle
+    : pinnedPosts.length > 0 && friendBase
+      ? `${friendBase} · ${t("moments.pinnedCount", { count: pinnedPosts.length })}`
+      : friendBase;
 
   const effectiveMode = isOwnAlbum ? viewMode : "feed";
-  const monthGroups = effectiveMode === "grid" ? groupMomentsByMonth(list.items) : [];
+  const monthGroups = effectiveMode === "grid" ? groupMomentsByMonth(unpinnedPosts) : [];
 
   return (
     <div className="moments-view">
@@ -217,6 +225,19 @@ export function MomentsAlbum({
             </div>
           ) : effectiveMode === "grid" ? (
             <div className="moments-album-months">
+              {pinnedPosts.length > 0 && (
+                <section className="moments-month-group moments-pinned-group" aria-label={t("moments.pinned")}>
+                  <h3 className="moments-month-heading moments-pinned-heading">
+                    <Pin size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>{t("moments.pinned")}</span>
+                  </h3>
+                  <div className="moments-album-grid">
+                    {pinnedPosts.map((post) => (
+                      <AlbumGridTile key={post.id} connection={connection} accountId={accountId} post={post} pinned onOpenDetail={onOpenDetail} />
+                    ))}
+                  </div>
+                </section>
+              )}
               {monthGroups.map((group) => (
                 <section key={group.key} className="moments-month-group">
                   <h3 className="moments-month-heading">{group.label}</h3>
@@ -277,11 +298,13 @@ function AlbumGridTile({
   connection,
   accountId,
   post,
+  pinned = false,
   onOpenDetail,
 }: {
   connection: Connection;
   accountId: string;
   post: Moment;
+  pinned?: boolean;
   onOpenDetail: (postId: string) => void;
 }) {
   const cover = post.media[0];
@@ -291,10 +314,16 @@ function AlbumGridTile({
   return (
     <button
       type="button"
-      className={`moments-grid-tile${cover ? "" : " is-text"}`}
-      aria-label={t("moments.openPostLabel")}
+      className={`moments-grid-tile${cover ? "" : " is-text"}${pinned ? " is-pinned" : ""}`}
+      aria-label={pinned ? t("moments.openPinnedPostLabel") : t("moments.openPostLabel")}
       onClick={() => onOpenDetail(post.id)}
     >
+      {pinned && (
+        <span className="moments-grid-pin-badge">
+          <Pin size={11} strokeWidth={2} aria-hidden="true" />
+          <span>{t("moments.pinned")}</span>
+        </span>
+      )}
       {cover ? (
         <>
           <MomentMediaTile connection={connection} account={accountId} postId={post.id} index={cover.index} variant="thumb" alt="" />

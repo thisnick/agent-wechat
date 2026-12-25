@@ -3215,6 +3215,13 @@
               "null"
             ]
           },
+          "starred": {
+            "description": "Only starred favorites (`true`), or only unstarred favorites (`false`).\nItems whose star status is unknown (`starred: null`) are left out.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "tag": {
             "description": "Only favorites with this tag ID, from `GET /favorite-tags`.",
             "format": "uint32",
