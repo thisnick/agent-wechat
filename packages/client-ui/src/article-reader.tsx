@@ -13,7 +13,7 @@ import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import "./article-reader.css";
 
-function problemText(problem: ArticleProblem, hasOriginal: boolean): string {
+function problemText(problem: ArticleProblem): string {
   switch (problem) {
     case "not_article":
       return t("articleReader.notArticle");
@@ -22,7 +22,7 @@ function problemText(problem: ArticleProblem, hasOriginal: boolean): string {
     case "refused":
       return t("articleReader.refused");
     case "blocked":
-      return hasOriginal ? t("articleReader.blocked") : t("articleReader.blockedNoLink");
+      return t("articleReader.blocked");
     case "signed_out":
       return t("articleReader.signedOut");
     case "offline":
@@ -135,7 +135,7 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
         <div key="failed" className="article-status" role="alert">
           <Icon name="alert" />
           <strong>{emojiText(cardTitle)}</strong>
-          <p>{problemText(view.problem, Boolean(original))}</p>
+          <p>{problemText(view.problem)}</p>
           {promoteOriginal && original ? (
             <a className="article-open-primary" href={original} target="_blank" rel="noopener noreferrer">
               {t("articleReader.openOriginal")}

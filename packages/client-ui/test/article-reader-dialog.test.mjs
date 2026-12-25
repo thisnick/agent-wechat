@@ -95,7 +95,8 @@ test("ArticleReaderDialog shows blocked-page notice with primary Open original a
     assert.equal(readCalls, 1);
     const alert = findAll(doc.body, (n) => n.getAttribute?.("role") === "alert")[0];
     assert.ok(alert, "expected alert status");
-    assert.match(textContent(alert), /WeChat blocked this page\. You can still open the original link in your browser\./);
+    assert.match(textContent(alert), /WeChat blocked this article from being read here\./);
+    assert.doesNotMatch(textContent(alert), /browser/i);
     const primaryOpen = findAll(alert, (n) => n.tagName === "A" && (n.getAttribute?.("class") ?? "").includes("article-open-primary"));
     assert.equal(primaryOpen.length, 1);
     assert.equal(findAll(doc.body, (n) => n.tagName === "A" && textContent(n).includes("Open original")).length, 1);
@@ -120,8 +121,8 @@ test("ArticleReaderDialog shows blocked-page notice with primary Open original a
     });
     const noUrlAlert = findAll(doc.body, (n) => n.getAttribute?.("role") === "alert")[0];
     assert.ok(noUrlAlert);
-    assert.match(textContent(noUrlAlert), /WeChat blocked this page\./);
-    assert.doesNotMatch(textContent(noUrlAlert), /open the original link in your browser/i);
+    assert.match(textContent(noUrlAlert), /WeChat blocked this article from being read here\./);
+    assert.doesNotMatch(textContent(noUrlAlert), /browser/i);
     assert.equal(findAll(noUrlAlert, (n) => n.tagName === "A").length, 0);
     assert.equal(findAll(noUrlAlert, (n) => n.tagName === "BUTTON" && textContent(n).trim() === "Try again").length, 0);
 

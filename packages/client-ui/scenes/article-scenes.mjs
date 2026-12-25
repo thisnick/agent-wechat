@@ -135,7 +135,7 @@ export const articleScenes = [
     name: "article-reader-blocked",
     route: "chat",
     description:
-      "The reader for a blocked Official Account article: explains WeChat blocked the page and promotes Open original without a futile Try again button.",
+      "The reader for a blocked Official Account article: explains WeChat blocked reading it here and promotes Open original without a futile Try again button.",
     viewports: ["desktop", "narrow"],
     setup: articleWorld,
     prepare: async ({ page }) => {
@@ -152,7 +152,7 @@ export const articleScenes = [
     actions: async ({ page, expect }) => {
       await readButton(page, REMOVED_TITLE).click();
       const reader = page.getByRole("dialog", { name: REMOVED_TITLE });
-      await expect(reader.getByRole("alert")).toContainText("WeChat blocked this page.");
+      await expect(reader.getByRole("alert")).toContainText("WeChat blocked this article from being read here.");
       await expect(reader.getByRole("link", { name: "Open original" })).toHaveAttribute("href", "http://mp.weixin.qq.com/s/simulator-removed");
       await expect(reader.getByRole("button", { name: "Try again" })).toHaveCount(0);
     },

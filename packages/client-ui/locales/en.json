@@ -1867,8 +1867,7 @@
     "viewContactDetails": "View contact details"
   },
   "articleReader": {
-    "blocked": "WeChat blocked this page. You can still open the original link in your browser.",
-    "blockedNoLink": "WeChat blocked this page.",
+    "blocked": "WeChat blocked this article from being read here.",
     "copyLink": "Copy link",
     "failed": "The article couldn’t be loaded.",
     "imageNotShown": "Image not shown",
