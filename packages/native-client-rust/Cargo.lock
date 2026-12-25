@@ -4133,6 +4133,7 @@ dependencies = [
  "wechat-call-client",
  "wechat-calls",
  "wechat-core",
+ "wechat-error",
  "wechat-hub",
  "wechat-media",
  "wechat-miniprogram",

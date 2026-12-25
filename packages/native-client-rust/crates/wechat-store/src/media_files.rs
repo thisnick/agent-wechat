@@ -68,20 +68,26 @@ pub(crate) fn write_with(
 /// Whether a payload file is still present as a regular file, without reading it.
 pub(crate) fn present(directory: &Path, name: &str) -> Result<bool> {
     ensure!(valid(name), "invalid media file name");
-    match verify_media_directory_for_read(directory) {
-        Ok(()) => {}
+    let access = match inspect_media_directory_for_read(directory) {
+        Ok(access) => access,
         Err(error) if codes::MEDIA_NOT_CACHED.is(&error) => return Ok(false),
         Err(error) => return Err(error),
-    }
+    };
     match fs::symlink_metadata(directory.join(name)) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ENOTDIR) => {
+            Err(anyhow::Error::new(error).context(codes::MEDIA_STORAGE_UNSAFE))
+        }
         Err(error) => Err(error.into()),
         Ok(metadata) => {
-            ensure!(
-                metadata.is_file() && !wechat_platform::is_link(&metadata),
-                codes::MEDIA_STORAGE_UNSAFE
-            );
-            Ok(true)
+            let is_regular = metadata.is_file() && !wechat_platform::is_link(&metadata);
+            if access == ReadDirectoryAccess::SymlinkReadOnly {
+                Ok(is_regular)
+            } else {
+                ensure!(is_regular, codes::MEDIA_STORAGE_UNSAFE);
+                Ok(true)
+            }
         }
     }
 }
@@ -95,17 +101,23 @@ pub(crate) fn read(directory: &Path, name: &str) -> Result<Vec<u8>> {
 /// Open one payload for streaming, with the same checks as [`read`].
 ///
 /// An existing regular payload file owned by this user with open permissions
-/// (such as mode `0644`) is tightened in place through the opened handle.
-/// Symlinks, non-regular files, hard-linked files with open permissions, and
-/// entries owned by another user are refused with
-/// [`codes::MEDIA_STORAGE_UNSAFE`].
+/// (such as mode `0644`) is tightened in place through the opened handle when
+/// `agent/media` is a normal owned directory. When `agent/media` is a symlink,
+/// already-private files remain readable with the same leaf checks and nothing
+/// is repaired through the link. Symlinks at the payload leaf, non-regular
+/// files, hard-linked files with open permissions, and entries owned by
+/// another user are refused with [`codes::MEDIA_STORAGE_UNSAFE`].
 pub(crate) fn open(directory: &Path, name: &str) -> Result<fs::File> {
     ensure!(valid(name), "invalid media file name");
-    verify_media_directory_for_read(directory)?;
+    let access = inspect_media_directory_for_read(directory)?;
     let path = directory.join(name);
     match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             bail!(codes::MEDIA_NOT_CACHED)
+        }
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ENOTDIR) => {
+            return Err(anyhow::Error::new(error).context(codes::MEDIA_STORAGE_UNSAFE));
         }
         Err(error) => return Err(error.into()),
         Ok(metadata) => ensure!(
@@ -120,6 +132,11 @@ pub(crate) fn open(directory: &Path, name: &str) -> Result<fs::File> {
         codes::MEDIA_STORAGE_UNSAFE
     );
     if !wechat_platform::private_file(&file)? {
+        // Never tighten permissions through a symlinked media directory.
+        ensure!(
+            access == ReadDirectoryAccess::OwnedDirectory,
+            codes::MEDIA_STORAGE_UNSAFE
+        );
         tighten_media_file(&file)?;
         ensure!(
             wechat_platform::private_file(&file)? && wechat_platform::same_path_file(&path, &file)?,
@@ -248,18 +265,28 @@ fn tighten_media_directory(directory: &Path, initial: std::io::Error) -> Result<
         Err(error) => Err(error.into()),
     }
 }
-fn verify_media_directory_for_read(directory: &Path) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadDirectoryAccess {
+    /// `agent/media` is a normal directory owned by this user; open single-link
+    /// regular payload files may be tightened in place on read.
+    OwnedDirectory,
+    /// `agent/media` is a symlink/reparse point; already-private payload files
+    /// remain readable with leaf checks, without tightening or modifying
+    /// anything through the link.
+    SymlinkReadOnly,
+}
+fn inspect_media_directory_for_read(directory: &Path) -> Result<ReadDirectoryAccess> {
     let directory = normalize_directory_path(directory);
     match fs::symlink_metadata(&directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             bail!(codes::MEDIA_NOT_CACHED)
         }
-        Err(error) => return Err(error.into()),
+        Err(error) => Err(error.into()),
         Ok(metadata) => {
-            ensure!(
-                metadata.is_dir() && !wechat_platform::is_link(&metadata),
-                codes::MEDIA_STORAGE_UNSAFE
-            );
+            if wechat_platform::is_link(&metadata) {
+                return Ok(ReadDirectoryAccess::SymlinkReadOnly);
+            }
+            ensure!(metadata.is_dir(), codes::MEDIA_STORAGE_UNSAFE);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
@@ -277,9 +304,15 @@ fn verify_media_directory_for_read(directory: &Path) -> Result<()> {
                 }
                 Err(error) => return Err(error.into()),
             }
+            Ok(ReadDirectoryAccess::OwnedDirectory)
         }
     }
-    Ok(())
+}
+fn verify_owned_media_directory(directory: &Path) -> Result<()> {
+    match inspect_media_directory_for_read(directory)? {
+        ReadDirectoryAccess::OwnedDirectory => Ok(()),
+        ReadDirectoryAccess::SymlinkReadOnly => bail!(codes::MEDIA_STORAGE_UNSAFE),
+    }
 }
 fn open_media_file_nofollow(path: &Path) -> Result<fs::File> {
     #[cfg(unix)]
@@ -377,7 +410,7 @@ fn tighten_media_file(file: &fs::File) -> Result<()> {
 }
 /// Remove a file whose row no longer names it. A missing file is not an error.
 pub(crate) fn remove(directory: &Path, name: &str) {
-    if valid(name) && verify_media_directory_for_read(directory).is_ok() {
+    if valid(name) && verify_owned_media_directory(directory).is_ok() {
         let _ = fs::remove_file(directory.join(name));
     }
 }
@@ -390,7 +423,7 @@ fn is_sweepable(name: &str, referenced: &BTreeSet<String>) -> bool {
 /// Remove every payload or unfinished temporary file that `referenced` does not
 /// name. Entries this module did not create are left alone.
 pub(crate) fn sweep(directory: &Path, referenced: &BTreeSet<String>) -> Result<usize> {
-    match verify_media_directory_for_read(directory) {
+    match verify_owned_media_directory(directory) {
         Ok(()) => {}
         Err(error) if codes::MEDIA_NOT_CACHED.is(&error) => return Ok(0),
         Err(error) => return Err(error),
@@ -417,7 +450,7 @@ pub(crate) fn sweep(directory: &Path, referenced: &BTreeSet<String>) -> Result<u
 /// Count payload and temporary files in `directory` that `referenced` does not
 /// name, without modifying anything on disk.
 pub(crate) fn count_sweepable(directory: &Path, referenced: &BTreeSet<String>) -> Result<usize> {
-    match verify_media_directory_for_read(directory) {
+    match verify_owned_media_directory(directory) {
         Ok(()) => {}
         Err(error) if codes::MEDIA_NOT_CACHED.is(&error) => return Ok(0),
         Err(error) => return Err(error),
@@ -440,7 +473,7 @@ pub(crate) fn count_sweepable(directory: &Path, referenced: &BTreeSet<String>) -
 }
 /// Count all payload and temporary files owned by this module in `directory`.
 pub(crate) fn count_ours(directory: &Path) -> Result<usize> {
-    match verify_media_directory_for_read(directory) {
+    match verify_owned_media_directory(directory) {
         Ok(()) => {}
         Err(error) if codes::MEDIA_NOT_CACHED.is(&error) => return Ok(0),
         Err(error) => return Err(error),

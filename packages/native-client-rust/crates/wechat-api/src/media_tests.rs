@@ -986,7 +986,7 @@ async fn upload_refuses_non_directory_media_path() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn media_content_repairs_open_payload_file_and_refuses_unsafe_directory() {
+async fn media_content_repairs_open_payload_file_and_handles_symlinked_media_dir() {
     use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 
     let (_temp, core, app) = setup();
@@ -1016,14 +1016,32 @@ async fn media_content_repairs_open_payload_file_and_refuses_unsafe_directory() 
         .iter()
         .any(|file| std::fs::symlink_metadata(file).unwrap().mode() & 0o777 == 0o600));
 
-    // Replacing agent/media with a symlink surfaces 409 media_storage_unsafe.
-    let outside = core.store.root.join("outside-content");
-    std::fs::create_dir(&outside).unwrap();
-    std::fs::remove_dir_all(&media_dir).unwrap();
-    symlink(&outside, &media_dir).unwrap();
+    // Moving agent/media and symlinking it keeps already-private 0600 reads working.
+    let moved = core.store.root.join("moved-media");
+    std::fs::rename(&media_dir, &moved).unwrap();
+    symlink(&moved, &media_dir).unwrap();
+    let reply = owner(&app, "GET", &content_uri, None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.line());
+    assert_eq!(
+        reply.body.as_ref(),
+        include_bytes!("../../wechat-simulator/fixtures/sticker.gif")
+    );
+
+    // An open 0644 file inside a symlinked agent/media is refused without repairing its mode.
+    let moved_files: Vec<_> = std::fs::read_dir(&moved)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
+        .collect();
+    for file in &moved_files {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
     let reply = owner(&app, "GET", &content_uri, None).await;
     assert_eq!(
         reply.line(),
         r#"409 {"error":{"code":"media_storage_unsafe"}}"#
     );
+    assert!(moved_files
+        .iter()
+        .all(|file| std::fs::symlink_metadata(file).unwrap().mode() & 0o777 == 0o644));
 }

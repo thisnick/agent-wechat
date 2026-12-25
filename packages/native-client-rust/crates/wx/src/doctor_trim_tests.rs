@@ -843,3 +843,89 @@ async fn doctor_warns_when_storage_key_cannot_be_opened() {
         assert!(format_human(&report).contains("Warning:"));
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn doctor_and_fix_warn_on_symlinked_media_dir_while_still_trimming_database() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let data_dir = temp.path().join("data");
+    seed_trim_fixture(&data_dir, "acct1");
+
+    let media_dir = data_dir.join("accounts/acct1/agent/media");
+    let outside = temp.path().join("outside-media");
+    wechat_platform::private_dir(&outside).unwrap();
+    let outside_orphan = outside.join(format!("{}.bin", "c".repeat(32)));
+    write_private(&outside_orphan, b"preserve-outside");
+    fs::remove_dir_all(&media_dir).unwrap();
+    symlink(&outside, &media_dir).unwrap();
+
+    let env = Environment {
+        home: Some(temp.path().to_path_buf()),
+        ..Default::default()
+    };
+    let overrides = Overrides {
+        data_dir: Some(data_dir),
+        listen: Some("127.0.0.1:19996".parse().unwrap()),
+        ..Default::default()
+    };
+
+    // Plain doctor preview warns about agent/media with actionable guidance (not TMPDIR)
+    // while still previewing the database trim and leaving the symlink target untouched.
+    let preview = diagnose(
+        &overrides,
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.store_trims.len(), 1);
+    assert!(preview.store_trims[0].report.media_warning.is_some());
+    assert!(preview.store_trims[0].report.total_rows_removed > 0);
+    assert_eq!(preview.store_trims[0].report.media_files_removed, 0);
+    let preview_check = preview
+        .checks
+        .iter()
+        .find(|c| c.id == "account.acct1.trim")
+        .unwrap();
+    assert_eq!(preview_check.status, CheckStatus::Warn);
+    let preview_next = preview_check.next.as_deref().unwrap_or("");
+    assert!(preview_next.contains("normal folder"), "{preview_next}");
+    assert!(!preview_next.contains("TMPDIR"), "{preview_next}");
+    assert!(!format_human(&preview).contains("media_storage_unsafe"));
+    assert_eq!(fs::read(&outside_orphan).unwrap(), b"preserve-outside");
+
+    // `doctor --fix` trims and vacuums control.sqlite, skips sweeping the symlink target,
+    // and warns with instructions to replace agent/media with a normal owned folder.
+    let applied = diagnose(
+        &overrides,
+        &env,
+        temp.path(),
+        &DoctorOptions {
+            all: false,
+            fix: true,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(applied.store_trims.len(), 1);
+    assert!(applied.store_trims[0].report.media_warning.is_some());
+    assert!(applied.store_trims[0].report.total_rows_removed > 0);
+    assert!(applied.store_trims[0].report.vacuumed);
+    assert_eq!(applied.store_trims[0].report.media_files_removed, 0);
+    let fix_check = applied
+        .checks
+        .iter()
+        .find(|c| c.id == "account.acct1.trim")
+        .unwrap();
+    assert_eq!(fix_check.status, CheckStatus::Warn);
+    let fix_next = fix_check.next.as_deref().unwrap_or("");
+    assert!(fix_next.contains("normal folder"), "{fix_next}");
+    assert!(!format_human(&applied).contains("media_storage_unsafe"));
+    assert_eq!(fs::read(&outside_orphan).unwrap(), b"preserve-outside");
+}
