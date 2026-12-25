@@ -1,0 +1,42 @@
+[
+  {
+    "name": "batch-recall",
+    "description": "Select multiple own messages, confirm batch recall from the selection bar, and inspect per-message status.",
+    "viewport": "desktop",
+    "seconds": 11.9,
+    "chapters": [
+      {
+        "title": "Batch recall",
+        "at": 0.735
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "batch-recall.gif",
+      "mp4": "batch-recall.mp4",
+      "frames": "batch-recall-frames.png"
+    },
+    "commit": "1c2f3b9b1627130a2330b3988317a329d4ab3c26",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51827416833"
+  },
+  {
+    "name": "message-reminders",
+    "description": "Set a reminder from a message menu, inspect it in the Reminders popover, and remove it.",
+    "viewport": "desktop",
+    "seconds": 13.4,
+    "chapters": [
+      {
+        "title": "Message reminders",
+        "at": 0.735
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "message-reminders.gif",
+      "mp4": "message-reminders.mp4",
+      "frames": "message-reminders-frames.png"
+    },
+    "commit": "1c2f3b9b1627130a2330b3988317a329d4ab3c26",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51827416833"
+  }
+]
