@@ -2,9 +2,10 @@
 //!
 //! A `send_batch` job holds the request. It sends each item as an ordinary `send` job keyed
 //! `__batch:{job}:{index}`, one at a time: an item starts only after the previous item's job has
-//! ended, as the official client waits for each upload's reply. A failed item does not stop the
-//! batch. Items of a set all carry the batch's [`MediaGroup`] in their sealed plan, each with its
-//! own expiry 14 days after its message time.
+//! ended, as the official client waits for each upload's reply. An item that the connection dropped
+//! before its upload began is sent again once; a failed item does not stop the batch. Items of a
+//! set all carry the batch's [`MediaGroup`] in their sealed plan, each with its own expiry 14 days
+//! after its message time.
 //!
 //! The batch job never talks to WeChat itself, so it runs outside the account's one-at-a-time
 //! media slot that its items need. It resumes after a restart: an item whose job exists is waited
@@ -16,6 +17,9 @@ use crate::runtime::forwards::{extract_media_job_message_id, extract_media_job_s
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 use wechat_protocol::media_send::{MediaGroup, MediaQuote};
+
+#[path = "media_batch_resend.rs"]
+mod resend;
 
 /// Fewest and most items of one batch. 99 is the most the official mobile client lets one pick
 /// for a chat.
@@ -558,6 +562,9 @@ impl Core {
             // message ID is read again when the batch finishes.
             let done = self
                 .wait_media_job_for(account, &job.id, cancel, Duration::ZERO)
+                .await?;
+            let done = self
+                .resend_dropped_item(account, id, plan, index, done, cancel)
                 .await?;
             apply_item_job(&mut result.items[index], &done);
             if result.items[index].state == Item::Sending {

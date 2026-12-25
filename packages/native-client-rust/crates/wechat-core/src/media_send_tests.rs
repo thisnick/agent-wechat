@@ -47,6 +47,8 @@ pub(in crate::media) struct HeldCdn {
     /// The bytes every upload reads back as and every download returns.
     stored: Vec<u8>,
     uploads: AtomicUsize,
+    /// How many sends still find the CDN unreachable before they upload anything.
+    pub(in crate::media) unreachable: AtomicUsize,
     downloads: AtomicUsize,
     /// Downloads written to a sink as they arrive.
     streams: AtomicUsize,
@@ -221,6 +223,13 @@ impl Upstream for Arc<HeldCdn> {
         _: &mut wechat_protocol::AccountState,
         _: Option<LargeCdnRoute>,
     ) -> Result<Box<dyn MediaTransport>> {
+        let reached = self
+            .unreachable
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_err();
+        ensure!(reached, codes::TRANSPORT_UNAVAILABLE);
         Ok(Box::new(HeldTransport(self.clone())))
     }
     fn submit_media(
@@ -279,6 +288,7 @@ pub(in crate::media) fn connected(
         released: (Mutex::new(false), Condvar::new()),
         stored,
         uploads: AtomicUsize::new(0),
+        unreachable: AtomicUsize::new(0),
         downloads: AtomicUsize::new(0),
         streams: AtomicUsize::new(0),
         submitted: Mutex::new(vec![]),
