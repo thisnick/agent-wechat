@@ -20,7 +20,8 @@
       "wechat_login",
       "wechat_call",
       "wechat_contacts",
-      "wechat_contact_request"
+      "wechat_contact_request",
+      "wechat_official_accounts"
     ],
     "trustedToolPolicies": [
       "wechat-conference-consultation"
@@ -49,6 +50,9 @@
       "optional": true
     },
     "wechat_contact_request": {
+      "optional": true
+    },
+    "wechat_official_accounts": {
       "optional": true
     }
   },

@@ -1,0 +1,500 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { OpenClawPluginApi, OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
+import {
+  NativeApiError,
+  type FollowOfficialAccountRequest,
+  type MessageArticle,
+  type NativeOperation,
+  type NativeWeChatClient,
+  type OfficialAccount,
+  type OfficialAccountFeed,
+  type OfficialAccountFeedQuery,
+  type OfficialAccountList,
+  type OfficialAccountMenu,
+  type OfficialAccountMenuClickRequest,
+  type OfficialAccountSearchResult,
+  type OfficialAccountsQuery,
+} from "@agent-wechat/shared";
+import type { ensureNativeHost } from "./native-host.ts";
+import type { RouteResolver, SessionReader, StoredSession } from "./native-owner-session.ts";
+import { createNativeOfficialAccountsTools, registerNativeOfficialAccountsTools } from "./native-official-accounts-tool.ts";
+
+interface MutableFixtureConfig {
+  channels: {
+    "agent-wechat": {
+      native: {
+        mode: "external";
+        endpoint: string;
+        accountId: string;
+        token: string;
+        consumerStateDir: string;
+      };
+    };
+  };
+}
+
+interface ToolDetailsShape {
+  accountId: string;
+  action: string;
+  untrustedExternalData?: true;
+  untrustedDataNotice?: string;
+  result: Record<string, unknown>;
+}
+
+function detailsOf(output: { details?: unknown }): ToolDetailsShape {
+  return output.details as ToolDetailsShape;
+}
+
+function fixture(extra: Record<string, unknown> = {}, deps: { sessions?: SessionReader; routing?: RouteResolver } = {}) {
+  const cfg: MutableFixtureConfig = {
+    channels: {
+      "agent-wechat": {
+        native: {
+          mode: "external",
+          endpoint: "http://127.0.0.1:6174",
+          accountId: "a",
+          token: "fixture-secret",
+          consumerStateDir: "/private/fixture",
+        },
+      },
+    },
+  };
+  const calls: unknown[] = [];
+  const context = {
+    senderIsOwner: true,
+    memoryAudience: { kind: "owner-private", agentId: "owner" },
+    getRuntimeConfig: () => cfg,
+    assertInvocationCurrent() {},
+    assertMemoryAudienceCurrent() {},
+    ...extra,
+  } as unknown as OpenClawPluginToolContext;
+  let after = () => {};
+  let onMenu: (() => void) | null = null;
+  let menuError: Error | null = null;
+  let articleMarkdown = "# Article\n\nBody text.";
+  const hostStarts = { count: 0 };
+
+  const client: Pick<
+    NativeWeChatClient,
+    | "officialAccounts"
+    | "officialAccount"
+    | "officialAccountMenu"
+    | "officialAccountsFeed"
+    | "messageArticle"
+    | "searchOfficialAccounts"
+    | "followOfficialAccount"
+    | "unfollowOfficialAccount"
+    | "clickOfficialAccountMenu"
+  > = {
+    officialAccounts: async (accountId: string, query?: OfficialAccountsQuery, signal?: AbortSignal): Promise<OfficialAccountList> => {
+      calls.push(["list", accountId, query, signal]);
+      after();
+      return {
+        items: [
+          {
+            id: "gh_demo",
+            displayName: "Demo",
+            kind: "subscription",
+            followed: true,
+            verified: true,
+            starred: false,
+            muted: false,
+            pinned: false,
+            hasMenu: false,
+            menuItemCount: 0,
+            avatarAvailable: false,
+          },
+        ],
+        total: 1,
+      };
+    },
+    officialAccount: async (accountId: string, id: string, signal?: AbortSignal): Promise<OfficialAccount> => {
+      calls.push(["get", accountId, id, signal]);
+      after();
+      return {
+        id,
+        displayName: "Demo",
+        kind: "subscription",
+        followed: true,
+        verified: true,
+        starred: false,
+        muted: false,
+        pinned: false,
+        hasMenu: id === "gh_with_menu",
+        menuItemCount: id === "gh_with_menu" ? 1 : 0,
+        avatarAvailable: false,
+      };
+    },
+    officialAccountMenu: async (accountId: string, id: string, signal?: AbortSignal): Promise<OfficialAccountMenu> => {
+      calls.push(["menu", accountId, id, signal]);
+      onMenu?.();
+      if (menuError) throw menuError;
+      return {
+        accountId: id,
+        displayName: "Demo",
+        hasMenu: true,
+        buttons: [{ id: "101", name: "Help", kind: "click", key: "k_help" }],
+      };
+    },
+    officialAccountsFeed: async (accountId: string, query?: OfficialAccountFeedQuery, signal?: AbortSignal): Promise<OfficialAccountFeed> => {
+      calls.push(["feed", accountId, query, signal]);
+      after();
+      return {
+        items: [
+          {
+            messageId: "m_1",
+            accountId: "gh_demo",
+            accountName: "Demo",
+            accountKind: "subscription",
+            articles: [{ index: 0, title: "Lead", articleReadable: true }],
+          },
+        ],
+      };
+    },
+    messageArticle: async (accountId: string, messageId: string, options?: AbortSignal | { item?: number; signal?: AbortSignal }): Promise<MessageArticle> => {
+      calls.push(["read", accountId, messageId, options]);
+      after();
+      return {
+        url: "https://mp.weixin.qq.com/s/demo",
+        title: "Lead",
+        markdown: articleMarkdown,
+      };
+    },
+    searchOfficialAccounts: async (accountId: string, query: string, signal?: AbortSignal): Promise<OfficialAccountSearchResult> => {
+      calls.push(["search", accountId, query, signal]);
+      after();
+      return {
+        query,
+        displayName: "Demo",
+        kind: "subscription",
+        verified: true,
+        followed: false,
+        hasMenu: true,
+        menuItemCount: 1,
+        targetRef: "sealed-ref-1",
+        expiresAt: 1_800_000_000,
+      };
+    },
+    followOfficialAccount: async (
+      accountId: string,
+      input: FollowOfficialAccountRequest,
+      idempotencyKey: string,
+      signal?: AbortSignal,
+    ): Promise<NativeOperation> => {
+      calls.push(["follow", accountId, input, idempotencyKey, signal]);
+      after();
+      return {
+        id: "op_follow",
+        accountId: "a",
+        kind: "contact_mutation",
+        state: "queued",
+        createdAt: "2026-12-25T00:00:00Z",
+        updatedAt: "2026-12-25T00:00:00Z",
+        result: {},
+      };
+    },
+    unfollowOfficialAccount: async (accountId: string, id: string, signal?: AbortSignal): Promise<NativeOperation> => {
+      calls.push(["unfollow", accountId, id, signal]);
+      after();
+      return {
+        id: "op_unfollow",
+        accountId: "a",
+        kind: "contact_mutation",
+        state: "queued",
+        createdAt: "2026-12-25T00:00:00Z",
+        updatedAt: "2026-12-25T00:00:00Z",
+        result: {},
+      };
+    },
+    clickOfficialAccountMenu: async (
+      accountId: string,
+      id: string,
+      input: OfficialAccountMenuClickRequest,
+      idempotencyKey: string,
+      signal?: AbortSignal,
+    ): Promise<NativeOperation> => {
+      calls.push(["menu_click", accountId, id, input, idempotencyKey, signal]);
+      after();
+      return {
+        id: "op_click",
+        accountId: "a",
+        kind: "contact_mutation",
+        state: "queued",
+        createdAt: "2026-12-25T00:00:00Z",
+        updatedAt: "2026-12-25T00:00:00Z",
+        result: {},
+      };
+    },
+  };
+
+  const host: typeof ensureNativeHost = async () => {
+    hostStarts.count += 1;
+    return { client: client as NativeWeChatClient } as Awaited<ReturnType<typeof ensureNativeHost>>;
+  };
+
+  const tools = createNativeOfficialAccountsTools(context, { ...deps, host });
+  return {
+    tools,
+    context,
+    cfg,
+    calls,
+    hostStarts,
+    setMenuError: (error: Error | null) => {
+      menuError = error;
+    },
+    setOnMenu: (fn: (() => void) | null) => {
+      onMenu = fn;
+    },
+    setArticleMarkdown: (value: string) => {
+      articleMarkdown = value;
+    },
+    after: (fn: () => void) => {
+      after = fn;
+    },
+    run: (input: unknown, signal?: AbortSignal) => tools[0].execute("test", input, signal),
+  };
+}
+
+const ownerChat = {
+  sessionId: "s1",
+  chatType: "direct",
+  delivery: {
+    kind: "external",
+    context: { channel: "agent-wechat", to: "wechat:wxid_owner", accountId: "default" },
+  },
+} as unknown as StoredSession;
+
+function cliBridge(
+  extra: Record<string, unknown> = {},
+  stored: StoredSession = ownerChat,
+  resolve: RouteResolver["resolveAgentRoute"] = ((input: { channel: string; peer?: { id: string } }) => ({
+    agentId: "main",
+    sessionKey: `agent:main:${input.channel}:direct:${String(input.peer?.id ?? "").toLowerCase()}`,
+    dmScope: "per-channel-peer",
+  })) as unknown as RouteResolver["resolveAgentRoute"],
+) {
+  const store: {
+    entry: StoredSession;
+    reads: number;
+    failReads: boolean;
+    changeAtRead: number;
+    laterEntry: StoredSession;
+  } = {
+    entry: stored,
+    reads: 0,
+    failReads: false,
+    changeAtRead: Number.POSITIVE_INFINITY,
+    laterEntry: undefined,
+  };
+  const sessions: SessionReader = {
+    resolveStorePath: () => "/private/store",
+    getSessionEntry: () => store.entry,
+    getSessionEntryAsync: async () => {
+      store.reads += 1;
+      if (store.failReads) throw Error("store busy");
+      return store.reads >= store.changeAtRead ? store.laterEntry : store.entry;
+    },
+  };
+  const routing: RouteResolver = { resolveAgentRoute: resolve };
+  const f = fixture(
+    {
+      memoryAudience: undefined,
+      assertMemoryAudienceCurrent: undefined,
+      agentId: "main",
+      sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
+      sessionId: "s1",
+      requesterSenderId: "wxid_owner",
+      ...extra,
+    },
+    { sessions, routing },
+  );
+  return Object.assign(f, { store });
+}
+
+test("wechat_official_accounts is optional and hidden outside a live private owner session", () => {
+  for (const senderIsOwner of [undefined, false, 1, "true"]) assert.equal(fixture({ senderIsOwner }).tools.length, 0);
+  for (const memoryAudience of [undefined, { kind: "conversation" }]) assert.equal(fixture({ memoryAudience }).tools.length, 0);
+  assert.equal(fixture({ assertMemoryAudienceCurrent: undefined }).tools.length, 0);
+  assert.equal(fixture({ assertInvocationCurrent: undefined }).tools.length, 0);
+  assert.equal(fixture({ agentAccountId: "other" }).tools.length, 0);
+  assert.equal(fixture().tools.length, 1);
+  assert.equal(fixture().tools[0].name, "wechat_official_accounts");
+
+  const registered: unknown[][] = [];
+  registerNativeOfficialAccountsTools({
+    registerTool: (...args: unknown[]) => registered.push(args),
+  } as unknown as OpenClawPluginApi);
+  assert.equal((registered[0][0] as { contextVersion: number }).contextVersion, 2);
+  assert.deepEqual(registered[0][1], { names: ["wechat_official_accounts"], optional: true });
+});
+
+test("all eight approved actions forward clean arguments and mark third-party data as untrusted", async () => {
+  const f = fixture();
+
+  const listed = detailsOf(await f.run({ action: "list", query: "demo", kind: "subscription", starred: true, limit: 25, cursor: "c1" }));
+  assert.equal(listed.untrustedExternalData, true);
+  assert.match(listed.untrustedDataNotice ?? "", /untrusted data/i);
+  assert.deepEqual(f.calls[0], ["list", "a", { q: "demo", kind: "subscription", starred: true, limit: 25, cursor: "c1" }, undefined]);
+
+  const got = detailsOf(await f.run({ action: "get", id: "gh_with_menu" }));
+  assert.equal(got.untrustedExternalData, true);
+  const menu = got.result.menu as Array<{ key?: string }>;
+  assert.equal(menu.length, 1);
+  assert.equal(menu[0].key, "k_help");
+
+  // Account without menu skips officialAccountMenu completely.
+  const callsBeforeNoMenu = f.calls.length;
+  const gotNoMenu = detailsOf(await f.run({ action: "get", id: "gh_no_menu" }));
+  assert.equal(gotNoMenu.result.menu, undefined);
+  assert.equal(f.calls.length, callsBeforeNoMenu + 1);
+
+  // Older hub returning 404/405 for menu route still returns profile details cleanly.
+  f.setMenuError(new NativeApiError(404, "not_found"));
+  const gotFallback = detailsOf(await f.run({ action: "get", id: "gh_with_menu" }));
+  assert.equal(gotFallback.result.menu, undefined);
+  assert.equal(gotFallback.result.id, "gh_with_menu");
+
+  // Non-404/405 menu errors propagate instead of being silently swallowed.
+  f.setMenuError(new NativeApiError(500, "internal_error"));
+  await assert.rejects(f.run({ action: "get", id: "gh_with_menu" }), /internal_error/);
+
+  // Abort during menu fetch rethrows even on 404.
+  const abortController = new AbortController();
+  f.setOnMenu(() => abortController.abort(new Error("cancelled")));
+  f.setMenuError(new NativeApiError(404, "not_found"));
+  await assert.rejects(f.run({ action: "get", id: "gh_with_menu" }, abortController.signal), /not_found/);
+  f.setOnMenu(null);
+  f.setMenuError(null);
+
+  const feed = detailsOf(await f.run({ action: "feed", id: "gh_demo", limit: 10, cursor: "fc1" }));
+  assert.equal(feed.untrustedExternalData, true);
+  assert.deepEqual(f.calls.at(-1), ["feed", "a", { accountId: "gh_demo", limit: 10, cursor: "fc1" }, undefined]);
+
+  const article = detailsOf(await f.run({ action: "read", messageId: "m_1", item: 2 }));
+  assert.equal(article.untrustedExternalData, true);
+  assert.equal(article.result.markdownTruncated, false);
+  assert.deepEqual(f.calls.at(-1), ["read", "a", "m_1", { item: 2, signal: undefined }]);
+
+  const search = detailsOf(await f.run({ action: "search", query: "exact_id" }));
+  assert.equal(search.untrustedExternalData, true);
+  assert.deepEqual(f.calls.at(-1), ["search", "a", "exact_id", undefined]);
+
+  const followByRef = detailsOf(await f.run({ action: "follow", targetRef: "sealed-ref-1", idempotencyKey: "k-follow-1" }));
+  assert.equal(followByRef.untrustedExternalData, undefined);
+  assert.deepEqual(f.calls.at(-1), ["follow", "a", { targetRef: "sealed-ref-1" }, "k-follow-1", undefined]);
+
+  await f.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-follow-2" });
+  assert.deepEqual(f.calls.at(-1), ["follow", "a", { id: "gh_demo" }, "k-follow-2", undefined]);
+
+  await f.run({ action: "unfollow", id: "gh_demo" });
+  assert.deepEqual(f.calls.at(-1), ["unfollow", "a", "gh_demo", undefined]);
+
+  await f.run({ action: "menu_click", id: "gh_with_menu", buttonId: 101, key: "k_help", idempotencyKey: "k-click-1" });
+  assert.deepEqual(f.calls.at(-1), ["menu_click", "a", "gh_with_menu", { buttonId: 101, key: "k_help" }, "k-click-1", undefined]);
+});
+
+test("read truncates oversized article Markdown cleanly without splitting surrogate pairs", async () => {
+  const f = fixture();
+  f.setArticleMarkdown(`${"a".repeat(39_999)}😀tail`);
+  const res = detailsOf(await f.run({ action: "read", messageId: "m_long" }));
+  assert.equal(res.result.markdownTruncated, true);
+  const markdown = res.result.markdown as string;
+  assert.equal(markdown.length, 39_999);
+  assert.equal(markdown.endsWith("a"), true);
+});
+
+test("rejects unknown actions, commenting, account spoofing, bad ids, and missing or disallowed idempotency keys", async () => {
+  const f = fixture();
+  for (const input of [
+    null,
+    [],
+    { action: "comment", messageId: "m_1", text: "nope" },
+    { action: "notices", id: "gh_demo" },
+    { action: "toString" },
+    { action: "constructor", id: "gh_demo" },
+    { action: "list", accountId: "other" },
+    { action: "list", limit: 201 },
+    { action: "list", kind: "unknown" },
+    { action: "get", id: "room@chatroom" },
+    { action: "get", id: "gh_demo bad" },
+    { action: "read", messageId: "m_1", item: -1 },
+    { action: "read", messageId: "m_1", item: 1.5 },
+    { action: "follow", idempotencyKey: "k1" },
+    { action: "follow", id: "gh_demo", targetRef: "ref", idempotencyKey: "k1" },
+    { action: "follow", id: "gh_demo" },
+    { action: "follow", id: "gh_demo", idempotencyKey: "   " },
+    { action: "follow", id: "gh_demo", idempotencyKey: " padded " },
+    { action: "follow", id: "gh_demo", idempotencyKey: "bad\nkey" },
+    { action: "unfollow", id: "gh_demo", idempotencyKey: "k1" },
+    { action: "menu_click", id: "gh_demo", buttonId: -1, key: "k", idempotencyKey: "k1" },
+    { action: "menu_click", id: "gh_demo", buttonId: 1, key: "k" },
+    { action: "menu_click", id: "gh_demo", buttonId: 1, key: "k", idempotencyKey: "   " },
+    { action: "menu_click", id: "gh_demo", buttonId: 1, key: "k\n", idempotencyKey: "k1" },
+  ]) {
+    await assert.rejects(f.run(input), Error, JSON.stringify(input));
+  }
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.hostStarts.count, 0);
+});
+
+test("CLI bridge rechecks stored owner session before host, before call, and before release with after-change guidance", async () => {
+  const f = cliBridge();
+  await f.run({ action: "list" });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.store.reads, 3);
+
+  const denied = cliBridge({}, { ...ownerChat, chatType: "group" } as unknown as StoredSession);
+  assert.equal(denied.tools.length, 0);
+
+  const followChanged = cliBridge();
+  followChanged.store.changeAtRead = 3;
+  followChanged.store.laterEntry = { ...ownerChat, sessionId: "other" } as unknown as StoredSession;
+  await assert.rejects(followChanged.run({ action: "follow", id: "gh_demo", idempotencyKey: "k1" }), /may already have been made.*same idempotency key/);
+
+  const unfollowChanged = cliBridge();
+  unfollowChanged.store.changeAtRead = 3;
+  unfollowChanged.store.laterEntry = { ...ownerChat, sessionId: "other" } as unknown as StoredSession;
+  await assert.rejects(unfollowChanged.run({ action: "unfollow", id: "gh_demo" }), /may already have been made.*Inspect the Official Account/);
+
+  // resolveStorePath throwing on post-mutation recheck must still emit the after-change warning.
+  let resolveCalls = 0;
+  const resolveThrows = fixture(
+    {
+      memoryAudience: undefined,
+      assertMemoryAudienceCurrent: undefined,
+      agentId: "main",
+      sessionKey: "agent:main:agent-wechat:direct:wxid_owner",
+      sessionId: "s1",
+      requesterSenderId: "wxid_owner",
+    },
+    {
+      sessions: {
+        resolveStorePath: () => {
+          resolveCalls += 1;
+          if (resolveCalls >= 4) throw Error("store path failed");
+          return "/private/store";
+        },
+        getSessionEntry: () => ownerChat,
+        getSessionEntryAsync: async () => ownerChat,
+      },
+      routing: {
+        resolveAgentRoute: ((input: { channel: string; peer?: { id: string } }) => ({
+          agentId: "main",
+          sessionKey: `agent:main:${input.channel}:direct:${String(input.peer?.id ?? "").toLowerCase()}`,
+          dmScope: "per-channel-peer",
+        })) as unknown as RouteResolver["resolveAgentRoute"],
+      },
+    },
+  );
+  await assert.rejects(
+    resolveThrows.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-throw" }),
+    /Could not reread the OpenClaw session before returning; a change may already have been made.*same idempotency key/,
+  );
+
+  const configChanged = fixture();
+  configChanged.after(() => {
+    configChanged.cfg.channels["agent-wechat"].native.accountId = "other";
+  });
+  await assert.rejects(configChanged.run({ action: "list" }), /configuration changed/);
+});
