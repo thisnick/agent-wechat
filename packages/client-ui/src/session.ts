@@ -437,7 +437,7 @@ export class HubSession {
     });
   }
   /** Opens an account. `preferred` is the conversation to open first, when the account lists it. */
-  async activate(account: string, preferred?: string): Promise<void> {
+  async activate(account: string, preferred?: string, options?: { explicitOpen?: boolean }): Promise<void> {
     const activation = ++this.activationRequest;
     if (this.cache) {
       const accounts = this.now() - this.accountsCheckedAt < 5000 && this.now() >= this.accountsCheckedAt ? this.value.accounts : await this.accounts();
@@ -553,7 +553,8 @@ export class HubSession {
       const previous = preferred && this.value.threads.some((thread) => thread.id === preferred) ? preferred : this.cache?.view(account).thread;
       const firstActive = this.value.threads.find((thread) => thread.folded !== true)?.id ?? this.value.threads[0]?.id;
       const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : firstActive;
-      if (target) await this.select(target, false, { preserveMarkedUnread: true });
+      const preserveMarkedUnread = !(options?.explicitOpen && preferred && target === preferred);
+      if (target) await this.select(target, false, { preserveMarkedUnread });
       else this.publish({ loading: false });
     } catch (error) {
       if (this.current(account, generation)) this.publish({ error: readableError(error), loading: false });

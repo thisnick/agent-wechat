@@ -320,7 +320,9 @@ function Client({
     }
     if (activation.current?.connection === connection && activation.current.account === wanted) return;
     activation.current = { connection, account: wanted };
-    void session.activate(wanted, "thread" in intent ? intent.thread : undefined).catch((e) => {
+    const preferred = "thread" in intent ? intent.thread : undefined;
+    const explicitOpen = preferred !== undefined && router.consumeExplicitOpen();
+    void session.activate(wanted, preferred, explicitOpen ? { explicitOpen: true } : undefined).catch((e) => {
       setError(readableError(e));
       fallBack(null);
     });
