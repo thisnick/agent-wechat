@@ -1,0 +1,50 @@
+[
+  {
+    "name": "group-admins",
+    "description": "Enable join approval and appoint a group administrator in Conversation details.",
+    "viewport": "desktop",
+    "seconds": 13.5,
+    "chapters": [
+      {
+        "title": "Join approval",
+        "at": 0.715
+      },
+      {
+        "title": "Administrators",
+        "at": 4.561
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "group-admins.gif",
+      "mp4": "group-admins.mp4",
+      "frames": "group-admins-frames.png"
+    },
+    "commit": "c1676fb5a3ce03c35c8570f3d10b0a5d6ed2e555",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51824992511"
+  },
+  {
+    "name": "group-pins",
+    "description": "Pin the last message in a group with confirmation, jump from the pinned strip and side panel, and unpin it.",
+    "viewport": "desktop",
+    "seconds": 17.8,
+    "chapters": [
+      {
+        "title": "Pin a message",
+        "at": 0.72
+      },
+      {
+        "title": "View and unpin",
+        "at": 8.405
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "group-pins.gif",
+      "mp4": "group-pins.mp4",
+      "frames": "group-pins-frames.png"
+    },
+    "commit": "c1676fb5a3ce03c35c8570f3d10b0a5d6ed2e555",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51824992511"
+  }
+]
