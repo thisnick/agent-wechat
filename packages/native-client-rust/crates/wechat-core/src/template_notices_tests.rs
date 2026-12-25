@@ -212,11 +212,16 @@ fn unsupported_template_without_pc_plain_is_skipped_and_with_pc_plain_is_stored(
         .messages_by_server_id(ROOM, "940", Some(OWN))
         .unwrap()
         .is_empty());
-    assert!(core
-        .store
-        .runtime("one", "skipped-control:projected:tmpl:drop")
-        .unwrap()
-        .is_some());
+    let skipped: serde_json::Value = serde_json::from_slice(
+        &core
+            .store
+            .runtime("one", "skipped-control:projected:tmpl:drop")
+            .unwrap()
+            .expect("unsupported template notice should be recorded as skipped"),
+    )
+    .unwrap();
+    assert_eq!(skipped["reason"], "unsupported_sync_control");
+    assert_eq!(skipped["systemKind"], "sysmsgtemplate");
 
     let kept_rows = reader
         .messages_by_server_id(ROOM, "941", Some(OWN))
@@ -302,4 +307,46 @@ fn pre_upgrade_system_notice_with_group_sender_replays_cleanly() {
     core.store.clear_runtime("one", receipt).unwrap();
     core.apply_sync_command("one", &command, receipt, "live")
         .unwrap();
+}
+
+#[test]
+fn revokemsg_holds_batch_only_with_member_envelope_not_group_envelope() {
+    let (_temp, core) = joined_fixture();
+    let group_enveloped = format!("{ROOM}:\n<sysmsg type=\"revokemsg\"/>");
+    core.apply_sync_command(
+        "one",
+        &add(10002, ROOM, OWN, group_enveloped.as_bytes(), 970, 440),
+        "projected:revoke:group-env",
+        "live",
+    )
+    .unwrap();
+    let skipped: serde_json::Value = serde_json::from_slice(
+        &core
+            .store
+            .runtime("one", "skipped-control:projected:revoke:group-env")
+            .unwrap()
+            .expect("group-enveloped revokemsg should be skipped, not hold the batch"),
+    )
+    .unwrap();
+    assert_eq!(skipped["reason"], "invalid_sync_control_metadata");
+    assert!(skipped["systemKind"].is_null());
+
+    let member_enveloped = "wxid_ada:\n<sysmsg type=\"revokemsg\"/>";
+    let err = core
+        .apply_sync_command(
+            "one",
+            &add(10002, ROOM, OWN, member_enveloped.as_bytes(), 971, 441),
+            "projected:revoke:member-env",
+            "live",
+        )
+        .unwrap_err();
+    assert!(
+        wechat_error::codes::UNSUPPORTED_RECALL_CONTROL.is_in(&err),
+        "member-enveloped unsupported revokemsg must still hold the batch: {err:#}"
+    );
+    assert!(core
+        .store
+        .runtime("one", "skipped-control:projected:revoke:member-env")
+        .unwrap()
+        .is_none());
 }

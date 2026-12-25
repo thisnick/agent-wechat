@@ -272,6 +272,14 @@ mod tests {
 
         let audit = store.control("one", |db| crate::audit_runtime(db)).unwrap();
         assert_eq!((audit.unknown_rows, audit.malformed_rows), (0, 0));
+
+        // Retiring the refused send after 90 days removes its send-service-code note.
+        let code_key = format!("send-service-code:{}", refused.id);
+        assert!(store.runtime("one", &code_key).unwrap().is_some());
+        store
+            .retention_step("one", crate::unix_seconds() + 91 * 86_400, 1000)
+            .unwrap();
+        assert!(store.runtime("one", &code_key).unwrap().is_none());
     }
     #[test]
     fn read_notification_admission_preserves_existing_receipts_and_logout_fences() {

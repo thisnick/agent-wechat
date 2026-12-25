@@ -220,7 +220,14 @@ fn message_summary(message: &Value, sender_name: Option<&str>) -> Value {
             (49, _) => "Shared content",
             (10000, _) => message["body"]
                 .as_str()
-                .and_then(crate::profile::plain_system_notice)
+                .filter(|text| {
+                    !text.trim().is_empty()
+                        && text.len() <= 16 * 1024
+                        && !crate::template_notices::has_leaked_markup(text)
+                        && !text
+                            .chars()
+                            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+                })
                 .unwrap_or("System message"),
             (10002, _) => "System message",
             _ => "Message",
@@ -387,6 +394,12 @@ mod tests {
             message["type"] = json!(kind);
             assert_eq!(message_summary(&message, None)["text"], expected);
         }
+        message["type"] = json!(10000);
+        message["body"] = json!("\"Eve\" changed the group name to \"Sprint -> Q2\"");
+        assert_eq!(
+            message_summary(&message, None)["text"],
+            "\"Eve\" changed the group name to \"Sprint -> Q2\""
+        );
     }
 
     #[test]

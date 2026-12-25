@@ -50,7 +50,7 @@ pub(super) fn send(
         "UPDATE accounts SET fault='none' WHERE id=?1",
         [&session.account],
     )?;
-    let accepted = fault != "reject";
+    let (accepted, service_code) = inbound::parse_send_fault(&fault);
     let server_id = if accepted {
         // Recorded for its server ID, but not added to the sync stream.
         let body = (xml.as_bytes(), "<msgsource/>");
@@ -78,6 +78,7 @@ pub(super) fn send(
         accepted,
         server_id,
         sysmsg: if accepted { xml } else { String::new() },
+        service_code,
     })?)
 }
 

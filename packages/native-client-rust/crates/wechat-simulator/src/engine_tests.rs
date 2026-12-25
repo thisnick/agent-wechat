@@ -381,6 +381,28 @@ fn remote_acceptance_survives_lost_acknowledgment_and_service_restart() {
         1
     );
 
+    // SendFault with a specific service_code also rejects Request::SendPat with that code.
+    engine
+        .control(Control::SendFault {
+            account: "personal".into(),
+            fault: SendFault::Reject,
+            service_code: Some(-24),
+        })
+        .unwrap();
+    let rejected_pat = engine
+        .request(Request::SendPat {
+            session: Session {
+                account: session.account.clone(),
+                generation: session.generation,
+            },
+            chat: "sim_mei".into(),
+            patted: "sim_mei".into(),
+            client_id: "sim_mei_125".into(),
+        })
+        .unwrap();
+    assert_eq!(rejected_pat["accepted"], false);
+    assert_eq!(rejected_pat["service_code"], -24);
+
     // GroupNotice delivers a group-named type-10002 sysmsgtemplate command via sync.
     let room = "simroom_notice@chatroom";
     engine

@@ -68,7 +68,7 @@ fn contains_xml_tag(text: &str) -> bool {
 
 /// Whether `text` contains raw template markup that must not leak into a
 /// readable chat notice.
-fn has_leaked_markup(text: &str) -> bool {
+pub(crate) fn has_leaked_markup(text: &str) -> bool {
     text.contains("_wc_custom_link_") || contains_xml_tag(text)
 }
 

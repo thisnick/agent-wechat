@@ -990,7 +990,13 @@ impl Upstream for SimulatorUpstream {
             client_id: client_id.into(),
         })?;
         Ok(wechat_protocol::pat::SendPatResponse {
-            service_code: if reply.accepted { 0 } else { -1 },
+            service_code: if reply.accepted {
+                0
+            } else if reply.service_code != 0 {
+                reply.service_code
+            } else {
+                -1
+            },
             accepted: reply.accepted,
             sysmsg: reply.sysmsg,
             server_message_id: reply.server_id,

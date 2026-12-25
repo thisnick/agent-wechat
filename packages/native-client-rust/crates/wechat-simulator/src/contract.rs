@@ -520,6 +520,9 @@ pub struct PatReply {
     pub server_id: Option<String>,
     /// The `<sysmsg type="pat">` the service fills in for the sender.
     pub sysmsg: String,
+    /// WeChat-style result code when refused (`0` when accepted; `-1` when omitted on a refusal).
+    #[serde(default)]
+    pub service_code: i32,
 }
 
 /// Red packet simulator RPCs (`receivewxhb`, `openwxhb`, `qrydetailwxhb`).
