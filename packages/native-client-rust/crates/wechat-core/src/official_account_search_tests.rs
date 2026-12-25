@@ -520,6 +520,56 @@ fn feed_search_handles_zstd_and_xml_entities() {
     assert_eq!(matcha.feed.items[0].articles[0].title, "抹茶拿铁风味笔记");
     assert_eq!(matcha.scanned_pushes, 2);
     assert_eq!(matcha.xml_parsed, 1);
+
+    // Multi-term AND must not match across sibling articles in the same multi-article push:
+    // "桌面" appears only in index 0 and "咖啡" appears only in index 1 of SSPAI_MULTI_ARTICLE_XML.
+    let cross_article = core
+        .official_accounts_feed_scan(
+            "one",
+            &OfficialAccountFeedQuery {
+                search: Some("桌面 咖啡".into()),
+                ..Default::default()
+            },
+            MAX_FEED_SEARCH_SCAN_PUSHES,
+            200,
+        )
+        .unwrap();
+    assert!(cross_article.feed.items.is_empty());
+    assert_eq!(cross_article.xml_parsed, 1);
+
+    // Numeric character references (`&#x...;`) bypass Stage-1 raw pre-check even when the
+    // query has no XML-special characters.
+    let entity_xml = single_article_xml(
+        "少数派",
+        "&#x70D8;&#x7119;笔记",
+        "Numeric entity decode check",
+        "https://mp.weixin.qq.com/s?__biz=a&amp;mid=19&amp;idx=1&amp;sn=numref",
+    );
+    core.apply_sync_command(
+        "one",
+        &add_msg_cmd(
+            49,
+            "gh_sspai",
+            "synthetic_self",
+            &entity_xml,
+            9215,
+            1_735_001_400,
+        ),
+        "oa-zstd-seed-5",
+        "live",
+    )
+    .unwrap();
+    let decoded = core
+        .official_accounts_feed(
+            "one",
+            &OfficialAccountFeedQuery {
+                search: Some("烘焙".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(decoded.items.len(), 1);
+    assert_eq!(decoded.items[0].articles[0].title, "烘焙笔记");
 }
 
 #[test]
