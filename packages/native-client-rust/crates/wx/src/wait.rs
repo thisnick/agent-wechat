@@ -480,13 +480,13 @@ mod tests {
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let remote = Remote {
-            url: format!("http://{addr}"),
-            token: "test-token".into(),
-            account: Some("synthetic".into()),
-            client: reqwest::Client::new(),
-        };
-        let (_tx, rx) = tokio::sync::broadcast::channel::<()>(1);
+        let remote = Remote::from_parts(
+            reqwest::Client::new(),
+            reqwest::Url::parse(&format!("http://{addr}/")).unwrap(),
+            "synthetic-token",
+            Some("synthetic".into()),
+        );
+        let (tx, _) = tokio::sync::broadcast::channel::<()>(1);
         let (op, interrupted) = wait_operation_until_with(
             &remote,
             json!({
@@ -496,7 +496,7 @@ mod tests {
             }),
             10,
             Duration::from_millis(1),
-            || CtrlC::from_future(simulated_sigint(rx.resubscribe())),
+            || CtrlC::from_future(simulated_sigint(tx.clone())),
             |_| Ok(()),
             |op| is_active_operation(op) || is_awaiting_contact_sync(op),
         )
