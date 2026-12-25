@@ -1094,6 +1094,33 @@ impl Upstream for SimulatorUpstream {
         let accepted = result.status == wechat_protocol::media_send::SendStatus::ServerAccepted;
         Ok((result, accepted.then_some(params.created_at)))
     }
+    fn create_message_reminder(
+        &self,
+        state: &mut AccountState,
+        input: &wechat_protocol::message_reminders::MessageReminderInput,
+    ) -> Result<String> {
+        self.validate_state(state)?;
+        crate::message_reminders_fixture::create_message_reminder(
+            self.address,
+            &state.own_username,
+            input,
+        )
+    }
+    fn remove_message_reminder(&self, state: &mut AccountState, id: &str) -> Result<()> {
+        self.validate_state(state)?;
+        crate::message_reminders_fixture::remove_message_reminder(
+            self.address,
+            &state.own_username,
+            id,
+        )
+    }
+    fn message_reminders(
+        &self,
+        state: &mut AccountState,
+    ) -> Result<Vec<wechat_protocol::message_reminders::PendingMessageReminder>> {
+        self.validate_state(state)?;
+        crate::message_reminders_fixture::message_reminders(self.address, &state.own_username)
+    }
     fn push_connection(&self, state: &AccountState) -> Result<Box<dyn PushConnection>> {
         Ok(Box::new(SimulatorPush {
             upstream: self.clone(),

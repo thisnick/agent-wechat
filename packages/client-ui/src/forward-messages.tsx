@@ -12,6 +12,7 @@ import {
   waitForwardOperation,
   type ForwardAttempt,
 } from "./forward-helpers.ts";
+import { batchRecallDisabledReason, canBatchRecallSelection } from "./batch-recall-helpers.ts";
 import { canDownloadMessage } from "./download-helpers.ts";
 import { isShareableContact } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
@@ -26,17 +27,21 @@ export function ForwardSelectionBar({
   selectedMessages,
   forwardEnabled = true,
   downloadEnabled = false,
+  recallEnabled = false,
   onForwardSeparate,
   onForwardCombine,
   onDownload,
+  onBatchRecall,
   onCancel,
 }: {
   selectedMessages: NativeMessage[];
   forwardEnabled?: boolean;
   downloadEnabled?: boolean;
+  recallEnabled?: boolean;
   onForwardSeparate: () => void;
   onForwardCombine: () => void;
   onDownload?: () => void;
+  onBatchRecall?: () => void;
   onCancel: () => void;
 }) {
   const count = selectedMessages.length;
@@ -44,12 +49,15 @@ export function ForwardSelectionBar({
   const combinable = forwardable && selectedMessages.every(canCombineMessage);
   const hasNonCombinable = forwardable && !combinable;
   const downloadable = downloadEnabled && count > 0 && selectedMessages.every(canDownloadMessage);
+  const recallable = recallEnabled && canBatchRecallSelection(selectedMessages);
+  const recallHint = recallEnabled && !recallable ? batchRecallDisabledReason(selectedMessages) : null;
+  const metaHint = hasNonCombinable ? t("forward.combineDisabledHint") : recallHint;
 
   return (
     <section className="forward-selection-bar" aria-label={t("forward.selectionBar")}>
       <div className="forward-selection-meta">
         <strong>{t("forward.selectedCount", { count })}</strong>
-        {hasNonCombinable && <small>{t("forward.combineDisabledHint")}</small>}
+        {metaHint && <small>{metaHint}</small>}
       </div>
       <div className="forward-selection-actions">
         {forwardEnabled && (
@@ -73,6 +81,12 @@ export function ForwardSelectionBar({
           <button key="download" type="button" className={!forwardEnabled ? "forward-primary-btn" : undefined} disabled={!downloadable} onClick={onDownload}>
             <Icon name="download" />
             {t("download.download")}
+          </button>
+        )}
+        {recallEnabled && onBatchRecall && (
+          <button key="recall" type="button" className="recall-danger-btn" disabled={!recallable} title={recallHint ?? undefined} onClick={onBatchRecall}>
+            <Icon name="recall" />
+            {recallable ? t("batchRecall.buttonCount", { count }) : t("batchRecall.button")}
           </button>
         )}
         <button key="cancel" type="button" onClick={onCancel}>

@@ -32,6 +32,7 @@ export function ChatComposer({
   msgSelection,
   forwardEnabled,
   downloadEnabled,
+  recallEnabled = false,
   composerInput,
   messageInput,
   mentionInput,
@@ -73,6 +74,7 @@ export function ChatComposer({
   msgSelection: ReturnType<typeof useMessageSelection>;
   forwardEnabled: boolean;
   downloadEnabled: boolean;
+  recallEnabled?: boolean;
   composerInput: RefObject<HTMLDivElement | null>;
   messageInput: RefObject<HTMLTextAreaElement | null>;
   mentionInput: RefObject<HTMLDivElement | null>;
@@ -124,9 +126,11 @@ export function ChatComposer({
           selectedMessages={msgSelection.selectedMessages}
           forwardEnabled={forwardEnabled}
           downloadEnabled={downloadEnabled}
+          recallEnabled={recallEnabled}
           onForwardSeparate={() => msgSelection.openForward("separate")}
           onForwardCombine={() => msgSelection.openForward("combine")}
           onDownload={msgSelection.openDownload}
+          onBatchRecall={msgSelection.openBatchRecall}
           onCancel={msgSelection.clearSelection}
         />
       ) : (

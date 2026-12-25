@@ -347,3 +347,221 @@ fn mark_read_waits_for_newer_incoming_messages_to_be_seen() {
     );
     assert_eq!(newer_incoming(&json!({}), "a"), None);
 }
+
+#[test]
+fn service_notification_cards_use_structured_card_title_and_text_never_raw_xml() {
+    let reminder_card = json!({
+        "id": "msg-rem-1",
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "serverId": "1800000000000000721",
+        "body": "<msg><appmsg><title>WeChat Reminders</title><des>Submit Q4 travel receipts</des><type>5</type></appmsg></msg>",
+        "link": {
+            "title": "WeChat Reminders",
+            "description": "Submit Q4 travel receipts\n before Friday [Smile]"
+        }
+    });
+    let blank_thread = json!({
+        "id": "notifymessage",
+        "kind": "service",
+        "displayName": "",
+        "muted": false
+    });
+    assert_eq!(
+        notification_heading(&blank_thread, &reminder_card, None),
+        ("WeChat Reminders".into(), None)
+    );
+    assert_eq!(
+        preview(&reminder_card),
+        Some("Submit Q4 travel receipts before Friday 🙂".into())
+    );
+    // Quick reply is not offered for service notifications.
+    assert!(notification_reply_server_id(&reminder_card).is_none());
+
+    // Without a card description, never fall back to "Shared link" or raw XML.
+    let title_only = json!({
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "body": "<msg><appmsg><title>WeChat Reminders</title></appmsg></msg>",
+        "link": { "title": "WeChat Reminders" }
+    });
+    assert_eq!(
+        notification_heading(&blank_thread, &title_only, None),
+        ("WeChat Reminders".into(), None)
+    );
+    assert_eq!(preview(&title_only), Some("New notification".into()));
+
+    // Without structured link fields, fall back to safe localized labels and never raw XML.
+    let unparsed = json!({
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "body": "<msg><appmsg>raw xml</appmsg></msg>"
+    });
+    assert_eq!(
+        notification_heading(&blank_thread, &unparsed, None),
+        ("Service Notification".into(), None)
+    );
+    assert_eq!(preview(&unparsed), Some("New notification".into()));
+
+    // Template notification summary (from #1493) supplies structured title, subtitle, and fields.
+    let template_card = json!({
+        "id": "msg-rem-2",
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "body": "<msg><appmsg><mmreader>raw</mmreader></appmsg></msg>",
+        "summary": {
+            "kind": "template_notification",
+            "title": "WeChat Reminders",
+            "subtitle": "Reminder due",
+            "fields": [
+                { "label": "Message", "value": "Submit Q4 travel receipts" },
+                { "label": "", "value": "Mei Chen" }
+            ]
+        }
+    });
+    assert_eq!(
+        notification_heading(&blank_thread, &template_card, None),
+        ("WeChat Reminders".into(), None)
+    );
+    assert_eq!(
+        preview(&template_card),
+        Some("Reminder due · Message: Submit Q4 travel receipts · Mei Chen".into())
+    );
+    assert!(notification_reply_server_id(&template_card).is_none());
+
+    // `link.sourceName` acts as body fallback when `description` is absent and it differs from `title`,
+    // but does not duplicate `title` when identical.
+    let with_source_name = json!({
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "link": { "title": "WeChat Reminders", "sourceName": "Team Chat" }
+    });
+    assert_eq!(preview(&with_source_name), Some("Team Chat".into()));
+    let same_source_name = json!({
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "link": { "title": "WeChat Reminders", "sourceName": "WeChat Reminders" }
+    });
+    assert_eq!(preview(&same_source_name), Some("New notification".into()));
+
+    // `template_notification` falls back to `accountName` when `title` is absent, and to
+    // `link.description` / `"New notification"` when `fields` and `subtitle` are empty.
+    let template_account_fallback = json!({
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "summary": { "kind": "template_notification", "accountName": "WeChat Reminders", "fields": [] },
+        "link": { "description": "Check flight check-in" }
+    });
+    assert_eq!(
+        notification_heading(&blank_thread, &template_account_fallback, None),
+        ("WeChat Reminders".into(), None)
+    );
+    assert_eq!(
+        preview(&template_account_fallback),
+        Some("Check flight check-in".into())
+    );
+    let template_empty = json!({
+        "threadId": "notifymessage",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "summary": { "kind": "template_notification", "title": "WeChat Reminders", "fields": [] }
+    });
+    assert_eq!(preview(&template_empty), Some("New notification".into()));
+
+    // Ordinary chats keep existing shared-link preview behavior unchanged.
+    let ordinary_link = json!({
+        "threadId": "alice",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "serverId": "9001",
+        "link": { "title": "Docs", "description": "Guide" }
+    });
+    assert_eq!(preview(&ordinary_link), Some("Shared link".into()));
+    assert_eq!(
+        notification_reply_server_id(&ordinary_link).as_deref(),
+        Some("9001")
+    );
+}
+
+#[test]
+fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
+    let target = notification_target("hub", "server-1", "acct-1", "notifymessage", "msg-rem-1");
+    assert_eq!(target.thread_id, "notifymessage");
+    assert_eq!(target.message_id.as_deref(), Some("msg-rem-1"));
+
+    let focus_same = Focus {
+        connection_id: "hub".into(),
+        account_id: Some("acct-1".into()),
+        thread_id: Some("notifymessage".into()),
+    };
+    // Unmuted notifymessage thread lets the alert through when not actively focused.
+    assert!(!muted_or_read(
+        &json!({"id": "notifymessage", "muted": false}),
+        None,
+        &target,
+        false
+    ));
+    assert!(!muted_or_read(
+        &json!({"id": "notifymessage", "muted": false}),
+        Some(&focus_same),
+        &target,
+        false
+    ));
+    // Active focus on notifymessage, muted: true, or unknown mute state suppresses it.
+    assert!(muted_or_read(
+        &json!({"id": "notifymessage", "muted": false}),
+        Some(&focus_same),
+        &target,
+        true
+    ));
+    assert!(muted_or_read(
+        &json!({"id": "notifymessage", "muted": true}),
+        None,
+        &target,
+        false
+    ));
+    assert!(muted_or_read(
+        &json!({"id": "notifymessage", "muted": null}),
+        None,
+        &target,
+        false
+    ));
+
+    // Global and per-account notification settings still gate notifymessage alerts.
+    let mut cfg = config::Config::default();
+    assert!(cfg.notifications_for("server-1", "acct-1"));
+    cfg.set_account_notifications("server-1", "acct-1", false)
+        .unwrap();
+    assert!(!cfg.notifications_for("server-1", "acct-1"));
+    cfg.set_account_notifications("server-1", "acct-1", true)
+        .unwrap();
+    cfg.notifications_enabled = false;
+    assert!(!cfg.notifications_for("server-1", "acct-1"));
+
+    // Ledger ensures exactly one notification per due-reminder message ID.
+    let temp = wechat_platform::private_tempdir("reminder-notify-").unwrap();
+    let path = temp.path().join("state.json");
+    let mut ledger = Ledger::default();
+    assert!(ledger.claim(&path, "msg-rem-1", "10").unwrap());
+    assert!(!ledger.claim(&path, "msg-rem-1", "11").unwrap());
+    assert!(!Ledger::load(&path)
+        .unwrap()
+        .claim(&path, "msg-rem-1", "12")
+        .unwrap());
+}

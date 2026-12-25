@@ -9,6 +9,7 @@ mod inbound_quote_tests;
 #[cfg(test)]
 mod media_reply_tests;
 mod message_reading_fixture;
+mod message_reminders_fixture;
 mod miniprogram_fixture;
 pub mod service;
 #[cfg(test)]

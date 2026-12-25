@@ -21,6 +21,7 @@ import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { applyTranscriptPatch, applyTranslationPatch } from "./message-patch.ts";
 import { MessageReadingStore } from "./message-reading.ts";
+import { MessageRemindersStore } from "./message-reminders-helpers.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
@@ -63,6 +64,7 @@ export type Connection = {
   momentMedia: MomentMediaCache;
   ownCover: OwnCoverCache;
   messageReading: MessageReadingStore;
+  messageReminders: MessageRemindersStore;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
   clearLogout: (account: string) => void;
@@ -211,6 +213,7 @@ export async function connect(
   const stopReadingReconcile = session.subscribe(() => {
     if (messageReading.hasOverrides()) messageReading.reconcileMessages(session.snapshot().messages);
   });
+  const messageReminders = new MessageRemindersStore(client);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
@@ -218,6 +221,7 @@ export async function connect(
     momentMedia.clear(account);
     ownCover.clear(account);
     messageReading.clearAccount(account);
+    messageReminders.clearAccount(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
   });
@@ -256,6 +260,7 @@ export async function connect(
     momentMedia.clear(account);
     ownCover.clear(account);
     messageReading.clearAccount(account);
+    messageReminders.clearAccount(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
     media.get(account)?.close();
@@ -338,6 +343,7 @@ export async function connect(
       momentMedia.clear(account);
       ownCover.clear(account);
       messageReading.clearAccount(account);
+      messageReminders.clearAccount(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
       await session.clearLocalCache(account);
@@ -377,6 +383,7 @@ export async function connect(
       momentMedia.close();
       ownCover.close();
       messageReading.close();
+      messageReminders.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
       for (const mute of mutes.values()) mute.close();
@@ -411,6 +418,7 @@ export async function connect(
     momentMedia,
     ownCover,
     messageReading,
+    messageReminders,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);

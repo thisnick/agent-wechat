@@ -82,6 +82,7 @@ export type ShellWorkspaceProps = {
   setSimStatus: (value: string) => void;
   forwardEnabled: boolean;
   downloadEnabled: boolean;
+  recallEnabled?: boolean;
   msgSelection: ReturnType<typeof useMessageSelection>;
   composerInput: RefObject<HTMLDivElement | null>;
   messageInput: RefObject<HTMLTextAreaElement | null>;
@@ -167,6 +168,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     setSimStatus,
     forwardEnabled,
     downloadEnabled,
+    recallEnabled = false,
     msgSelection,
     composerInput,
     messageInput,
@@ -315,6 +317,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
             value={{
               enabled: forwardEnabled,
               downloadEnabled,
+              recallEnabled,
               selecting: msgSelection.selectingForThread,
               selectedIds: msgSelection.selectedIds,
               canSelect: msgSelection.canSelect,
@@ -375,6 +378,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
                     msgSelection={msgSelection}
                     forwardEnabled={forwardEnabled}
                     downloadEnabled={downloadEnabled}
+                    recallEnabled={recallEnabled}
                     composerInput={composerInput}
                     messageInput={messageInput}
                     mentionInput={mentionInput}

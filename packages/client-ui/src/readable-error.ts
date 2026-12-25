@@ -117,6 +117,14 @@ export function readableError(error: unknown): string {
           media_encoder_unavailable: t("session.mediaEncoderUnavailable"),
           voice_transcription_failed: t("session.voiceTranscriptionFailed"),
           voice_transcription_timeout: t("session.voiceTranscriptionTimeout"),
+          invalid_reminder_id: t("session.invalidReminderId"),
+          invalid_reminder_time: t("session.invalidReminderTime"),
+          reminder_message_unsupported: t("session.reminderMessageUnsupported"),
+          reminder_refused: t("session.reminderRefused"),
+          reminder_uncertain: t("session.reminderUncertain"),
+          invalid_recall_request: t("session.invalidRecallRequest"),
+          invalid_recall_server_id: t("session.invalidRecallServerId"),
+          recall_batch_mixed_chats: t("session.recallBatchMixedChats"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );

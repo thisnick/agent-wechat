@@ -4,6 +4,8 @@ import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { readableError } from "./session.ts";
 import { canRecall } from "./message-recall.ts";
+import { canRemindMessage } from "./message-reminders-helpers.ts";
+import { useReminderActions } from "./message-reminders.tsx";
 import {
   canTranslateMessage,
   EMPTY_READING_ENTRY,
@@ -36,6 +38,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const composer = useReply();
   const forward = useForward();
   const momentComposer = useMomentComposer();
+  const reminderActions = useReminderActions();
   const preferredLang = usePreferredTranslationLanguage();
   const reading = connection.messageReading;
   const readingEntry = useSyncExternalStore(
@@ -48,8 +51,9 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
-  const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
+  const selectable = !!forward && (forward.enabled || forward.downloadEnabled || !!forward.recallEnabled) && forward.canSelect(message);
   const favoritable = isFavoritableMessage(message);
+  const remindable = Boolean(reminderActions && connection.messageReminders && canRemindMessage(message));
   const momentShare = momentComposer ? prefillFromMessage(message) : null;
   const activeTranslation = effectiveTranslation(message, readingEntry);
   const translatable =
@@ -96,7 +100,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
           />
         )}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
-        {(copyable || photo || sticker || selectable || favoritable || translatable || Boolean(momentShare)) && (
+        {(copyable || photo || sticker || selectable || favoritable || remindable || translatable || Boolean(momentShare)) && (
           <details
             key="more"
             className="message-menu"
@@ -125,6 +129,18 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                   }}
                 >
                   {t("messageTranslation.translateTo", { language: translateLangLabel })}
+                </button>
+              )}
+              {remindable && reminderActions && (
+                <button
+                  key="remind-message"
+                  type="button"
+                  onClick={() => {
+                    if (menu.current) menu.current.open = false;
+                    reminderActions.openSetReminder(message);
+                  }}
+                >
+                  {t("messageReminders.remindMeMenu")}
                 </button>
               )}
               {momentShare && momentComposer && (
