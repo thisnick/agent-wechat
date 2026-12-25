@@ -1,0 +1,38 @@
+[
+  {
+    "name": "own-text-status",
+    "description": "Set a 24-hour personal status with explicit audience visibility in Me Hub, confirm how it displays, and clear it.",
+    "viewport": "desktop",
+    "seconds": 22.9,
+    "chapters": [
+      {
+        "title": "Open status editor",
+        "at": 0.71
+      },
+      {
+        "title": "Pick an icon and message",
+        "at": 4.019
+      },
+      {
+        "title": "Check who can see it",
+        "at": 9.837
+      },
+      {
+        "title": "Post and view status",
+        "at": 14.272
+      },
+      {
+        "title": "Clear status",
+        "at": 18.505
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "own-text-status.gif",
+      "mp4": "own-text-status.mp4",
+      "frames": "own-text-status-frames.png"
+    },
+    "commit": "dcf759ffefa4b336953cdacae41c03fc7d393b64",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51740005805"
+  }
+]
