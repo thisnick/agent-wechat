@@ -18,6 +18,8 @@ import { ConversationMessages } from "./conversation-messages.tsx";
 import { ConversationNavigation } from "./conversation-navigation.tsx";
 import { FavoritesWorkspace } from "./favorites/favorites-workspace.tsx";
 import type { FavoritesState } from "./favorites/use-favorites.ts";
+import { OfficialAccountsWorkspace } from "./official-accounts/official-accounts-workspace.tsx";
+import type { OfficialAccountsState } from "./official-accounts/use-official-accounts.ts";
 import { ForwardContext } from "./forward-context.ts";
 import { t } from "./i18n.ts";
 import { MeWorkspace } from "./me/me-workspace.tsx";
@@ -64,6 +66,7 @@ export type ShellWorkspaceProps = {
   requests: ReturnType<typeof useContactRequests>;
   setRequestSelection: (selection: RequestSelection | null) => void;
   favorites: FavoritesState;
+  officialAccounts: OfficialAccountsState;
   momentNotices: MomentNoticesHandle;
   momentFeedStatus: MomentFeedStatusHandle;
   momentsFeedReloadToken?: number;
@@ -149,6 +152,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     requests,
     setRequestSelection,
     favorites,
+    officialAccounts,
     momentNotices,
     momentFeedStatus,
     momentsFeedReloadToken,
@@ -251,6 +255,18 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
 
   if (view.name === "favorites" || view.name === "favorite" || view.name === "favorite-new") {
     return <FavoritesWorkspace connection={connection} here={here} view={view} favorites={favorites} />;
+  }
+
+  if (view.name === "official-accounts" || view.name === "official-account") {
+    return (
+      <OfficialAccountsWorkspace
+        connection={connection}
+        here={here}
+        view={view}
+        officialAccounts={officialAccounts}
+        onOpenChat={(threadId) => select(threadId, "push", false)}
+      />
+    );
   }
 
   return (

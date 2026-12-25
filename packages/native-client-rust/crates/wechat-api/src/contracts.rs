@@ -969,6 +969,8 @@ pub fn typescript() -> String {
         wechat_core::RedPacketStatus::decl(),
         wechat_core::SplitBillInvolvement::decl(),
         wechat_core::GroupNoteEntry::decl(),
+        wechat_core::OfficialAccountArticleItem::decl(),
+        wechat_core::TemplateNotificationField::decl(),
         wechat_core::MessageSummary::decl(),
         NativeRecallInfo::decl(),
         NativeMediaGroup::decl(),
@@ -1147,12 +1149,14 @@ pub fn typescript() -> String {
     let moments = crate::moments::declarations();
     let article = crate::article::declarations();
     let mini_programs = crate::mini_programs::declarations();
+    let official_accounts = crate::official_accounts::declarations();
     let events = crate::event_catalogue::declarations();
     for declaration in declarations
         .into_iter()
         .chain(moments)
         .chain(article)
         .chain(mini_programs)
+        .chain(official_accounts)
         .chain(events)
     {
         output.push_str("export ");

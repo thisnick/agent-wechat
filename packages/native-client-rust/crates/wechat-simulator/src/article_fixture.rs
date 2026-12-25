@@ -14,6 +14,8 @@ use wechat_protocol::{Service, ServiceRejected};
 const HOST: &str = "mp.weixin.qq.com";
 /// A link whose page holds the article below.
 const READABLE: &str = "/s/simulator-article";
+/// A second readable article for multi-article Official Account pushes (`--item 1`).
+const READABLE_SECOND: &str = "/s/simulator-article-2";
 /// A link whose page has no article body, as a removed article's page has none.
 const REMOVED: &str = "/s/simulator-removed";
 /// A link the upstream refuses to authorize.
@@ -108,6 +110,8 @@ impl HttpTransport for Pages {
                     .any(|(key, value)| key == "sn" && value == "article1");
             let (status, body) = if request.url.path() == READABLE || is_seeded_moment_article {
                 (200, article_page())
+            } else if request.url.path() == READABLE_SECOND {
+                (200, SECOND_ARTICLE_PAGE.to_owned())
             } else if request.url.path() == REMOVED {
                 (200, REMOVED_PAGE.to_owned())
             } else {
@@ -124,6 +128,21 @@ impl HttpTransport for Pages {
 
 const REMOVED_PAGE: &str = "<html><body><div class=\"weui-msg\">\
     <p>This content has been removed by its author.</p></div></body></html>";
+
+const SECOND_ARTICLE_PAGE: &str = r#"<!DOCTYPE html>
+<html><head><meta property="og:title" content="Packing for ridge fog" /></head>
+<body>
+<h1 id="activity-name">Packing for ridge fog</h1>
+<span id="js_author_name">Chen Mei</span>
+<a id="js_name">Harbour Hiking Club</a>
+<div id="js_content"><section>
+<p>Coastal fog can roll across the upper ridge in less than ten minutes, dropping visibility
+to a few metres even after a bright start at the pier.</p>
+<h2>Essential checklist</h2>
+<ul><li>A windproof shell and dry mid-layer</li><li>Spare headlamp batteries</li><li>Offline trail map and whistle</li></ul>
+</section></div>
+<script>var create_time = "1700001200";</script>
+</body></html>"#;
 
 fn article_page() -> String {
     ARTICLE_PAGE.replace("{PICTURES}", PICTURES)

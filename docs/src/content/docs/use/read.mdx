@@ -100,10 +100,11 @@ Select **Read** under the article's card. The article opens in the app with its 
 </TabItem>
 <TabItem label="CLI">
 
-Use the message ID from `wx messages list --json`.
+Use the message ID from `wx messages list --json`. For a multi-article Official Account push, pass `--item N` (`0` is the cover article, `1` is the second article, and so on).
 
 ```bash
 wx messages article MESSAGE_ID
+wx messages article MESSAGE_ID --item 1
 ```
 
 ```text
@@ -123,6 +124,7 @@ Add `--json` for the title, author, account name, publish time, Markdown and opt
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article?item=1"
 ```
 
 The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName`, `publishedAt` and `media` when the page gives them. The token needs `read` scope.
@@ -133,11 +135,47 @@ The response has `url` (the link as the message carries it), `title`, `markdown`
 The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept in `markdown` (which may be empty on a media-only page), and visible images, video/audio links, embedded players and ID-only media references appear in document order in `media`. Mini Program cards are left out, and nothing is saved, so each request fetches the page again.
 
 <Aside title="Good to know">
-- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
+- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409). An out-of-range `--item` / `item=` index answers `article_item_not_found` (HTTP 404).
 - **A page with no article answers `article_unavailable` (HTTP 502)** with a factual `reason` (such as `timeout`, `destination_not_allowed`, `redirect_not_allowed`, `too_many_redirects`, `http_status` with integer `upstreamStatus`, `body_missing` or `body_empty`). `article_upstream_rejected` means WeChat refused to open the page for this account. `article_blocked` means WeChat sent the read to its blocked-page notice instead of the article; this case hasn't been confirmed with a real article yet.
 - **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
 </Aside>
+
+## Read Official Accounts
+
+Browse followed Official Accounts, refresh their public profile and menu metadata from WeChat, and read their saved multi-article pushes in one feed.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Open the **Official** tab in the navigation rail to see the combined feed of saved articles across followed accounts. Filter by Subscriptions, Service or Starred in the sidebar, select one account to view its profile and articles, select **Refresh profile** to fetch the latest attributes from WeChat, or select **Open chat** to jump to its conversation. Multi-article pushes and template notification cards render all items and fields directly in chat, and every readable article opens in the built-in reader.
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx official-accounts list
+wx official-accounts list --kind subscription --starred
+wx official-accounts get gh_example
+wx official-accounts refresh gh_example
+wx official-accounts feed --limit 20
+wx official-accounts feed --account-id gh_example
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/refresh"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?limit=20"
+```
+
+All four routes need `read` scope. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
+
+</TabItem>
+</Tabs>
 
 ## Look up a Mini Program
 

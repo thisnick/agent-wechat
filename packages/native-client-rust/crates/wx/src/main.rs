@@ -41,6 +41,7 @@ mod me_cli;
 mod messages_send_args;
 mod miniprogram_cli;
 mod moments_cli;
+mod official_accounts_cli;
 mod outcome;
 mod output;
 mod parent_watch;
@@ -293,6 +294,12 @@ enum Command {
     Moments {
         #[command(subcommand)]
         command: moments_cli::MomentsCommand,
+    },
+    /// List followed Official Accounts, inspect or refresh profiles, and read their article feed.
+    #[command(name = "official-accounts")]
+    OfficialAccounts {
+        #[command(subcommand)]
+        command: official_accounts_cli::OfficialAccountsCommand,
     },
     /// Read or send messages and retrieve their attachments.
     Messages {

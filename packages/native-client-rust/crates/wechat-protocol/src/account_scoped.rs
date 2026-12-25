@@ -809,4 +809,7 @@ impl AsyncAccountRequest {
     scoped!(
         /// Ask where to download the whole package of a Mini Program's released version.
         mini_program_package_link(app_id: &str, version: u32, md5: &str) -> crate::miniprogram::MiniProgramPackageLink);
+    scoped!(
+        /// Fetch an Official Account's public attributes (`bizattrsync`).
+        sync_official_account_attributes(username: &str, last_attr_version: &[u8]) -> crate::official_accounts::BizAttrSyncReply);
 }

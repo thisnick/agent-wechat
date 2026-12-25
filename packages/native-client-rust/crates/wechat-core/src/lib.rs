@@ -69,7 +69,8 @@ mod message_summary;
 mod message_summary_text;
 pub use message_summary::{
     CallMedia, CallOutcome, ChannelsLiveStatus, ContactCardKind, GroupNoteEntry, MessageSummary,
-    RedPacketScene, RedPacketStatus, SplitBillInvolvement, TransferStatus,
+    OfficialAccountArticleItem, RedPacketScene, RedPacketStatus, SplitBillInvolvement,
+    TemplateNotificationField, TransferStatus,
 };
 mod mention_send;
 mod mini_programs;
@@ -101,7 +102,15 @@ pub use moments_post_types::*;
 pub use moments_types::*;
 pub mod moments_upstream;
 mod moments_view;
+mod official_account_messages;
+mod official_account_types;
+mod official_accounts;
 pub use mention_send::{TextMentionPosition, TextMentions};
+pub use official_accounts::{
+    OfficialAccount, OfficialAccountFeed, OfficialAccountFeedItem, OfficialAccountFeedQuery,
+    OfficialAccountKind, OfficialAccountList, OfficialAccountMenuItem, OfficialAccountMenuItemKind,
+    OfficialAccountSubMenuItem, OfficialAccountsQuery,
+};
 /// Official `htmlid` value marking a Favorites note's HTML/Markdown body entry.
 pub use wechat_protocol::favorites::NOTE_BODY_HTML_ID as FAVORITE_NOTE_BODY_HTML_ID;
 /// Official per-file size limit for Favorites notes (200 MiB).

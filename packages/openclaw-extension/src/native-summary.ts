@@ -39,6 +39,8 @@ const KNOWN_SUMMARY_KINDS = new Set<string>([
   "file_upload",
   "group_announcement",
   "group_note",
+  "official_account_articles",
+  "template_notification",
 ]);
 
 export function isKnownNativeSummary(summary: MessageSummary | null | undefined): summary is MessageSummary {
@@ -86,6 +88,10 @@ export function summaryQuoteLabel(summary: MessageSummary): string {
       return "group announcement";
     case "group_note":
       return "Group Note";
+    case "official_account_articles":
+      return "Official Account articles";
+    case "template_notification":
+      return "notification";
     default:
       return "message";
   }
@@ -170,6 +176,19 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
       const entries = summary.entries.map((entry, index) => `${index + 1}. ${entry.text}`).join("\n");
       const text = fallback?.trim() || [head, entries, summary.extra?.trim()].filter(Boolean).join("\n\n");
       return `[Group Note]\n${text}`;
+    }
+    case "official_account_articles": {
+      const tag = summary.accountName?.trim() ? `[Official Account · ${summary.accountName.trim()}]` : "[Official Account]";
+      const lines = summary.items.map((item) => {
+        const label = item.title.trim() || item.digest?.trim() || `Article ${item.index + 1}`;
+        return `${item.index + 1}. ${label}`;
+      });
+      return [tag, ...lines].join("\n");
+    }
+    case "template_notification": {
+      const tag = summary.accountName?.trim() ? `[Notification · ${summary.accountName.trim()}]` : "[Notification]";
+      const fields = (summary.fields ?? []).map((f) => (f.label.trim() ? `${f.label.trim()}: ${f.value}` : f.value));
+      return [tag, summary.title?.trim(), summary.subtitle?.trim(), ...fields].filter(Boolean).join("\n");
     }
     default:
       return fallback?.trim() || "[Message]";

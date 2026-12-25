@@ -554,6 +554,10 @@ impl crate::upstream::Upstream for BoundUpstream {
         version: u32,
         md5: &str
     ) -> wechat_protocol::miniprogram::MiniProgramPackageLink => mini_program_package_link);
+    forward!(sync_official_account_attributes(
+        username: &str,
+        last_attr_version: &[u8]
+    ) -> wechat_protocol::official_accounts::BizAttrSyncReply => sync_official_account_attributes);
     forward!(receive_red_packet(
         red_packet: &wechat_protocol::red_packets::RedPacketRef
     ) -> wechat_protocol::red_packets::RedPacketReceiveReply => receive_red_packet);

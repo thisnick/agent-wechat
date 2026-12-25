@@ -740,6 +740,7 @@ wx media-jobs retry <ID> | position 1, required | Job ID, starting with job_, pr
 wx media-jobs status | hidden alias | Alias of wx media-jobs get
 wx messages | - | Read or send messages and retrieve their attachments
 wx messages article | - | Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read
+wx messages article --item | takes <ITEM>, default 0 | Zero-based article index within a multi-article Official Account push (0 is the cover article)
 wx messages article <ID> | position 1, required | Message ID from wx messages list (the id field)
 wx messages download | - | Download one or more stored messages as a raw file, ZIP archive or extracted directory
 wx messages download --cached-only | switch | Use only rendered text and copies the daemon has already saved; never start a transfer
@@ -968,6 +969,21 @@ wx moments unlike | - | Take your like of a post back
 wx moments unlike <ID> | position 1, required | Post ID from wx moments list
 wx moments unpin | - | Take the pin of one of your own posts away
 wx moments unpin <ID> | position 1, required | Post ID from wx moments list
+wx official-accounts | - | List followed Official Accounts, inspect or refresh profiles, and read their article feed
+wx official-accounts feed | - | Read saved Official Account article pushes in newest-first order, including every item in multi-article pushes
+wx official-accounts feed --account-id | takes <ACCOUNT_ID> | Show only pushes from this Official Account username
+wx official-accounts feed --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
+wx official-accounts feed --limit | takes <LIMIT> | Maximum number of pushes to return (1 to 200)
+wx official-accounts get | - | Show one followed Official Account's profile, flags and menu summary
+wx official-accounts get <ID> | position 1, required | Official Account username (for example gh_... or weixin)
+wx official-accounts list | - | List followed Official Accounts from the saved profile
+wx official-accounts list --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
+wx official-accounts list --kind | takes <KIND>, values subscription|service|other | Filter by Official Account category
+wx official-accounts list --limit | takes <LIMIT> | Maximum number of accounts to return (1 to 200)
+wx official-accounts list --q | takes <Q> | Filter by case-insensitive text matching name, alias, ID, intro or verification info
+wx official-accounts list --starred | switch | Show only starred Official Accounts
+wx official-accounts refresh | - | Fetch the latest public attributes and menu metadata for one followed Official Account from WeChat
+wx official-accounts refresh <ID> | position 1, required | Official Account username (for example gh_... or weixin)
 wx operations | hidden alias | Alias of wx account-operations
 wx profile | hidden alias | Alias of wx profiles
 wx profiles | - | Register and read stopped local WeChat profiles

@@ -27,6 +27,7 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
         .chain(crate::contact_remark_image::ROUTES)
         .chain(crate::own_profile::ROUTES)
         .chain(crate::mini_programs::ROUTES)
+        .chain(crate::official_accounts::ROUTES)
         .chain(crate::message_reminders::ROUTES)
         .chain(crate::message_translations::ROUTES)
         .chain(crate::voice_transcripts::ROUTES)
@@ -720,7 +721,7 @@ pub(crate) const ROUTES: &[Route] = &[
         scope: Scope::One("read"),
         idempotency: Idempotency::No,
         request: Body::None,
-        query: Body::None,
+        query: Body::Type("MessageArticleQuery"),
         response: Body::Type("MessageArticle"),
         status: 200,
         sdk: &[("response", "MessageArticle")],

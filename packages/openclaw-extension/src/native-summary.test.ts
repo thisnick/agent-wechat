@@ -34,3 +34,28 @@ test("a Channels contact card names its kind and verification", () => {
     "[Contact card (Channels)] Studio Acoustic (Verified · Music creator · Username: v2_example@finder)",
   );
 });
+
+test("Official Account multi-article pushes and template cards format cleanly", () => {
+  const push = {
+    kind: "official_account_articles" as const,
+    accountName: "Harbour Hiking Club",
+    accountId: "gh_sim_harbour",
+    items: [
+      { index: 0, title: "Five quiet trails", articleReadable: true },
+      { index: 1, title: "Packing for ridge fog", articleReadable: true },
+    ],
+  };
+  assert.equal(isKnownNativeSummary(push), true);
+  assert.equal(summaryQuoteLabel(push), "Official Account articles");
+  assert.equal(formatNativeSummary(push), "[Official Account · Harbour Hiking Club]\n1. Five quiet trails\n2. Packing for ridge fog");
+
+  const card = {
+    kind: "template_notification" as const,
+    accountName: "Harbour Transit",
+    title: "Ferry timetable update",
+    fields: [{ label: "Route", value: "Central to North Pier" }],
+  };
+  assert.equal(isKnownNativeSummary(card), true);
+  assert.equal(summaryQuoteLabel(card), "notification");
+  assert.equal(formatNativeSummary(card), "[Notification · Harbour Transit]\nFerry timetable update\nRoute: Central to North Pier");
+});

@@ -87,6 +87,8 @@ pub enum Service {
     MiniProgram,
     /// The result for one package, carried in an accepted `getwxacdndownloadurl` reply.
     MiniProgramPackage,
+    /// Official Accounts service (`bizattrsync`).
+    Biz,
 }
 
 impl Service {
@@ -133,6 +135,7 @@ impl Service {
             Self::VoiceTranscription => "Voice transcription service",
             Self::MiniProgram => "Mini Program service",
             Self::MiniProgramPackage => "Mini Program package",
+            Self::Biz => "Official account service",
         }
     }
 }
@@ -207,6 +210,7 @@ impl ServiceRejected {
                     | Service::GroupPins
                     | Service::GroupAdministration
                     | Service::MiniProgram
+                    | Service::Biz
             )
     }
 }
@@ -332,6 +336,7 @@ mod tests {
             Service::GroupPins,
             Service::GroupAdministration,
             Service::MiniProgram,
+            Service::Biz,
         ] {
             assert!(is_session_rejected(
                 &ServiceRejected::new(service, -13).into()

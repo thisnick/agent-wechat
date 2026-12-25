@@ -31,6 +31,7 @@ mod message_reminders;
 mod message_translations;
 mod mini_programs;
 mod moments;
+mod official_accounts;
 mod own_profile;
 mod read_state;
 mod recalls;
@@ -976,6 +977,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(own_profile::routes())
         .merge(article::routes())
         .merge(mini_programs::routes())
+        .merge(official_accounts::routes())
         .merge(contact_labels::routes())
         .merge(typing::routes())
         .merge(call_routes())
