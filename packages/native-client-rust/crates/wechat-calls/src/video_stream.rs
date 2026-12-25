@@ -459,13 +459,10 @@ impl VideoTxPacer {
     /// Construct a pacer bound to `own_member` and `stream_id` with default `+90° CW` orientation.
     pub(crate) fn new(own_member: u16, stream_id: u8) -> Self {
         // Outgoing wire frames are pre-rotated 90° CCW to match mobile/conference WeChat
-        // receivers, which apply +90° CW display rotation. Match standard workMode = 3
-        // framing by writing header orientation 5 on regular media packets and announcing
-        // orientation = 1 (+90° CW) in virtual-frame metadata packets.
+        // receivers, which apply +90° CW display rotation; orientation = 1 signals +90° CW
+        // for desktop/native peers.
         Self {
-            packetizer: RsmVideoPacketizer::new(own_member, stream_id)
-                .with_orientation(1)
-                .with_media_header_orientation(5),
+            packetizer: RsmVideoPacketizer::new(own_member, stream_id).with_orientation(1),
             queue: TxVideoQueue::new(),
             pending_packets: VecDeque::new(),
             retry: None,
@@ -514,20 +511,6 @@ impl VideoTxPacer {
                 {
                     continue;
                 }
-                let pending_vf = if self
-                    .last_vf_tx_ms
-                    .is_none_or(|t| now_ms.saturating_sub(t) >= VF_METADATA_INTERVAL_MS)
-                {
-                    self.packetizer
-                        .build_orientation_metadata_packet(
-                            frame.codec,
-                            frame.timestamp_ms,
-                            frame.fps,
-                        )
-                        .ok()
-                } else {
-                    None
-                };
                 if let Ok(pkts) = self.packetizer.packetize(
                     frame.codec,
                     &frame.annexb,
@@ -538,12 +521,21 @@ impl VideoTxPacer {
                     self.awaiting_keyframe = false;
                     self.frame_started_ms = now_ms;
                     on_new_frame(frame.annexb.len());
-                    if let Some(vf) = pending_vf {
-                        self.pending_packets.push_back((current_vgen, vf));
-                        self.last_vf_tx_ms = Some(now_ms);
-                    }
                     for pkt in pkts {
                         self.pending_packets.push_back((current_vgen, pkt));
+                    }
+                    if self
+                        .last_vf_tx_ms
+                        .is_none_or(|t| now_ms.saturating_sub(t) >= VF_METADATA_INTERVAL_MS)
+                    {
+                        if let Ok(vf) = self.packetizer.build_orientation_metadata_packet(
+                            frame.codec,
+                            frame.timestamp_ms,
+                            frame.fps,
+                        ) {
+                            self.pending_packets.push_back((current_vgen, vf));
+                            self.last_vf_tx_ms = Some(now_ms);
+                        }
                     }
                 }
                 break;
@@ -906,7 +898,7 @@ mod tests {
         assert_eq!(sent.len(), 4);
         assert!(pacer.has_pending_packets());
 
-        // Drain the remaining media packets.
+        // Drain the remaining media packets + trailing orientation virtual frame.
         pacer
             .drain_and_pace(
                 &rx,
@@ -921,38 +913,21 @@ mod tests {
             )
             .unwrap();
         assert!(!pacer.has_pending_packets());
-        let first_hdr = parse_rsm_packet_header(sent.first().unwrap()).unwrap();
-        assert!(first_hdr.is_virtual_frame);
-        assert_eq!(first_hdr.orientation, 5);
-        assert_eq!(first_hdr.virtual_frame_orientation, Some(1));
-        assert_eq!(first_hdr.total_pkg_seq, 1);
-        assert_eq!(first_hdr.pkg_seq, None);
-        for (idx, media_pkt) in sent[1..].iter().enumerate() {
+        let media_count = sent.len() - 1;
+        for (idx, media_pkt) in sent[..media_count].iter().enumerate() {
             let hdr = parse_rsm_packet_header(media_pkt).unwrap();
             assert!(!hdr.is_virtual_frame);
-            assert_eq!(hdr.orientation, 5);
-            assert_eq!(hdr.total_pkg_seq, (idx + 2) as u16);
+            assert_eq!(hdr.frame_index, 1);
+            assert_eq!(hdr.total_pkg_seq, (idx + 1) as u16);
             assert_eq!(hdr.pkg_seq, Some((idx + 1) as u16));
         }
-
-        // Feeding the paced stream (VF ahead of Frame 1) into a reassembler yields
-        // Frame 1 with orientation = 1 (90° CW), not the media header code 5.
-        let mut reassembler = RsmVideoReassembler::new();
-        let mut reassembled = None;
-        for pkt in &sent {
-            if let RsmIngestOutcome::Frame(frame) = reassembler.ingest(pkt).unwrap() {
-                reassembled = Some(frame);
-            }
-        }
-        let frame1 = reassembled.expect("paced burst must reassemble Frame 1");
-        assert_eq!(frame1.orientation, 1);
-        assert_eq!(
-            wechat_protocol::calls::video_packet::VideoRotation::from_wire(
-                frame1.orientation,
-                false
-            ),
-            wechat_protocol::calls::video_packet::VideoRotation::Deg90
-        );
+        let last_hdr = parse_rsm_packet_header(sent.last().unwrap()).unwrap();
+        assert!(last_hdr.is_virtual_frame);
+        assert_eq!(last_hdr.virtual_frame_orientation, Some(1));
+        assert_eq!(last_hdr.frame_index, 1 ^ 0x10);
+        assert_eq!(last_hdr.timestamp_ms, 100);
+        assert_eq!(last_hdr.total_pkg_seq, sent.len() as u16);
+        assert_eq!(last_hdr.pkg_seq, None);
 
         // Sequence exhaustion clears pending queues and stops further sends cleanly.
         tx.send(DirectVideoTx {
@@ -999,6 +974,82 @@ mod tests {
             )
             .unwrap();
         assert_eq!(post_exhaust_calls, 0);
+    }
+
+    #[test]
+    fn video_tx_pacer_failed_packetize_does_not_burn_sequence_or_emit_orphan_vf() {
+        let (tx, rx) = mpsc::channel();
+        let mut pacer = VideoTxPacer::new(3, 1);
+
+        // Two invalid frames (missing Annex-B start codes) fail `packetize()`.
+        for ts in [50, 80] {
+            tx.send(DirectVideoTx {
+                generation: 1,
+                codec: VideoWireCodec::H264,
+                timestamp_ms: ts,
+                fps: 15,
+                kbps: 500,
+                annexb: vec![0xde, 0xad, 0xbe, 0xef],
+            })
+            .unwrap();
+            let mut sent_bad = 0usize;
+            pacer
+                .drain_and_pace(
+                    &rx,
+                    1,
+                    u64::from(ts),
+                    4,
+                    |_| panic!("failed packetize must not report a new frame"),
+                    |_gen, _pkt, _| {
+                        sent_bad += 1;
+                        Ok(VideoTxSendAction::Sent)
+                    },
+                )
+                .unwrap();
+            assert_eq!(sent_bad, 0);
+            assert!(!pacer.has_pending_packets());
+        }
+
+        // Next valid frame starts at contiguous total_pkg_seq = 1, pkg_seq = 1, frame_index = 1,
+        // followed by the orientation virtual frame carrying the new frame's index and timestamp.
+        tx.send(DirectVideoTx {
+            generation: 1,
+            codec: VideoWireCodec::H264,
+            timestamp_ms: 120,
+            fps: 15,
+            kbps: 500,
+            annexb: vec![0, 0, 0, 1, 0x65, 0x88, 0x01, 0x02],
+        })
+        .unwrap();
+        let mut sent = Vec::new();
+        pacer
+            .drain_and_pace(
+                &rx,
+                1,
+                120,
+                4,
+                |_| {},
+                |_gen, pkt, _| {
+                    sent.push(pkt.to_vec());
+                    Ok(VideoTxSendAction::Sent)
+                },
+            )
+            .unwrap();
+        assert_eq!(sent.len(), 2);
+        let media_hdr = parse_rsm_packet_header(&sent[0]).unwrap();
+        assert!(!media_hdr.is_virtual_frame);
+        assert_eq!(media_hdr.frame_index, 1);
+        assert_eq!(media_hdr.timestamp_ms, 120);
+        assert_eq!(media_hdr.total_pkg_seq, 1);
+        assert_eq!(media_hdr.pkg_seq, Some(1));
+
+        let vf_hdr = parse_rsm_packet_header(&sent[1]).unwrap();
+        assert!(vf_hdr.is_virtual_frame);
+        assert_eq!(vf_hdr.frame_index, 1 ^ 0x10);
+        assert_eq!(vf_hdr.timestamp_ms, 120);
+        assert_eq!(vf_hdr.total_pkg_seq, 2);
+        assert_eq!(vf_hdr.pkg_seq, None);
+        assert_eq!(vf_hdr.virtual_frame_orientation, Some(1));
     }
 
     #[test]

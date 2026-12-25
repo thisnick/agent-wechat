@@ -1,7 +1,13 @@
 //! Counters and log lines behind the opt-in `WX_CALL_VIDEO_TRACE=1` output of a
 //! direct call.
 use super::*;
-use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, RsmPacketHeader};
+use wechat_protocol::{
+    calls::{
+        rudp::RudpData,
+        video_packet::{ReassembledVideoFrame, RsmPacketHeader},
+    },
+    protobuf::{self as p, Value},
+};
 
 /// Counters behind the opt-in `WX_CALL_VIDEO_TRACE=1` lines of a direct call.
 pub(super) struct DirectVideoTrace {
@@ -14,6 +20,7 @@ pub(super) struct DirectVideoTrace {
     pub(super) last_orient: u8,
     last_orient_logged: Option<u8>,
     vf_logged: u64,
+    rudp_logged: u32,
     kf_logged: u32,
     iframe_frames_logged: u32,
     last_iframe_fidx: Option<u32>,
@@ -39,6 +46,7 @@ impl DirectVideoTrace {
             last_orient: 0,
             last_orient_logged: None,
             vf_logged: 0,
+            rudp_logged: 0,
             kf_logged: 0,
             iframe_frames_logged: 0,
             last_iframe_fidx: None,
@@ -92,6 +100,13 @@ impl DirectVideoTrace {
                 raw.len(),
                 &raw[..raw.len().min(32)]
             );
+        }
+    }
+
+    pub(super) fn rudp_data(&mut self, video_trace: bool, data: &RudpData, raw: &[u8]) {
+        if video_trace && self.rudp_logged < 32 {
+            self.rudp_logged += 1;
+            eprintln!("{}", format_rudp_trace_line(self.rudp_logged, data, raw));
         }
     }
 
@@ -164,11 +179,78 @@ fn format_vf_trace_line(
     )
 }
 
+fn format_rudp_trace_line(count: u32, data: &RudpData, raw: &[u8]) -> String {
+    let (app_cmd, app_len, client_ver) = parse_rudp_app_trace(raw);
+    format!(
+        "[wechat-call-video] rx rudp #{count} stream={} pkt={} cmd={:?} len={} app_cmd={app_cmd:?} app_len={app_len:?} client_ver={client_ver:?}",
+        data.stream_id, data.pkt_num, data.cmd_type, data.payload_len
+    )
+}
+
+/// Inspect an inbound `0x50` RUDP data packet for trace diagnostics: extracts the nested
+/// app-command tag and length, plus the numeric peer client version only for `app_cmd == 8`.
+/// Device model strings and other payloads are never formatted into logs.
+fn parse_rudp_app_trace(raw: &[u8]) -> (Option<u64>, Option<usize>, Option<String>) {
+    let Ok(outer) = p::decode(raw) else {
+        return (None, None, None);
+    };
+    let Ok(Some(content)) = p::optional_data(&outer, 4) else {
+        return (None, None, None);
+    };
+    let Ok(raw_pkt) = p::decode(content) else {
+        return (None, None, None);
+    };
+    let Ok(Some(body)) = p::optional_data(&raw_pkt, 3) else {
+        return (None, None, None);
+    };
+    let Ok(cmd) = p::decode(body) else {
+        return (None, None, None);
+    };
+    let is_app_cmd = matches!(p::optional(&cmd, 1), Ok(Some(Value::Varint(2))));
+    if !is_app_cmd {
+        return (None, None, None);
+    }
+    let Ok(Some(app_bytes)) = p::optional_data(&cmd, 2) else {
+        return (None, None, None);
+    };
+    let Ok(app) = p::decode(app_bytes) else {
+        return (None, None, None);
+    };
+    let app_cmd = match p::optional(&app, 1) {
+        Ok(Some(Value::Varint(v))) => Some(*v),
+        _ => None,
+    };
+    let app_buf = p::optional_data(&app, 2).ok().flatten();
+    let app_len = app_buf.map(<[u8]>::len);
+    let client_ver = if app_cmd == Some(8) {
+        app_buf.and_then(format_client_version_bytes)
+    } else {
+        None
+    };
+    (app_cmd, app_len, client_ver)
+}
+
+fn format_client_version_bytes(buf: &[u8]) -> Option<String> {
+    if buf.len() == 4 {
+        let ver = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]);
+        return Some(format!("0x{ver:08x}"));
+    }
+    if !buf.is_empty() && buf.len() <= 16 && buf.iter().all(u8::is_ascii_digit) {
+        let text = std::str::from_utf8(buf).ok()?;
+        return Some(match text.parse::<u32>() {
+            Ok(ver) => format!("0x{ver:08x}"),
+            Err(_) => text.to_owned(),
+        });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wechat_protocol::calls::video_packet::{
-        parse_rsm_packet_header, RsmVideoPacketizer, VideoWireCodec,
+    use wechat_protocol::calls::{
+        rudp::parse_rudp_data,
+        video_packet::{parse_rsm_packet_header, RsmVideoPacketizer, VideoWireCodec},
     };
 
     #[test]
@@ -215,5 +297,49 @@ mod tests {
         assert_eq!(trace.frames_ok, 4);
         assert_eq!(trace.last_orient, 2);
         assert_eq!(trace.last_orient_logged, Some(2));
+    }
+
+    #[test]
+    fn traces_rudp_client_version_without_leaking_device_model() {
+        // Hand-constructed raw 0x50 RUDP data packet from wire layout (not produced by
+        // our encoder): RudpPkt{f1=1, f2=0, f4=RudpRawPkt{f1=0, f2=1, f3=RudpCmd{f1=2,
+        // f2=app{f1=8, f2=LE32(0xf260_0001)}}}}.
+        let ver_le_pkt: &[u8] = &[
+            0x08, 0x01, 0x10, 0x00, 0x22, 0x12, 0x08, 0x00, 0x10, 0x01, 0x1a, 0x0c, 0x08, 0x02,
+            0x12, 0x08, 0x08, 0x08, 0x12, 0x04, 0x01, 0x00, 0x60, 0xf2,
+        ];
+        let ver_le_data = parse_rudp_data(ver_le_pkt).unwrap().unwrap();
+        let line_le = format_rudp_trace_line(1, &ver_le_data, ver_le_pkt);
+        assert!(line_le.contains("cmd=Some(2)"));
+        assert!(line_le.contains("app_cmd=Some(8)"));
+        assert!(line_le.contains("client_ver=Some(\"0xf2600001\")"));
+
+        let build_rudp_app = |pkt_num: u64, app_cmd: u64, app_buf: &[u8]| {
+            let app = p::message(&[p::uint(1, app_cmd), p::bytes(2, app_buf)]).unwrap();
+            let cmd = p::message(&[p::uint(1, 2), p::bytes(2, &app)]).unwrap();
+            let raw = p::message(&[p::uint(1, 0), p::uint(2, pkt_num), p::bytes(3, &cmd)]).unwrap();
+            p::message(&[p::uint(1, 1), p::uint(2, 0), p::bytes(4, &raw)]).unwrap()
+        };
+
+        // ASCII decimal client version (671088641 == 0x28000001).
+        let ver_ascii_pkt = build_rudp_app(2, 8, b"671088641");
+        let ver_ascii_data = parse_rudp_data(&ver_ascii_pkt).unwrap().unwrap();
+        let line_ascii = format_rudp_trace_line(2, &ver_ascii_data, &ver_ascii_pkt);
+        assert!(line_ascii.contains("app_cmd=Some(8)"));
+        assert!(line_ascii.contains("client_ver=Some(\"0x28000001\")"));
+
+        // Device model packet (app_cmd = 9) logs tag and byte length only, never the string.
+        let model_pkt = build_rudp_app(3, 9, b"PrivatePhoneModel");
+        let model_data = parse_rudp_data(&model_pkt).unwrap().unwrap();
+        let line_model = format_rudp_trace_line(3, &model_data, &model_pkt);
+        assert!(line_model.contains("app_cmd=Some(9)"));
+        assert!(line_model.contains("app_len=Some(17)"));
+        assert!(line_model.contains("client_ver=None"));
+        assert!(!line_model.contains("PrivatePhoneModel"));
+
+        let mut trace = DirectVideoTrace::new(Instant::now());
+        trace.rudp_data(true, &ver_le_data, ver_le_pkt);
+        trace.rudp_data(true, &model_data, &model_pkt);
+        assert_eq!(trace.rudp_logged, 2);
     }
 }

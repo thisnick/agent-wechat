@@ -1,9 +1,9 @@
 ---
-"@agent-wechat/rust-crates": minor
+"@agent-wechat/rust-crates": patch
 "@agent-wechat/cli": patch
 "@agent-wechat/desktop": patch
 ---
 
-Align one-to-one video call orientation framing and improve mid-call rotation tracking:
-- `wechat-protocol`: add `RsmVideoPacketizer::with_media_header_orientation` so regular media packets can carry the standard `workMode = 3` header orientation code independently of virtual-frame orientation metadata, relax virtual-frame header detection to ignore `x_groups`, and clear cached virtual-frame orientation on encoder restarts.
-- `wechat-calls`: send the initial orientation virtual-frame packet ahead of frame 1 with media header code `5`, and log every virtual-frame orientation packet and frame orientation transition when `WX_CALL_VIDEO_TRACE=1` is enabled.
+Improve direct video call virtual-frame orientation handling and opt-in trace diagnostics:
+- `wechat-protocol`: relax virtual-frame header detection to ignore `x_groups` and clear stale virtual-frame orientation on encoder restarts only when the restarted media packet header carries an explicit display orientation (`1..=4`).
+- `wechat-calls`: when `WX_CALL_VIDEO_TRACE=1` is enabled, trace every incoming virtual-frame orientation packet, mid-call frame orientation transitions, server capability rotation parameters, and incoming RUDP app-command version headers.

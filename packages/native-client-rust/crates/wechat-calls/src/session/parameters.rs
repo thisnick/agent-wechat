@@ -101,3 +101,50 @@ fn build_parameters(video: Option<VideoOfferOptions>, conference: bool) -> Resul
         app_config_version: 1,
     })
 }
+
+/// Extract the server-returned direct-video decoder/encoder capability masks and,
+/// when `WX_CALL_VIDEO_TRACE=1`, log them together with the rotation parameter
+/// (`field 36`) once per call.
+pub(super) fn direct_video_cap_masks(engine: &[u8]) -> (u32, u32) {
+    let dec_mask = engine_video_dec_cap_mask(engine);
+    let enc_mask = engine_video_enc_mask(engine);
+    if std::env::var("WX_CALL_VIDEO_TRACE").as_deref() == Ok("1") {
+        eprintln!(
+            "{}",
+            format_direct_video_cap_trace(engine, dec_mask, enc_mask)
+        );
+    }
+    (dec_mask, enc_mask)
+}
+
+fn format_direct_video_cap_trace(engine: &[u8], dec_mask: u32, enc_mask: u32) -> String {
+    let rotate_param = fields(engine)
+        .ok()
+        .and_then(|ef| number(&ef, 36, None).ok())
+        .and_then(|v| u32::try_from(v).ok());
+    format!(
+        "[wechat-call-video] direct cap dec_mask=0x{dec_mask:08x} enc_mask=0x{enc_mask:08x} rotate_param={rotate_param:?}"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_direct_video_cap_trace_distinguishes_absent_zero_and_one_rotate_param() {
+        // Raw engine capability bytes with field 2 (enc_mask = 0x1d) and field 33 (dec_mask = 0x1c),
+        // without field 36, with field 36 = 0, and with field 36 = 1.
+        let base = [0x10, 0x1d, 0x88, 0x02, 0x1c];
+        let with_zero = [0x10, 0x1d, 0x88, 0x02, 0x1c, 0xa0, 0x02, 0x00];
+        let with_one = [0x10, 0x1d, 0x88, 0x02, 0x1c, 0xa0, 0x02, 0x01];
+
+        let none_line = format_direct_video_cap_trace(&base, 0x1c, 0x1d);
+        let zero_line = format_direct_video_cap_trace(&with_zero, 0x1c, 0x1d);
+        let one_line = format_direct_video_cap_trace(&with_one, 0x1c, 0x1d);
+
+        assert!(none_line.contains("dec_mask=0x0000001c enc_mask=0x0000001d rotate_param=None"));
+        assert!(zero_line.contains("rotate_param=Some(0)"));
+        assert!(one_line.contains("rotate_param=Some(1)"));
+    }
+}

@@ -443,6 +443,8 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
         // retransmitting it; the payloads are not interpreted.
         if let Ok(Some(data)) = rudp::parse_rudp_data(opened.payload()) {
             self.rx_trace.rudp_data(&data);
+            self.trace
+                .rudp_data(self.video_trace, &data, opened.payload());
             if let Some(acked) = self.rudp_acks.record(data.stream_id, data.pkt_num) {
                 // Official clients stamp RUDP packets with wall-clock
                 // milliseconds, as in relay check-in.

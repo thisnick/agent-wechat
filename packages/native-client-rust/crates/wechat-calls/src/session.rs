@@ -1033,10 +1033,7 @@ impl NativePersonalSession {
         )?;
         active.media_taken = true;
         let (video_dec_cap_mask, video_enc_mask) = if active.video_mode {
-            (
-                engine_video_dec_cap_mask(&active.engine),
-                engine_video_enc_mask(&active.engine),
-            )
+            parameters::direct_video_cap_masks(&active.engine)
         } else {
             (0, 0)
         };
