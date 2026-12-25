@@ -165,15 +165,24 @@ export function useOfficialAccounts({
           if (generation !== generationRef.current || baseFeedRequest !== feedRequestRef.current || silentRequest !== silentFeedRequestRef.current) {
             return;
           }
-          setFeedItems((current) => {
-            if (!feedPagedRef.current && !loadingMoreRef.current && current.length <= reply.items.length) {
-              return reply.items;
+          const current = feedItemsRef.current;
+          const pagedOrLoading = feedPagedRef.current || loadingMoreRef.current;
+          const currentIds = new Set(current.map((item) => item.messageId));
+          const overlaps = reply.items.some((item) => currentIds.has(item.messageId));
+          if (!pagedOrLoading || (!overlaps && reply.nextCursor)) {
+            if (pagedOrLoading) {
+              // No overlap with the paged tail: reset to page 1 so scrolling does not leave a gap,
+              // and cancel any in-flight loadMoreFeed targeting the obsolete cursor.
+              feedRequestRef.current += 1;
+              feedPagedRef.current = false;
+              loadingMoreRef.current = false;
+              setFeedLoadingMore(false);
             }
-            const incomingIds = new Set(reply.items.map((item) => item.messageId));
-            return [...reply.items, ...current.filter((item) => !incomingIds.has(item.messageId))];
-          });
-          if (!feedPagedRef.current && !loadingMoreRef.current) {
+            setFeedItems(reply.items);
             setFeedNextCursor(reply.nextCursor ?? null);
+          } else {
+            const incomingIds = new Set(reply.items.map((item) => item.messageId));
+            setFeedItems((prev) => [...reply.items, ...prev.filter((item) => !incomingIds.has(item.messageId))]);
           }
           setFeedError(null);
           setFeedLoading(false);
