@@ -1,0 +1,46 @@
+[
+  {
+    "name": "message-translation",
+    "description": "Translate a Chinese message inline, switch its target language, clear the translation, and transcribe & translate a voice note.",
+    "viewport": "desktop",
+    "seconds": 18.8,
+    "chapters": [
+      {
+        "title": "Translate message",
+        "at": 0.716
+      },
+      {
+        "title": "Voice note translation",
+        "at": 10.704
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "message-translation.gif",
+      "mp4": "message-translation.mp4",
+      "frames": "message-translation-frames.png"
+    },
+    "commit": "2896a9e0d949d5242c74df77dec5fe0f4e58df10",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51822791449"
+  },
+  {
+    "name": "voice-to-text",
+    "description": "Convert an incoming voice note to text inline, copy it, hide it, and reopen the saved transcript.",
+    "viewport": "desktop",
+    "seconds": 9.7,
+    "chapters": [
+      {
+        "title": "Voice to text",
+        "at": 0.713
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "voice-to-text.gif",
+      "mp4": "voice-to-text.mp4",
+      "frames": "voice-to-text-frames.png"
+    },
+    "commit": "2896a9e0d949d5242c74df77dec5fe0f4e58df10",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51822791449"
+  }
+]
