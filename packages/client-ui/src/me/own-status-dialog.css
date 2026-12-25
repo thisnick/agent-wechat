@@ -1,0 +1,158 @@
+/* Dialog for setting, editing, or clearing a 24-hour personal text status. */
+dialog.ui-dialog.own-status-dialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.own-status-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.own-status-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.own-status-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.own-status-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.own-status-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 196px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
+}
+
+.own-status-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.own-status-group-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.own-status-icon-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.own-status-icon-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.own-status-icon-chip:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.own-status-icon-chip.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.own-status-textarea {
+  min-height: 82px;
+}
+
+.own-status-visibility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.own-status-audience-preview {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface));
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.own-status-audience-preview.is-warning {
+  border-color: color-mix(in srgb, #b45309 40%, var(--line));
+  background: color-mix(in srgb, #d97706 10%, var(--surface));
+  color: #92400e;
+}
+
+.dark .own-status-audience-preview.is-warning {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(217, 119, 6, 0.16);
+  color: #fcd34d;
+}
+
+.own-status-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #c0392b 12%, var(--surface));
+  color: #b42318;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.own-status-error span {
+  flex: 1;
+}
+
+.dark .own-status-error {
+  background: rgba(217, 72, 56, 0.16);
+  color: #f39d94;
+}
+
+.own-status-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.own-status-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

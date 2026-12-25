@@ -1,4 +1,4 @@
-import { NativeApiError, type OwnProfileRegion } from "@agent-wechat/shared";
+import { NativeApiError, type NativeContact, type NativeContactLabel, type OwnProfileRegion, type TextStatusVisibility } from "@agent-wechat/shared";
 import { t } from "../i18n.ts";
 import { readableError } from "../session.ts";
 
@@ -8,6 +8,9 @@ export const MAX_NICKNAME_BYTES = 64;
 export const MAX_REGION_PART_BYTES = 64;
 export const MAX_SIGNATURE_UNITS = 60;
 export const MAX_PAT_SUFFIX_BYTES = 16;
+export const MAX_STATUS_TEXT_UNITS = 2000;
+export const MAX_STATUS_CUSTOM_LABEL_UNITS = 32;
+export const CUSTOM_STATUS_ICON_ID = "userdefine";
 
 const encoder = new TextEncoder();
 
@@ -78,11 +81,52 @@ export function readableProfileError(error: unknown): string {
         return t("me.errUpdateRejected");
       case "own_qr_code_unavailable":
         return t("me.errQrUnavailable");
+      case "invalid_text_status":
+        return t("me.errInvalidTextStatus");
+      case "text_status_rejected":
+        return t("me.errTextStatusRejected");
+      case "text_status_uncertain":
+        return t("me.errTextStatusUncertain");
       default:
         break;
     }
   }
   return readableError(error);
+}
+
+/** Generates a fresh idempotency key for a new personal text-status publish attempt. */
+export function freshStatusKey(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `status-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Builds a typed `TextStatusVisibility` payload from picker state. */
+export function buildStatusVisibility(kind: TextStatusVisibility["kind"], users: string[], labelIds: number[]): TextStatusVisibility {
+  if (kind === "everyone") return { kind: "everyone" };
+  if (kind === "only_me") return { kind: "only_me" };
+  if (kind === "visible_to") return { kind: "visible_to", users, labelIds };
+  return { kind: "hidden_from", users, labelIds };
+}
+
+/** Human-readable audience summary for a 24-hour personal status. */
+export function describeStatusVisibility(
+  visibility: TextStatusVisibility,
+  contacts: readonly NativeContact[] = [],
+  labels: readonly NativeContactLabel[] = [],
+): string {
+  if (visibility.kind === "everyone") return t("me.statusAudienceEveryone");
+  if (visibility.kind === "only_me") return t("me.statusAudienceOnlyMe");
+  const contactNames = new Map(
+    contacts.map((contact) => [contact.id, contact.displayName?.trim() || contact.nickname?.trim() || contact.username || contact.id]),
+  );
+  const labelNames = new Map(labels.map((label) => [label.id, label.name]));
+  const items: string[] = [
+    ...visibility.users.map((userId) => contactNames.get(userId) ?? userId),
+    ...visibility.labelIds.map((labelId) => t("me.statusAudienceLabelPrefix", { name: labelNames.get(labelId) ?? String(labelId) })),
+  ];
+  const list = items.join(", ");
+  return visibility.kind === "visible_to" ? t("me.statusAudienceVisibleTo", { list }) : t("me.statusAudienceHiddenFrom", { list });
 }
 
 /** Download filename for the account's own QR code image. */
