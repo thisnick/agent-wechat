@@ -245,11 +245,13 @@ impl ProfileReader {
     /// copies) or the XML content MD5. A filename suffix alone is not a quality
     /// proof.
     ///
-    /// Ambiguity rejection applies to the message's own message-resource group.
-    /// For `Original` and `Best`, when the message's own copy is missing,
-    /// lookup falls back to the XML content MD5 across `image_hardlink_info_v4`
-    /// and returns the first verified copy (`Best` falls back to the message's
-    /// own verified copy if that lookup fails for any non-I/O reason).
+    /// Ambiguity rejection applies to the message's own message-resource group
+    /// when no original copy verifies by MD5. For `Original` and `Best`, when
+    /// the message's own copy is missing or its resource lookup fails for a
+    /// non-I/O reason, lookup falls back to the XML content MD5 across
+    /// `image_hardlink_info_v4` and returns the first verified copy (otherwise
+    /// returning the first error; `Best` falls back to the message's own
+    /// verified copy if MD5 lookup fails for any non-I/O reason).
     pub fn cached_image(&self, id: &SourceMessageId, quality: ImageQuality) -> Result<CachedImage> {
         if !crate::schema::message_table(&id.table) {
             return Err(ProfileError::InvalidQuery);
@@ -304,17 +306,28 @@ impl ProfileReader {
         let by_resource = resource
             .as_ref()
             .map(|r| self.cached_image_by_resource(id, &hardlink, r, hash.as_deref(), quality));
+        let fallback_original_by_md5 = |first_err: ProfileError| -> Result<CachedImage> {
+            if matches!(first_err, ProfileError::Io(_)) {
+                return Err(first_err);
+            }
+            let Some(expected) = hash.as_deref() else {
+                return Err(first_err);
+            };
+            match self.cached_original_by_md5(id, &hardlink, expected) {
+                Ok(orig) => Ok(orig),
+                Err(err @ ProfileError::Io(_)) => Err(err),
+                Err(err) if matches!(first_err, ProfileError::NotCached) => Err(err),
+                Err(_) => Err(first_err),
+            }
+        };
         match quality {
             ImageQuality::Standard | ImageQuality::Thumbnail => {
                 by_resource.unwrap_or(Err(ProfileError::ImageQualityUnavailable))
             }
             ImageQuality::Original => match by_resource {
                 Some(Ok(img)) => Ok(img),
-                Some(Err(ProfileError::NotCached)) | None => {
-                    let expected = hash.as_deref().ok_or(ProfileError::NotCached)?;
-                    self.cached_original_by_md5(id, &hardlink, expected)
-                }
-                Some(Err(err)) => Err(err),
+                Some(Err(err)) => fallback_original_by_md5(err),
+                None => fallback_original_by_md5(ProfileError::NotCached),
             },
             ImageQuality::Best => match by_resource {
                 Some(Ok(img)) if img.quality == VerifiedImageQuality::Original => Ok(img),
@@ -326,11 +339,8 @@ impl ProfileReader {
                     },
                     None => Ok(fallback),
                 },
-                Some(Err(ProfileError::NotCached)) | None => {
-                    let expected = hash.as_deref().ok_or(ProfileError::NotCached)?;
-                    self.cached_original_by_md5(id, &hardlink, expected)
-                }
-                Some(Err(err)) => Err(err),
+                Some(Err(err)) => fallback_original_by_md5(err),
+                None => fallback_original_by_md5(ProfileError::NotCached),
             },
         }
     }

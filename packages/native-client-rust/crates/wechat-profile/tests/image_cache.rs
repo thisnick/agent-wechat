@@ -394,3 +394,127 @@ fn cached_image_resolves_original_across_multiple_hardlink_rows_and_rejects_mism
     assert_eq!(best_after_corrupt.quality, VerifiedImageQuality::Standard);
     assert_eq!(best_after_corrupt.media.bytes, standard);
 }
+
+#[test]
+fn cached_image_recovers_duplicate_original_when_own_standard_or_thumbnail_is_corrupt() {
+    let (_dir, location, keys) = fixture();
+    let opts = write_opts();
+    let original = synthetic_jpeg(64, 48, 61);
+    let standard = synthetic_jpeg(32, 24, 72);
+    let thumbnail = synthetic_jpeg(16, 12, 83);
+    let tampered = synthetic_jpeg(64, 48, 94);
+    let orig_md5 = format!("{:x}", Md5::digest(&original));
+
+    let msg1 = project_image_message(
+        &location,
+        &keys,
+        "peer",
+        "9201",
+        3001,
+        1_700_000_100,
+        &orig_md5,
+    );
+    let orig_written = cache_image_projection(
+        &location,
+        &keys,
+        &msg1,
+        "peer",
+        ImageQuality::Original,
+        &original,
+        &opts,
+    )
+    .unwrap();
+
+    let msg2 = project_image_message(
+        &location,
+        &keys,
+        "peer",
+        "9202",
+        3002,
+        1_700_000_200,
+        &orig_md5,
+    );
+    let std_written = cache_image_projection(
+        &location,
+        &keys,
+        &msg2,
+        "peer",
+        ImageQuality::Standard,
+        &standard,
+        &opts,
+    )
+    .unwrap();
+    let thumb_written = cache_image_projection(
+        &location,
+        &keys,
+        &msg2,
+        "peer",
+        ImageQuality::Thumbnail,
+        &thumbnail,
+        &opts,
+    )
+    .unwrap();
+
+    let orig_path = location.root().join(&orig_written.relative_path);
+    let std_path = location.root().join(&std_written.relative_path);
+    let thumb_path = location.root().join(&thumb_written.relative_path);
+    let saved_thumb = fs::read(&thumb_path).unwrap();
+
+    // Corrupting Message 2's own Thumbnail must not hide the good duplicate Original
+    // for Original or Best, while Thumbnail itself still fails closed.
+    fs::write(&thumb_path, b"truncated-thumb").unwrap();
+    let r = open_reader(&location, &keys);
+    let orig = r.cached_image(&msg2, ImageQuality::Original).unwrap();
+    assert_eq!(orig.quality, VerifiedImageQuality::Original);
+    assert_eq!(orig.media.bytes, original);
+    let best = r.cached_image(&msg2, ImageQuality::Best).unwrap();
+    assert_eq!(best.quality, VerifiedImageQuality::Original);
+    assert_eq!(best.media.bytes, original);
+    assert!(matches!(
+        r.cached_image(&msg2, ImageQuality::Thumbnail),
+        Err(ProfileError::InvalidDat)
+    ));
+    drop(r);
+
+    // Restoring Thumbnail and corrupting Message 2's own Standard has the same recovery.
+    fs::write(&thumb_path, &saved_thumb).unwrap();
+    fs::write(&std_path, b"truncated-standard").unwrap();
+    let r = open_reader(&location, &keys);
+    let orig = r.cached_image(&msg2, ImageQuality::Original).unwrap();
+    assert_eq!(orig.quality, VerifiedImageQuality::Original);
+    assert_eq!(orig.media.bytes, original);
+    let best = r.cached_image(&msg2, ImageQuality::Best).unwrap();
+    assert_eq!(best.quality, VerifiedImageQuality::Original);
+    assert_eq!(best.media.bytes, original);
+    assert!(matches!(
+        r.cached_image(&msg2, ImageQuality::Standard),
+        Err(ProfileError::InvalidDat)
+    ));
+    drop(r);
+
+    // When no duplicate copy verifies (tampered -> InvalidMetadata, or deleted -> NotCached),
+    // both Original and Best return the first error (InvalidDat from the message's own file).
+    let bad_dat = encode_dat_v2(&tampered, keys.image_dat.as_ref().unwrap(), None).unwrap();
+    fs::write(&orig_path, &bad_dat).unwrap();
+    let r = open_reader(&location, &keys);
+    assert!(matches!(
+        r.cached_image(&msg2, ImageQuality::Original),
+        Err(ProfileError::InvalidDat)
+    ));
+    assert!(matches!(
+        r.cached_image(&msg2, ImageQuality::Best),
+        Err(ProfileError::InvalidDat)
+    ));
+    drop(r);
+
+    fs::remove_file(&orig_path).unwrap();
+    let r = open_reader(&location, &keys);
+    assert!(matches!(
+        r.cached_image(&msg2, ImageQuality::Original),
+        Err(ProfileError::InvalidDat)
+    ));
+    assert!(matches!(
+        r.cached_image(&msg2, ImageQuality::Best),
+        Err(ProfileError::InvalidDat)
+    ));
+}
