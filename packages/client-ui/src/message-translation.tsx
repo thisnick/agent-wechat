@@ -1,5 +1,14 @@
 import type { NativeMessage } from "@agent-wechat/shared";
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
@@ -56,6 +65,10 @@ function computeLanguageMenuStyle(trigger: HTMLElement): CSSProperties | undefin
       };
 }
 
+function focusElement(el: HTMLElement | null | undefined): void {
+  if (el && typeof el.focus === "function") el.focus();
+}
+
 function TranslationLanguagePicker({
   activeCode,
   label,
@@ -86,6 +99,13 @@ function TranslationLanguagePicker({
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
+    const menuEl = menuRef.current;
+    if (menuEl && typeof menuEl.querySelector === "function") {
+      const initial =
+        menuEl.querySelector<HTMLButtonElement>('[role="menuitemradio"][aria-checked="true"]') ??
+        menuEl.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+      focusElement(initial);
+    }
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
       updatePosition();
@@ -103,12 +123,42 @@ function TranslationLanguagePicker({
     onDismiss: () => setOpen(false),
     onEscapeDismiss: () => {
       setOpen(false);
-      triggerRef.current?.focus();
+      focusElement(triggerRef.current);
     },
   });
 
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    if (!items.length) return;
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const next = index < 0 ? (delta > 0 ? 0 : items.length - 1) : (index + delta + items.length) % items.length;
+      focusElement(items[next]);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      focusElement(items[0]);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      focusElement(items[items.length - 1]);
+    } else if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      setOpen(false);
+      focusElement(triggerRef.current);
+    }
+  };
+
   const menu = open ? (
-    <div ref={menuRef} className="translation-lang-menu" style={menuStyle} role="menu" aria-label={t("messageTranslation.languages")}>
+    <div
+      ref={menuRef}
+      className="translation-lang-menu"
+      style={menuStyle}
+      role="menu"
+      tabIndex={-1}
+      aria-label={t("messageTranslation.languages")}
+      onKeyDown={handleMenuKeyDown}
+    >
       {TRANSLATION_LANGUAGES.map((entry) => {
         const selected = activeCode === entry.code;
         return (
@@ -120,6 +170,7 @@ function TranslationLanguagePicker({
             className={selected ? "is-selected" : undefined}
             onClick={() => {
               setOpen(false);
+              focusElement(triggerRef.current);
               onSelect(entry.code);
             }}
           >
@@ -144,6 +195,12 @@ function TranslationLanguagePicker({
         aria-label={t("messageTranslation.changeLanguage", { language: label })}
         disabled={disabled}
         onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
       >
         <Icon name="languages" />
         <span>{label}</span>
@@ -162,6 +219,9 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
     store ? () => store.entry(message.accountId, message.id) : EMPTY_SNAPSHOT,
     EMPTY_SNAPSHOT,
   );
+  useEffect(() => {
+    store?.reconcileMessage(message);
+  }, [store, message]);
   if (!store || !canTranslateMessage(message)) return null;
 
   const transcript = effectiveTranscript(message, entry);

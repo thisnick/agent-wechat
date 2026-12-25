@@ -148,6 +148,7 @@ export type MessageReadingEntry = {
   transcriptHidden: boolean;
   transcriptError: string;
   transcriptRetryable: boolean;
+  transcriptNoSpeechConfirmed: boolean;
   transcriptOverride?: MessageTranscript;
   transcriptOverrideFrom?: string;
   translatingTo: TranslationLanguageCode | null;
@@ -163,6 +164,7 @@ export const EMPTY_READING_ENTRY: MessageReadingEntry = Object.freeze({
   transcriptHidden: false,
   transcriptError: "",
   transcriptRetryable: false,
+  transcriptNoSpeechConfirmed: false,
   translatingTo: null,
   clearingTranslation: false,
   needsTranscriptForTranslation: null,
@@ -272,6 +274,63 @@ export class MessageReadingStore {
     return this.entries.get(entryKey(accountId, messageId)) ?? EMPTY_READING_ENTRY;
   }
 
+  hasOverrides(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.transcriptOverride !== undefined || entry.translationOverride !== undefined || entry.transcriptNoSpeechConfirmed) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private reconcileOne(message: NativeMessage): boolean {
+    const key = entryKey(message.accountId, message.id);
+    const current = this.entries.get(key);
+    if (!current) return false;
+    let next: MessageReadingEntry | null = null;
+    if (current.transcriptOverride !== undefined) {
+      const serverKey = transcriptFingerprint(message.transcript);
+      const overrideKey = transcriptFingerprint(current.transcriptOverride);
+      if (serverKey === overrideKey || serverKey !== current.transcriptOverrideFrom) {
+        next = { ...(next ?? current) };
+        delete next.transcriptOverride;
+        delete next.transcriptOverrideFrom;
+      }
+    }
+    if (current.transcriptNoSpeechConfirmed && message.transcript && (message.transcript.status !== "failed" || Boolean(message.transcript.text.trim()))) {
+      next = { ...(next ?? current), transcriptNoSpeechConfirmed: false };
+    }
+    if (current.translationOverride !== undefined) {
+      const serverKey = translationFingerprint(message.translation);
+      const overrideKey = translationFingerprint(current.translationOverride ?? undefined);
+      if (serverKey === overrideKey || serverKey !== current.translationOverrideFrom) {
+        next = { ...(next ?? current) };
+        delete next.translationOverride;
+        delete next.translationOverrideFrom;
+      }
+    }
+    if (!next) return false;
+    this.entries.set(key, next);
+    return true;
+  }
+
+  /**
+   * Drop local transcript/translation overrides once a message has been observed carrying
+   * the override's value (or a newer server value), so any subsequent server change wins
+   * even if it returns to the value held before the local action.
+   */
+  reconcileMessage(message: NativeMessage): void {
+    if (this.reconcileOne(message)) this.emit();
+  }
+
+  reconcileMessages(messages: readonly NativeMessage[]): void {
+    let changed = false;
+    for (const message of messages) {
+      if (this.reconcileOne(message)) changed = true;
+    }
+    if (changed) this.emit();
+  }
+
   private emit(): void {
     for (const listener of this.listeners) listener();
   }
@@ -311,17 +370,20 @@ export class MessageReadingStore {
       transcriptHidden: false,
       transcriptError: "",
       transcriptRetryable: false,
+      transcriptNoSpeechConfirmed: false,
     });
     const transcriptBase = transcriptFingerprint(message.transcript);
     try {
       const result = await this.client.transcribeMessage(message.accountId, message.id, controller.signal);
       if (this.closed || controller.signal.aborted) return null;
       const hasDoneText = result.status === "done" && Boolean(result.text.trim());
+      const noSpeechConfirmed = result.status === "failed" && !result.text.trim();
       this.update(message.accountId, message.id, {
         transcribing: false,
         transcriptHidden: false,
         transcriptError: "",
         transcriptRetryable: false,
+        transcriptNoSpeechConfirmed: noSpeechConfirmed,
         transcriptOverride: result,
         transcriptOverrideFrom: transcriptBase,
         ...(hasDoneText ? { needsTranscriptForTranslation: null } : {}),
@@ -332,6 +394,7 @@ export class MessageReadingStore {
       if (this.closed || controller.signal.aborted || isAbortError(error)) return null;
       this.update(message.accountId, message.id, {
         transcribing: false,
+        transcriptNoSpeechConfirmed: false,
         transcriptError: readableError(error),
         transcriptRetryable: isRetryable(error, NON_RETRYABLE_TRANSCRIBE_CODES),
       });

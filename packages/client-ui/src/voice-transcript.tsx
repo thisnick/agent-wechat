@@ -45,6 +45,9 @@ export function VoiceTranscriptPanel({ message, connection }: { message: NativeM
   );
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
+    store?.reconcileMessage(message);
+  }, [store, message]);
+  useEffect(() => {
     if (copyState === "idle") return;
     const timer = setTimeout(() => setCopyState("idle"), 1600);
     return () => clearTimeout(timer);
@@ -84,7 +87,7 @@ export function VoiceTranscriptPanel({ message, connection }: { message: NativeM
     return (
       <div className="voice-transcript">
         <div className="voice-transcript-failed" role="status">
-          <span>{t("voiceTranscript.noSpeech")}</span>
+          <span>{entry.transcriptNoSpeechConfirmed ? t("voiceTranscript.noSpeech") : t("voiceTranscript.unavailable")}</span>
           <button type="button" className="voice-transcript-link" onClick={() => void store.transcribe(message)}>
             {t("voiceTranscript.tryAgain")}
           </button>

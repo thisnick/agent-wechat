@@ -473,5 +473,356 @@ test("MessageReadingStore fences clearTranslation against concurrent translate, 
   assert.equal(effectiveTranslation(msg, store.entry("alex", "msg-1")), undefined);
   const refreshedFromServer = makeMessage({ translation: { provider: "wechat", text: "From CLI", to: "ko" } });
   assert.equal(effectiveTranslation(refreshedFromServer, store.entry("alex", "msg-1"))?.text, "From CLI");
+
+  // Once the message has been observed carrying the local override, a later server
+  // fetch returning to the pre-action value wins (both translate->CLI-clear and clear->CLI-retranslate).
+  const untranslated = makeMessage({ id: "msg-roundtrip", serverId: "1002" });
+  await store.translate(untranslated, "ja", false);
+  const translatedValue = { provider: "wechat", text: "Translated ja", to: "ja" };
+  assert.equal(effectiveTranslation(untranslated, store.entry("alex", "msg-roundtrip"))?.text, "Translated ja");
+  store.reconcileMessage(makeMessage({ id: "msg-roundtrip", serverId: "1002", translation: translatedValue }));
+  assert.equal(store.entry("alex", "msg-roundtrip").translationOverride, undefined);
+  // Server later clears back to undefined (equal to pre-action value): server wins.
+  assert.equal(effectiveTranslation(untranslated, store.entry("alex", "msg-roundtrip")), undefined);
+
+  // Reverse direction: clear locally, observe cleared state, then server re-adds same translation.
+  const preTranslated = makeMessage({ id: "msg-clear-rt", serverId: "1003", translation: translatedValue });
+  const clearRt = store.clearTranslation(preTranslated);
+  resolveClear();
+  await clearRt;
+  assert.equal(effectiveTranslation(preTranslated, store.entry("alex", "msg-clear-rt")), undefined);
+  store.reconcileMessage(makeMessage({ id: "msg-clear-rt", serverId: "1003" }));
+  assert.equal(effectiveTranslation(preTranslated, store.entry("alex", "msg-clear-rt"))?.text, "Translated ja");
+
+  // Same guarantee for transcripts: once patched copy is observed, server revert wins.
+  const voiceRt = makeVoiceMessage({ id: "voice-rt", serverId: "2099" });
+  await store.transcribe(voiceRt);
+  store.reconcileMessage(makeVoiceMessage({ id: "voice-rt", serverId: "2099", transcript: { provider: "wechat", status: "done", text: "Voice text" } }));
+  assert.equal(effectiveTranscript(voiceRt, store.entry("alex", "voice-rt")), undefined);
   store.close();
+});
+
+test("saved failed transcript shows neutral wording with Try again while session no-speech shows no-speech wording", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+
+  let mode = "nospeech";
+  const store = new MessageReadingStore({
+    async transcribeMessage() {
+      if (mode === "nospeech") return { provider: "wechat", status: "failed", text: "" };
+      return { provider: "wechat", status: "done", text: "Recovered text" };
+    },
+    async translateMessage() {
+      throw new Error("unexpected");
+    },
+    async clearMessageTranslation() {
+      throw new Error("unexpected");
+    },
+  });
+  const connection = { messageReading: store };
+  const savedFailedVoice = makeVoiceMessage({
+    id: "voice-saved-failed",
+    serverId: "2050",
+    transcript: { provider: "wechat", status: "failed", text: "" },
+  });
+
+  try {
+    await act(async () => {
+      root.render(createElement(VoiceTranscriptPanel, { message: savedFailedVoice, connection }));
+    });
+    assert.match(textContent(container), /No text for this voice note\./);
+    assert.doesNotMatch(textContent(container), /No speech recognized/);
+    const tryAgainBtn = findAll(container, (n) => n.tagName === "BUTTON" && textContent(n).trim() === "Try again")[0];
+    assert.ok(tryAgainBtn, "expected Try again button for saved failed transcript");
+
+    // Retrying and receiving a 200 status=failed from the daemon confirms no speech recognized.
+    await act(async () => {
+      clickNode(tryAgainBtn);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    assert.match(textContent(container), /No speech recognized in this voice note\./);
+
+    // Retrying again and succeeding clears the no-speech flag and shows the transcript.
+    mode = "done";
+    const retryAgainBtn = findAll(container, (n) => n.tagName === "BUTTON" && textContent(n).trim() === "Try again")[0];
+    assert.ok(retryAgainBtn);
+    await act(async () => {
+      clickNode(retryAgainBtn);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    assert.match(textContent(container), /Recovered text/);
+  } finally {
+    store.close();
+    await act(async () => {
+      root.unmount();
+    });
+    container.parentNode?.removeChild(container);
+  }
+});
+
+test("language picker menu supports keyboard focus, arrow/Home/End navigation, Escape, and focus restoration on select", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const FakeNodeProto = Object.getPrototypeOf(doc);
+  const prevFocus = FakeNodeProto.focus;
+  const prevQuerySelector = FakeNodeProto.querySelector;
+  const prevQuerySelectorAll = FakeNodeProto.querySelectorAll;
+  const prevActive = doc.activeElement;
+  const prevWinAdd = globalThis.window.addEventListener;
+  const prevWinRem = globalThis.window.removeEventListener;
+  const prevDocAdd = doc.addEventListener;
+  const prevDocRem = doc.removeEventListener;
+  const listeners = new Map();
+  const add = (type, fn) => {
+    const set = listeners.get(type) ?? new Set();
+    set.add(fn);
+    listeners.set(type, set);
+  };
+  const rem = (type, fn) => {
+    listeners.get(type)?.delete(fn);
+  };
+  globalThis.window.addEventListener = add;
+  globalThis.window.removeEventListener = rem;
+  doc.addEventListener = add;
+  doc.removeEventListener = rem;
+  FakeNodeProto.focus = function focus() {
+    doc.activeElement = this;
+  };
+  FakeNodeProto.querySelectorAll = function querySelectorAll(selector) {
+    if (selector === '[role="menuitemradio"][aria-checked="true"]') {
+      return findAll(this, (n) => n.getAttribute?.("role") === "menuitemradio" && n.getAttribute?.("aria-checked") === "true");
+    }
+    if (selector === '[role="menuitemradio"]') {
+      return findAll(this, (n) => n.getAttribute?.("role") === "menuitemradio");
+    }
+    return [];
+  };
+  FakeNodeProto.querySelector = function querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  };
+
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  const selectedLangs = [];
+  const store = new MessageReadingStore({
+    async transcribeMessage() {
+      throw new Error("unexpected");
+    },
+    async translateMessage(_account, _id, to) {
+      selectedLangs.push(to);
+      return { provider: "wechat", text: `Translated (${to})`, to };
+    },
+    async clearMessageTranslation() {
+      throw new Error("unexpected");
+    },
+  });
+  const connection = { messageReading: store };
+  const msg = makeMessage({ translation: { provider: "wechat", text: "こんにちは", to: "ja" } });
+
+  function dispatchKeyDown(node, key) {
+    const propsKey = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
+    const handler = propsKey ? node[propsKey]?.onKeyDown : undefined;
+    assert.equal(typeof handler, "function", `expected React onKeyDown handler on ${node.tagName}`);
+    let prevented = false;
+    handler({
+      key,
+      currentTarget: node,
+      target: doc.activeElement ?? node,
+      preventDefault() {
+        prevented = true;
+      },
+      stopPropagation() {},
+    });
+    return prevented;
+  }
+
+  try {
+    await act(async () => {
+      root.render(createElement(MessageTranslationPanel, { message: msg, connection }));
+    });
+    const trigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
+    assert.ok(trigger);
+    trigger.focus();
+
+    // Open menu: focus moves directly onto the currently selected language (日本語).
+    await act(async () => {
+      clickNode(trigger);
+    });
+    const menu = findAll(doc.body, (n) => n.getAttribute?.("role") === "menu")[0];
+    assert.ok(menu, "expected open language menu");
+    assert.equal(textContent(doc.activeElement).trim(), "日本語");
+
+    // ArrowDown -> 한국어, ArrowUp -> 日本語, Home -> English, End -> Türkçe.
+    await act(async () => {
+      assert.equal(dispatchKeyDown(menu, "ArrowDown"), true);
+    });
+    assert.equal(textContent(doc.activeElement).trim(), "한국어");
+    await act(async () => {
+      assert.equal(dispatchKeyDown(menu, "ArrowUp"), true);
+    });
+    assert.equal(textContent(doc.activeElement).trim(), "日本語");
+    await act(async () => {
+      assert.equal(dispatchKeyDown(menu, "Home"), true);
+    });
+    assert.equal(textContent(doc.activeElement).trim(), "English");
+    await act(async () => {
+      assert.equal(dispatchKeyDown(menu, "End"), true);
+    });
+    assert.equal(textContent(doc.activeElement).trim(), "Türkçe");
+
+    // Escape closes the menu and restores focus to the trigger.
+    await act(async () => {
+      assert.equal(dispatchKeyDown(menu, "Escape"), true);
+    });
+    assert.equal(findAll(doc.body, (n) => n.getAttribute?.("role") === "menu").length, 0);
+    assert.equal(doc.activeElement, trigger);
+
+    // Reopen via ArrowDown on trigger, select French, confirm focus returns to trigger.
+    await act(async () => {
+      assert.equal(dispatchKeyDown(trigger, "ArrowDown"), true);
+    });
+    const reopenedMenu = findAll(doc.body, (n) => n.getAttribute?.("role") === "menu")[0];
+    assert.ok(reopenedMenu);
+    const frOption = findAll(reopenedMenu, (n) => n.getAttribute?.("role") === "menuitemradio" && textContent(n).trim() === "Français")[0];
+    assert.ok(frOption);
+    await act(async () => {
+      clickNode(frOption);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    assert.deepEqual(selectedLangs, ["fr"]);
+    assert.equal(findAll(doc.body, (n) => n.getAttribute?.("role") === "menu").length, 0);
+    assert.equal(doc.activeElement, trigger);
+  } finally {
+    store.close();
+    await act(async () => {
+      root.unmount();
+    });
+    container.parentNode?.removeChild(container);
+    FakeNodeProto.focus = prevFocus;
+    FakeNodeProto.querySelector = prevQuerySelector;
+    FakeNodeProto.querySelectorAll = prevQuerySelectorAll;
+    doc.activeElement = prevActive;
+    globalThis.window.addEventListener = prevWinAdd;
+    globalThis.window.removeEventListener = prevWinRem;
+    doc.addEventListener = prevDocAdd;
+    doc.removeEventListener = prevDocRem;
+    resetPreferredTranslationLanguageForTest();
+  }
+});
+
+test("connect() wires MessageReadingStore callbacks into HubSession.patchMessage and lets later server refreshes win", async (t) => {
+  const { connect } = await import("../src/connection.ts");
+  const serverMessages = {
+    peer: [
+      makeMessage({ id: "m-text", accountId: "a", threadId: "peer", serverId: "1101", body: "你好" }),
+      makeVoiceMessage({ id: "m-voice", accountId: "a", threadId: "peer", serverId: "1102" }),
+    ],
+    other: [makeMessage({ id: "m-bg", accountId: "a", threadId: "other", serverId: "1201", body: "早安" })],
+  };
+
+  const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  const transport = async (input, init = {}) => {
+    const url = input instanceof URL ? input : new URL(typeof input === "string" ? input : input.url);
+    const method = (init.method ?? "GET").toUpperCase();
+    if (url.pathname === "/v1/status") {
+      return jsonResponse({ serverId: "srv-test", version: { version: "4.16.0", backend: "native" } });
+    }
+    if (url.pathname === "/v1/accounts") {
+      return jsonResponse({ items: [{ id: "a", authenticated: true, ownUsername: "me" }] });
+    }
+    if (url.pathname === "/v1/accounts/a/capabilities") {
+      return jsonResponse({ mediaKinds: [] });
+    }
+    if (url.pathname === "/v1/accounts/a/threads") {
+      return jsonResponse({
+        items: [
+          { id: "peer", accountId: "a", peerId: "peer", kind: "direct", displayName: "Peer", unreadCount: 0, readStateVersion: "1", history: {} },
+          { id: "other", accountId: "a", peerId: "other", kind: "direct", displayName: "Other", unreadCount: 0, readStateVersion: "1", history: {} },
+        ],
+        nextCursor: null,
+        asOfEventCursor: "10",
+        coverage: {},
+        sourceGeneration: "1",
+      });
+    }
+    if (url.pathname === "/v1/accounts/a/contacts") {
+      return jsonResponse({ items: [], nextCursor: null, asOfEventCursor: "10", coverage: {}, sourceGeneration: "1" });
+    }
+    if (url.pathname === "/v1/accounts/a/events/stream") {
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    }
+    const threadMessagesMatch = url.pathname.match(/^\/v1\/accounts\/a\/threads\/([^/]+)\/messages$/);
+    if (threadMessagesMatch && method === "GET") {
+      const threadId = decodeURIComponent(threadMessagesMatch[1]);
+      return jsonResponse({
+        items: serverMessages[threadId] ?? [],
+        nextCursor: null,
+        asOfEventCursor: "10",
+        coverage: {},
+        sourceGeneration: "1",
+      });
+    }
+    const transcriptMatch = url.pathname.match(/^\/v1\/accounts\/a\/messages\/([^/]+)\/transcript$/);
+    if (transcriptMatch && method === "POST") {
+      const transcript = { provider: "wechat", status: "done", text: "Spoken note" };
+      serverMessages.peer[1] = { ...serverMessages.peer[1], transcript };
+      return jsonResponse(transcript);
+    }
+    const translationMatch = url.pathname.match(/^\/v1\/accounts\/a\/messages\/([^/]+)\/translation$/);
+    if (translationMatch && method === "POST") {
+      const msgId = decodeURIComponent(translationMatch[1]);
+      const payload = JSON.parse(String(init.body ?? "{}"));
+      const translation = { provider: "wechat", text: msgId === "m-bg" ? "Good morning" : "Hello", to: payload.to };
+      if (msgId === "m-text") serverMessages.peer[0] = { ...serverMessages.peer[0], translation };
+      if (msgId === "m-bg") serverMessages.other[0] = { ...serverMessages.other[0], translation };
+      return jsonResponse(translation);
+    }
+    if (translationMatch && method === "DELETE") {
+      const msgId = decodeURIComponent(translationMatch[1]);
+      if (msgId === "m-text") {
+        const { translation: _removed, ...rest } = serverMessages.peer[0];
+        serverMessages.peer[0] = rest;
+      }
+      return jsonResponse({ messageId: msgId });
+    }
+    return jsonResponse({ error: { code: "not_found" } }, 404);
+  };
+
+  const conn = await connect("http://127.0.0.1:4199", "token", false, transport);
+  t.after(() => conn.close());
+
+  await conn.session.activate("a");
+  await conn.session.select("other");
+  await conn.session.select("peer");
+
+  const openText = conn.session.snapshot().messages.find((m) => m.id === "m-text");
+  const openVoice = conn.session.snapshot().messages.find((m) => m.id === "m-voice");
+  assert.ok(openText && openVoice);
+
+  // Transcribe & translate in open thread via real connection callbacks.
+  await conn.messageReading.transcribe(openVoice);
+  assert.equal(conn.session.snapshot().messages.find((m) => m.id === "m-voice")?.transcript?.text, "Spoken note");
+  await conn.messageReading.translate(openText, "en", false);
+  assert.equal(conn.session.snapshot().messages.find((m) => m.id === "m-text")?.translation?.text, "Hello");
+
+  // Patch a message in a background cached thread and verify it appears immediately when reopened.
+  await conn.messageReading.translate(serverMessages.other[0], "en", false);
+  const reopenOther = conn.session.select("other");
+  assert.equal(conn.session.snapshot().messages.find((m) => m.id === "m-bg")?.translation?.text, "Good morning");
+  await reopenOther;
+
+  // Simulate CLI clearing m-text's translation back to undefined while on another thread, then refetch peer.
+  const { translation: _cleared, ...withoutTranslation } = serverMessages.peer[0];
+  serverMessages.peer[0] = withoutTranslation;
+  await conn.session.select("peer");
+  const refetched = conn.session.snapshot().messages.find((m) => m.id === "m-text");
+  assert.ok(refetched);
+  assert.equal(effectiveTranslation(refetched, conn.messageReading.entry("a", "m-text")), undefined);
 });

@@ -2494,7 +2494,8 @@
     "showText": "Show text",
     "text": "Text",
     "transcribed": "Transcribed",
-    "tryAgain": "Try again"
+    "tryAgain": "Try again",
+    "unavailable": "No text for this voice note."
   },
   "messageTranslation": {
     "alreadyInLanguage": "Already in {{language}}.",

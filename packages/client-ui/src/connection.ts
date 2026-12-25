@@ -19,6 +19,7 @@ import { FavoriteMediaStore } from "./favorites/favorite-media-store.ts";
 import { OwnCoverCache } from "./me/own-cover-cache.ts";
 import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
+import { applyTranscriptPatch, applyTranslationPatch } from "./message-patch.ts";
 import { MessageReadingStore } from "./message-reading.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadFolding } from "./thread-folding.ts";
@@ -201,15 +202,14 @@ export async function connect(
   const ownCover = new OwnCoverCache(client, { persistent });
   const messageReading = new MessageReadingStore(client, {
     onTranscript(account, messageId, transcript) {
-      session.patchMessage(account, messageId, (message) => ({ ...message, transcript }));
+      session.patchMessage(account, messageId, (message) => applyTranscriptPatch(message, transcript));
     },
     onTranslation(account, messageId, translation) {
-      session.patchMessage(account, messageId, (message) => {
-        if (translation) return { ...message, translation };
-        const { translation: _removed, ...rest } = message;
-        return rest;
-      });
+      session.patchMessage(account, messageId, (message) => applyTranslationPatch(message, translation));
     },
+  });
+  const stopReadingReconcile = session.subscribe(() => {
+    if (messageReading.hasOverrides()) messageReading.reconcileMessages(session.snapshot().messages);
   });
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
@@ -369,6 +369,7 @@ export async function connect(
       stopMedia();
       stopSettings();
       stopMediaInvalidation();
+      stopReadingReconcile();
       stopOwnProfileAvatar();
       stopOwnProfileAvatarGap();
       incomingMedia.close();
