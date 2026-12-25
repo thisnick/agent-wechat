@@ -14,7 +14,7 @@
 //! stored as a single post. When the reply holds no post that can be read, the
 //! post is read again (CGI 210) for the new comment's ID.
 use crate::account_network::AccountNetworkPermit;
-use crate::moments::{coded, parse_id, INTENT};
+use crate::moments::{coded, failed, parse_id, INTENT};
 use crate::moments_reactions::{check_comment_id, find_comment, next_sequence, now, refusal};
 use crate::moments_types::{MomentCommentOutcome, MomentCommentResult};
 use crate::moments_upstream::{MomentsReply, MomentsRequest};
@@ -322,7 +322,9 @@ impl Core {
                 let post = core.profile_reader_owned(&a)?.moment(id)?;
                 // Only the comments are read, so the share card and the
                 // offered media files are not needed.
-                Ok(post.map(|post| moments_view::moment(&post, None, None, None, own.as_deref())))
+                Ok(post.map(|post| {
+                    moments_view::moment(&post, None, None, None, None, own.as_deref())
+                }))
             })
             .await?
             .and_then(|moment| moment.comments.into_iter().find(|c| c.id == comment_id));
@@ -364,14 +366,14 @@ impl Core {
             &record.encrypted_request,
         )?)?;
         let request = plan.request();
-        let object = self
+        let read_back = self
             .session_request(account, "moment_comment", |fence| async move {
                 let guard = self.lock_account(account).await?;
                 let core = self.clone();
                 let account = account.to_owned();
                 let id = id.to_owned();
                 let runtime = tokio::runtime::Handle::current();
-                tokio::task::spawn_blocking(move || -> Result<Option<SnsObject>> {
+                tokio::task::spawn_blocking(move || -> Result<bool> {
                     let mut permit = AccountNetworkPermit {
                         guard: Some(guard),
                         runtime,
@@ -390,25 +392,39 @@ impl Core {
                         .store
                         .begin_moment_comment(&account, &id, &expected, epoch, &owner)?
                     {
-                        return Ok(None);
+                        return Ok(true);
                     }
                     let sent = {
-                        let reply = permit.transfer(&core, &account, || {
-                            core.moments_read(
-                                &account,
-                                &mut state,
-                                MomentsRequest::Comment(request),
-                            )
-                            .and_then(MomentsReply::comment)
+                        let mut reply = Err(anyhow::anyhow!(codes::SUBMISSION_OUTCOME_UNKNOWN));
+                        let held = permit.transfer(&core, &account, || {
+                            let request = MomentsRequest::Comment(request);
+                            reply = core
+                                .moments_read(&account, &mut state, request)
+                                .and_then(MomentsReply::comment);
+                            Ok(())
                         });
-                        let _ = core.save_network_state(
-                            &account,
-                            &state,
-                            &expected,
-                            &fence,
-                            desired.as_deref(),
-                        );
-                        core.settle_moment_comment(&account, &id, reply)
+                        // The outcome is recorded in any case; the profile is
+                        // written only for the session that sent the comment.
+                        let same_session = held.is_ok() && {
+                            let _ = core.save_network_state(
+                                &account,
+                                &state,
+                                &expected,
+                                &fence,
+                                desired.as_deref(),
+                            );
+                            core.session_state(&account, &fence).is_ok()
+                        };
+                        core.settle_moment_comment(&account, &id, reply, same_session)
+                            .and_then(|object| match object {
+                                Some(object) if same_session => {
+                                    let own = &state.own_username;
+                                    core.store_moment_object(&account, own, object)?;
+                                    Ok(false)
+                                }
+                                // Another session's comment is not read back.
+                                object => Ok(same_session && object.is_none()),
+                            })
                     };
                     if sent.is_err() {
                         // Unless its outcome was recorded, a comment marked as
@@ -422,12 +438,8 @@ impl Core {
                 .context("account worker stopped")?
             })
             .await?;
-        match object {
-            Some(object) => {
-                self.store_reaction_post(account, plan.id, Some(object))
-                    .await?;
-            }
-            None => self.read_back_new_comment(account, id, &plan).await,
+        if read_back {
+            self.read_back_new_comment(account, id, &plan).await;
         }
         Ok(())
     }
@@ -459,17 +471,29 @@ impl Core {
             return;
         }
         let read = async {
+            let post = plan.id;
             let object = self
-                .moments_send(account, MomentsRequest::ObjectDetail(plan.id))
-                .await
-                .and_then(MomentsReply::object_detail)?;
+                .moments_exchange(
+                    account,
+                    move |core, account, state, _| {
+                        core.moments_read(account, state, MomentsRequest::ObjectDetail(post))
+                            .and_then(MomentsReply::object_detail)
+                            .map_err(failed("reaction"))
+                    },
+                    |core, account, state, object: Option<SnsObject>| {
+                        if let Some(object) = &object {
+                            let own = &state.own_username;
+                            core.store_moment_object(account, own, object.clone())?;
+                        }
+                        Ok(object)
+                    },
+                )
+                .await?;
             let Some(object) = object else {
                 return Ok(());
             };
             let taken = self.recorded_comment_ids(account, id, plan)?;
             let comment = plan.new_comment(&object, &taken);
-            self.store_reaction_post(account, plan.id, Some(object))
-                .await?;
             if comment.is_some() {
                 let mut op = record.operation;
                 set(&mut op, |r| r.comment_id = comment)?;
@@ -487,12 +511,14 @@ impl Core {
 
     /// Record what WeChat answered a sent comment: accepted with the new
     /// comment's ID, refused, or unknown (`needs_review`, never resent). An
-    /// unknown outcome's error is returned so the session can be renewed.
+    /// unknown outcome's error is returned so the session can be renewed. A
+    /// refusal is also recorded in the profile, for the `same_session` only.
     fn settle_moment_comment(
         &self,
         account: &str,
         id: &str,
         reply: Result<Option<SnsObject>>,
+        same_session: bool,
     ) -> Result<Option<SnsObject>> {
         let record = self.store.moment_comment(account, id)?;
         let mut op = record.operation;
@@ -529,13 +555,8 @@ impl Core {
                 // Recorded as the official client records a failed comment.
                 let kind = wechat_profile::moment_error_type(true, code);
                 let reply = plan.reply.as_ref().map(|r| (r.comment_id, r.comment_id2));
-                if self
-                    .record_moment_failure(account, plan.id, kind, reply, &plan.text)
-                    .is_err()
-                {
-                    eprintln!(
-                        "[wechat-moments] a failed comment could not be recorded in the profile"
-                    );
+                if same_session {
+                    self.record_moment_failure(account, plan.id, kind, reply, &plan.text);
                 }
                 Ok(None)
             }

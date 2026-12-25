@@ -33,6 +33,10 @@ pub struct Moment {
     pub comments: Vec<MomentComment>,
     /// Whether this account likes the post, read from the like list.
     pub liked_by_me: bool,
+    /// Whether the author pinned the post to the top of their album, as WeChat
+    /// last said: with the post for one of this account's own, or with its
+    /// author's album or pinned posts for anyone else's.
+    pub pinned: bool,
     /// Whether the post is known to be deleted: this account deleted it, or
     /// WeChat says it was deleted. Only a read by ID returns such a post;
     /// lists leave it out and its media are not served.
@@ -191,10 +195,15 @@ pub struct MomentLocation {
     pub address: Option<String>,
     /// City.
     pub city: Option<String>,
-    /// Latitude, when given.
+    /// WGS-84 latitude in degrees, when given.
     pub latitude: Option<f64>,
-    /// Longitude, when given.
+    /// WGS-84 longitude in degrees, when given.
     pub longitude: Option<f64>,
+    /// Latitude as the post has it: for most places in mainland China it is GCJ-02.
+    /// Put back in order when the post has latitude and longitude exchanged and its latitude is impossible.
+    pub wechat_latitude: Option<f64>,
+    /// Longitude as the post has it, in the same system as `wechatLatitude`.
+    pub wechat_longitude: Option<f64>,
 }
 
 /// A like.

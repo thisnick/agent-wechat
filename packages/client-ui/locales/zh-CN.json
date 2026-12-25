@@ -568,8 +568,8 @@
     "cameraToggleWaitConnected": "请等待通话接通后再切换摄像头。",
     "cancel": "取消",
     "cancelCall": "取消",
-    "capWarningDescription": "微信通话满 20 分钟将自动结束。请在 90 秒内保存内容或结束通话。",
-    "capWarningTitle": "即将达到 20 分钟通话时限",
+    "capWarningDescription": "通话满 24 小时将自动结束。请在 5 分钟内保存内容并结束通话。",
+    "capWarningTitle": "即将达到 24 小时通话时限",
     "close": "关闭",
     "closeChat": "关闭聊天",
     "decline": "拒绝",
@@ -1459,8 +1459,6 @@
     "temporaryDataClearedDraftsPending": "临时数据已清除，草稿与待发送项已保留。"
   },
   "locationMessage": {
-    "coordinateSystemSuppliedWechatUnspecified": "微信提供的坐标系未指定。",
-    "coordinatesShared": "原始分享坐标",
     "copied": "已复制",
     "copyCoordinates": "复制坐标",
     "couldnTCopy": "无法复制",
@@ -1468,7 +1466,9 @@
     "searchPlace": "搜索地点",
     "sharedLocation": "分享的位置",
     "viewPin": "查看标注",
-    "viewPinGoogleMapsLatitude": "在 Google 地图中查看坐标（纬度 {{latitude}}，经度 {{longitude}}）"
+    "viewPinGoogleMapsLatitude": "在 Google 地图中查看坐标（纬度 {{latitude}}，经度 {{longitude}}）",
+    "wgs84Coordinates": "WGS-84 坐标",
+    "positionConvertedWgs84": "WGS-84，即 GPS 使用的坐标系。微信自身的坐标在中国大陆与之不同。"
   },
   "main": {
     "refreshing": "正在刷新",
@@ -1718,8 +1718,10 @@
     "up": "上限"
   },
   "mediaOutbox": {
+    "batchUploadsExpiredAttachAgain": "上传的多个文件已不可用，请重新添加。",
     "couldnTReadImageTry": "无法读取此图片，请尝试导出为 JPEG 或 PNG 格式。",
     "imageTooLargeProcessResize": "图片尺寸过大，无法处理。请缩小图片尺寸或作为文件发送。",
+    "uploadExpiredAttachAgain": "上传的文件已不可用，请重新添加。",
     "uploadInterruptedChooseFileAgain": "上传已中断，请重新选择文件。"
   },
   "mentionEditor": {
@@ -1780,7 +1782,10 @@
   "messageRecall": {
     "messageCanTRecalled": "这条消息无法撤回。",
     "messageCouldnTRecalled": "这条消息无法撤回。",
-    "recallCouldnTConfirmedCheck": "撤回结果无法确认，请检查会话。"
+    "recallCouldnTConfirmedCheck": "撤回结果无法确认，请检查会话。",
+    "recallFileWithinThreeHours": "文件可在发送后 3 小时内撤回。",
+    "recallStoppedUploadWithinFiveDays": "上传已中止的文件可在发送后 5 天内撤回。",
+    "recallWithinTwoMinutes": "消息可在发送后 2 分钟内撤回。"
   },
   "messageSummary": {
     "call": "通话",
@@ -1989,7 +1994,10 @@
     "tokenLimitReached": "此 Hub 已达到有效访问密钥的数量上限。请撤销一个不再使用的密钥后重试。",
     "groupQrUnavailable": "群二维码暂时不可用。",
     "invalidQuotePartialText": "请从消息中选择一段更短且非空的摘录进行引用。",
+    "profileBusy": "此账号数据目前正忙，请稍后再试。",
     "quotePartialTextAmbiguous": "该摘录在消息中出现了多次，请重新选择。",
+    "sendNotReceivedTryAgain": "Hub 未收到。你可以重试。",
+    "sendReceiptExpired": "此次发送的状态在 Hub 上已不可用。",
     "quotePartialTextNotFound": "该摘录不在被引用的消息中，请重新选择。",
     "quotePartialTextUnsupported": "该消息类型不支持部分文字引用。",
     "invalidGroupOperation": "此群设置更改无效。",

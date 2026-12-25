@@ -181,6 +181,8 @@ export function createNativeRecallTools(
           guard();
         } catch (error) {
           const reason = error instanceof NativeApiError ? error.code : "recall_result_unavailable";
+          // Refused before the daemon stored or sent anything.
+          if (reason === "recall_window_expired") return result("not_eligible", { reason, limit: (error as NativeApiError).reason });
           return result("needs_review", {
             reason,
             note: "Inspect the existing operation or repeat only this same message with the same idempotency key. No automatic second submission was made.",
@@ -203,7 +205,9 @@ export function createNativeRecallTools(
                 ? String(receipt.status)
                 : "needs_review";
         const boundedState = (value: unknown) => (typeof value === "string" && /^[a-z0-9_]{1,80}$/.test(value) ? value : undefined);
+        const expired = status === "not_eligible" && receipt.code === "recall_window_expired";
         return result(status, {
+          ...(expired ? { reason: receipt.code, limit: boundedState(receipt.reason) } : {}),
           remoteOutcome: boundedState(receipt.remoteOutcome),
           profileProjection: boundedState(receipt.profileProjection),
           note:

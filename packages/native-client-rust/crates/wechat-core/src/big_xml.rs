@@ -601,7 +601,8 @@ impl Core {
             }
 
             if job.expanded_raw.is_some() {
-                // Already-owned verified bytes finish local writeback even after logout or offline.
+                // Already-owned verified bytes finish local writeback offline too. After a
+                // logout, `write_options` refuses it until the next sign-in.
                 if self.settle_expanded_big_xml(account, &key, &job, row_state.as_deref())? {
                     settled += 1;
                 }

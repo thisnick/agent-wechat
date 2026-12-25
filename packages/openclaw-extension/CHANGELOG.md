@@ -1,5 +1,35 @@
 # @agent-wechat/wechat
 
+## 4.15.0
+
+### Minor Changes
+
+- [#1414](https://github.com/thisnick/agent-wechat/pull/1414) [`1a9388d`](https://github.com/thisnick/agent-wechat/commit/1a9388dd0a491a6662b984cba1139cf510b8790d) Thanks [@thisnick](https://github.com/thisnick)! - Raise the native call duration limit from 20 minutes to 24 hours across direct, group, and older-style incoming voice calls, align the client UI cap warning to 23:55 and format multi-hour call timers as `HH:MM:SS`, and allow OpenClaw `calls.voice.maxDurationSeconds` up to 86,400 seconds (keeping the 3,600-second default).
+
+- [#1416](https://github.com/thisnick/agent-wechat/pull/1416) [`7251e52`](https://github.com/thisnick/agent-wechat/commit/7251e528494a6db6ab45faa6bc4a84c8834214d4) Thanks [@thisnick](https://github.com/thisnick)! - Send a location pin with `wx messages send CHAT_ID --location LAT,LON --title NAME` or `kind: "location"` on `POST /v1/accounts/{account}/sends`. The pin is saved to your own chat history like other messages. Coordinates are WGS-84, as GPS gives them, and are converted for mainland China, where WeChat uses GCJ-02; add `--coordinate-system gcj02` to send numbers copied from WeChat, Tencent Maps or Amap unchanged.
+
+  Locations you read are now WGS-84 too: for a pin or favorite in mainland China, `latitude` and `longitude` change by up to about 700 meters, and `coordinateSystem` is `wgs84` instead of `unknown`. The place of a Moments post is converted in the same way. WeChat's own numbers are in the new `wechatLatitude` and `wechatLongitude`. Elsewhere the numbers stay the same.
+
+  `wechat-protocol` gets `location::static_location_xml`, which builds the pin's message XML, and `wechat-profile` gets `ProfileReader::moment_place_ids`. Thanks @teest114514 for the original implementation.
+
+- [#1400](https://github.com/thisnick/agent-wechat/pull/1400) [`71ace50`](https://github.com/thisnick/agent-wechat/commit/71ace50b8110349b780bb6cb0189de2851b83273) Thanks [@thisnick](https://github.com/thisnick)! - Route multiple WeChat accounts through a single OpenClaw Gateway and daemon. Bind each account to an agent, override messaging policies per account, and choose one account for calls. Existing single-account configurations continue to work. Thanks to @venti0824.
+
+### Patch Changes
+
+- [#1430](https://github.com/thisnick/agent-wechat/pull/1430) [`ca5f539`](https://github.com/thisnick/agent-wechat/commit/ca5f5395b0f5b061b46690fa2d95923a9443a21a) Thanks [@thisnick](https://github.com/thisnick)! - The place of a Moments post whose saved latitude and longitude are exchanged is now read in the right order, when the saved latitude is beyond 90 degrees and so can't be one. Other exchanged pairs can't be recognized and stay as saved.
+
+- [#1449](https://github.com/thisnick/agent-wechat/pull/1449) [`0100930`](https://github.com/thisnick/agent-wechat/commit/01009302ca37569d5153de02af37b3a5dbd8b611) Thanks [@thisnick](https://github.com/thisnick)! - A photo, video, file, voice note or sticker that waits until the account reconnects now has the time its send starts, not the time it was queued. Before, it had the earlier time in the chat.
+
+- [#1443](https://github.com/thisnick/agent-wechat/pull/1443) [`0e0509c`](https://github.com/thisnick/agent-wechat/commit/0e0509c9226178db83fe946e47c8434938f17810) Thanks [@thisnick](https://github.com/thisnick)! - A text, quote, card, Group Note or share that waits until the account reconnects now has the time it is sent, not the time it was queued. Before, it had the earlier time in the chat, and recalling it could be refused right after it was sent.
+
+- [#1412](https://github.com/thisnick/agent-wechat/pull/1412) [`f9127e3`](https://github.com/thisnick/agent-wechat/commit/f9127e315dec16cff741fcc2f2f67d34528e1355) Thanks [@thisnick](https://github.com/thisnick)! - Fix recalls of old messages that did nothing but were reported as done. WeChat answers a recall that comes too late as if it had worked, so the message showed as recalled in your own history while the other person still had it. Such a recall is now refused with `recall_window_expired`, and nothing changes on either side. As in the official app, most messages can be recalled within 2 minutes of sending and files within 3 hours. Call records, transfers, red packets, and messages to official accounts or built-in chats such as File Transfer can't be recalled; those requests fail with `not_eligible`. The time counts from when WeChat accepted the message, also for media and stickers that waited for their upload.
+
+  A forwarded message now has the time it was sent. Before, all messages of one forward got times planned at its start, which could be minutes early after a slow video.
+
+- [#1420](https://github.com/thisnick/agent-wechat/pull/1420) [`02b591e`](https://github.com/thisnick/agent-wechat/commit/02b591e801414d0d01ae933b1b9abb9da6fdfa70) Thanks [@thisnick](https://github.com/thisnick)! - Fix accounts that stopped saving their sync position to the profile, and stopped their background housekeeping, once a profile file reached 4 MiB after many thousands of saves. The daemon now rewrites the file with only its current values when the old ones no longer fit; an account already at the limit recovers on its own after the update. A failed save no longer stops the rest of the housekeeping or shows the connection as unavailable, and `wx store export` refuses while a rewrite is unfinished. `wechat-profile` adds `AccountPosition`, `read_account_position`, `stage_account_position`, `stage_account_position_rewrite`, `account_position_needs_rewrite`, `mmkv_rewrite_unfinished` and `StagedMmkv::is_rewrite`.
+
+- [#1396](https://github.com/thisnick/agent-wechat/pull/1396) [`7166081`](https://github.com/thisnick/agent-wechat/commit/71660810a5efd1d8ccb62beedf7f20b6ea202a3b) Thanks [@thisnick](https://github.com/thisnick)! - Wake the originating OpenClaw session when a call placed or joined through `wechat_call` ends by capturing the session event target at call start and delivering the outcome via `api.runtime.system.enqueueSessionEvent` (replacing the removed `requestHeartbeatNow` call, with a fallback for older hosts). Outbound and tool-joined calls now also report back when unanswered, cancelled, failed, or ended without a transcript summary.
+
 ## 4.14.0
 
 ### Minor Changes

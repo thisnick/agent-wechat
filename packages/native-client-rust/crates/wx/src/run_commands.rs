@@ -330,6 +330,7 @@ async fn send(
         thumbnail_url,
         music,
         contact_card,
+        location,
         text,
         group_note_title,
         group_note_format,
@@ -383,6 +384,12 @@ async fn send(
         request.validate()?;
         let body = serde_json::to_value(&request)?;
         let send = request_send_cli::JsonSend::new("music", thread, body, idempotency_key);
+        return send.run(r, settings, detach, wait).await;
+    }
+    if let Some(request) = location.request(&thread, title.clone()) {
+        request.validate()?;
+        let body = serde_json::to_value(&request)?;
+        let send = request_send_cli::JsonSend::new("location", thread, body, idempotency_key);
         return send.run(r, settings, detach, wait).await;
     }
     if as_set || media.items.len() > 1 {
@@ -448,16 +455,7 @@ async fn messages(
     count_send: &mut bool,
 ) -> Result<Option<Value>> {
     Ok(Some(match command {
-        MessageCommand::Recall {
-            id,
-            server_id,
-            idempotency_key,
-            detach,
-            wait,
-        } => {
-            client_actions::recall(r, settings, id, server_id, idempotency_key, detach, wait)
-                .await?
-        }
+        MessageCommand::Recall(args) => recall_cli::run(r, settings, args).await?,
         MessageCommand::Transfer(command) => transfer_commands::run(r, command).await?,
         MessageCommand::RedPacket(command) => red_packet_commands::run(r, command).await?,
         MessageCommand::Watch { after, cursor_file } => {
@@ -510,10 +508,19 @@ async fn messages(
             output.message(&message)?;
             return Ok(None);
         }
-        MessageCommand::Article { id } => {
-            article_cli::run(r, &id, output).await?;
+        MessageCommand::Article(args) => {
+            article_cli::run(r, &args.id, output).await?;
             return Ok(None);
         }
+        MessageCommand::Translate(args) => {
+            translate_cli::run(r, args, output).await?;
+            return Ok(None);
+        }
+        MessageCommand::Transcribe(args) => {
+            transcribe_cli::run(r, args, output).await?;
+            return Ok(None);
+        }
+        MessageCommand::Reminders(command) => reminders_cli::run(r, command).await?,
         MessageCommand::Send(args) => {
             let (value, replayed) = send(r, settings, *args).await?;
             *count_send = !replayed;

@@ -3,10 +3,21 @@
 //! `projection.blocked` is written once per batch and the event log is
 //! trimmed, so the replay result repeats the reason each time.
 use serde_json::{json, Value};
+use wechat_error::codes;
 
 /// Batches a replay reports with their held commands. Only batches this
 /// replay tried are listed; `pendingBatches` counts every unfinished batch.
 pub(crate) const HELD_BATCH_REPORT_LIMIT: usize = 20;
+
+/// Pass on an error that holds one command, or end the replay when the account
+/// signed out during it: the batch then stays pending for the next sign-in
+/// instead of being reported as blocked.
+pub(crate) fn unless_signed_out(error: anyhow::Error) -> anyhow::Result<anyhow::Error> {
+    if codes::SESSION_SUPERSEDED.is_in(&error) || codes::AUTH_REQUIRED.is_in(&error) {
+        return Err(error);
+    }
+    Ok(error)
+}
 
 /// Describe why a command is held, for `projection.blocked` and the replay
 /// result. A plain error is reported only when it is an identifier-shaped

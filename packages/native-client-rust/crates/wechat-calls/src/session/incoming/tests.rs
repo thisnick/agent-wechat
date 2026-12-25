@@ -875,3 +875,6 @@ fn incoming_video_and_voice_accept_peer_channel_lite_access_flag() {
         .unwrap_err()
         .is::<UnsupportedCallMedia>());
 }
+
+mod av_order_tests;
+mod muted_join_tests;

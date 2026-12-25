@@ -7,6 +7,9 @@
 use super::*;
 use wechat_error::codes;
 
+/// Status of a voice note that is encoded but not submitted yet.
+pub(super) const VOICE_NOTE_PREPARED: &str = "prepared";
+
 /// One send job and its decrypted upload, shared by the steps of the send.
 #[derive(Clone, Copy)]
 pub(super) struct SendUpload<'a> {
@@ -17,6 +20,20 @@ pub(super) struct SendUpload<'a> {
     /// The upload decrypted into a private file.
     pub(super) source_file: &'a PlainFile,
     pub(super) source_len: usize,
+}
+
+/// Record each voice note's outcome in the job's data.
+pub(super) fn record_voice_notes(data: &mut serde_json::Value, notes: &[VoicePart]) {
+    let notes = notes.iter().enumerate().map(|(index, note)| {
+        json!({
+            "index": index,
+            "state": note.status,
+            "durationMs": note.duration_ms,
+            "serverMessageId": note.server_id,
+        })
+    });
+    data["result"]["chunks"] = notes.collect();
+    crate::recall_window::note_accepted(data, chrono::Utc::now().timestamp());
 }
 
 impl Core {
@@ -200,7 +217,7 @@ impl Core {
                     client_id: format!("{}_{}", plan.client_id, index),
                     encoded,
                     duration_ms: ((chunk.len() as u64 * 1000) / 16000) as u32,
-                    status: "prepared".into(),
+                    status: VOICE_NOTE_PREPARED.into(),
                     server_id: None,
                 });
             }

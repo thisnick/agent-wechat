@@ -191,12 +191,16 @@ fn check_ret(m: &Message) -> Result<()> {
     crate::ServiceRejected::check(crate::Service::Moments, base_code(m)?)
 }
 
-/// Decode field 4's posts one by one: a post that cannot be decoded is
-/// skipped, with why, and the rest are kept.
-fn objects(m: &Message) -> Result<(Vec<SnsObject>, Vec<SkippedObject>)> {
+/// Decode the posts of field `number` one by one: a post that cannot be
+/// decoded is skipped, with why, and the rest are kept.
+pub(super) fn objects(
+    m: &Message,
+    number: u32,
+    name: &str,
+) -> Result<(Vec<SnsObject>, Vec<SkippedObject>)> {
     let mut objects = Vec::new();
     let mut skipped = Vec::new();
-    let entries = m.entries(4, "ObjectList", MAX_PAGE_OBJECTS)?;
+    let entries = m.entries(number, name, MAX_PAGE_OBJECTS)?;
     for (index, (path, raw)) in entries.into_iter().enumerate() {
         match SnsObject::decode_at(raw, path) {
             Ok(object) => objects.push(object),
@@ -257,7 +261,7 @@ pub fn decode_timeline(raw: &[u8]) -> Result<TimelinePage> {
     let m = reply(raw, "SnsTimeLineResponse")?;
     check_ret(&m)?;
     let page = || -> Result<TimelinePage> {
-        let (objects, skipped) = objects(&m)?;
+        let (objects, skipped) = objects(&m, 4, "ObjectList")?;
         Ok(TimelinePage {
             first_page_md5: hash(&m, 2)?,
             objects,
@@ -269,7 +273,7 @@ pub fn decode_timeline(raw: &[u8]) -> Result<TimelinePage> {
     page().context(REPLY_INVALID)
 }
 
-fn reply<'a>(raw: &'a [u8], name: &str) -> Result<Message<'a>> {
+pub(super) fn reply<'a>(raw: &'a [u8], name: &str) -> Result<Message<'a>> {
     let decode = || -> Result<Message<'a>> {
         ensure!(
             raw.len() <= MAX_REPLY_BYTES,
@@ -308,7 +312,8 @@ pub fn user_page_request(state: &AccountState, request: &UserPageRequest) -> Res
 /// Any other nonzero code is a [`ServiceRejected`](crate::ServiceRejected)
 /// error; a reply that cannot be decoded is raised with the code
 /// `moments_reply_invalid`. A post that cannot be decoded is skipped (see
-/// [`UserPage::skipped`]). Pinned posts are not read.
+/// [`UserPage::skipped`]). Pinned posts are read by
+/// [`decode_user_page_pinned`](super::decode_user_page_pinned).
 pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
     let m = reply(raw, "SnsUserPageResponse")?;
     let code = base_code(&m)?;
@@ -316,7 +321,7 @@ pub fn decode_user_page(raw: &[u8]) -> Result<UserPage> {
         return Err(crate::ServiceRejected::new(crate::Service::Moments, code).into());
     }
     let page = || -> Result<UserPage> {
-        let (objects, skipped) = objects(&m)?;
+        let (objects, skipped) = objects(&m, 4, "ObjectList")?;
         let status = UserPageStatus::from_code(code, objects.len()).unwrap_or_default();
         Ok(UserPage {
             first_page_md5: hash(&m, 2)?,

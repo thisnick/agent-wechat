@@ -16,7 +16,7 @@ impl Fixture {
     /// Let the offer's ring limit pass now.
     fn expire(&self, offer: &CallOffer) {
         let service = self.core.call_service("one").unwrap();
-        service.expire_incoming(&offer.call_id);
+        assert!(service.expire_incoming(&offer.call_id), "offer ended");
     }
     /// Wait for the next parked pre-answer poll, or held Exit, to begin.
     async fn entered(&self) {
@@ -57,13 +57,15 @@ impl Fixture {
         let actions = actions.unwrap().into_iter().filter(|a| a.route == 11421);
         actions.map(|action| action.outcome).collect()
     }
-    /// Stage the caller's Cancel and wait until it fences this actor.
+    /// Stage the caller's Cancel and wait until it fences this actor. An actor
+    /// that isn't held may take the Cancel, and end, before this looks.
     async fn cancel_arrives(&self) {
         self.stage(true, 0);
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let worker = self.backend.inner.active.lock().unwrap().clone().unwrap();
-                if worker.incoming.as_ref().unwrap().cancellation_pending() {
+                let ended = worker.done.lock().unwrap().is_some();
+                if ended || worker.incoming.as_ref().unwrap().cancellation_pending() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -137,8 +139,49 @@ async fn answered_offer_is_not_ended_when_its_ring_limit_passes() {
         CallCommandStatus::Accepted
     );
     f.joined().await;
+    let admitted = owned_state(&mut client, CallState::Connecting, offer.revision + 2).await;
     f.expire(&offer);
-    // The fixture's two-second call limit, not the ring limit, ends this call.
+    // Passing the ring limit must not end the joined call; wait for an active
+    // LiveSync poll after expiry, then end the call explicitly with Hangup.
+    let polls_at_expiry = f
+        .host
+        .seen()
+        .iter()
+        .filter(|(route, _)| *route == CallHostRoute::LiveSync)
+        .count();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while f
+            .host
+            .seen()
+            .iter()
+            .filter(|(route, _)| *route == CallHostRoute::LiveSync)
+            .count()
+            <= polls_at_expiry
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("joined LiveSync after ring expiry");
+    assert!(f.snapshot().await.current_call.is_some());
+    assert_eq!(f.transfers(), [Some(3361)]);
+    f.core
+        .call_service("one")
+        .unwrap()
+        .command(
+            &client.client_id,
+            CallCommand::Hangup {
+                request_id: "hangup".into(),
+                call_id: admitted.call_id,
+                expected_revision: admitted.revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        result(&mut client, "hangup").await,
+        CallCommandStatus::Accepted
+    );
     assert!(matches!(f.ended().await, BackendOutcome::Ended));
     assert_eq!(f.transfers(), [Some(3361), Some(3380)]);
     assert_eq!(f.host.exits.lock().unwrap().as_slice(), [[3, 1, 1]]);
@@ -170,7 +213,9 @@ async fn cancel_that_arrived_by_the_ring_limit_ends_the_offer_without_an_exit() 
     let offer = f.offer().await;
     f.entered().await;
     f.cancel_arrives().await;
-    f.expire(&offer);
+    // On a busy machine the Cancel may have ended the offer by now.
+    let service = f.core.call_service("one").unwrap();
+    let _ = service.expire_incoming(&offer.call_id);
     assert!(matches!(f.ended().await, BackendOutcome::Ended));
     assert!(f.transfers().is_empty());
     assert!(f.host.exits.lock().unwrap().is_empty());

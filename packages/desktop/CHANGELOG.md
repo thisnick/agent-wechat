@@ -1,5 +1,46 @@
 # @agent-wechat/desktop
 
+## 4.15.0
+
+### Minor Changes
+
+- [#1410](https://github.com/thisnick/agent-wechat/pull/1410) [`4667130`](https://github.com/thisnick/agent-wechat/commit/4667130183f4181818ef511debac2badc8d0c3e0) Thanks [@thisnick](https://github.com/thisnick)! - Mark a chat unread with `wx chats unread`, `PUT /threads/{thread}/unread-mark` or `markUnread()` in the TypeScript SDK. The mark is saved in the WeChat profile and sent to your other devices, and a mark made on another device arrives here. Chats now report `markedUnread` and `badgeCount`, and marking a chat read also removes the mark. Opening a chat on your phone now also marks it read here when the phone's notice doesn't name its last message; before, such a notice was skipped. `wechat-protocol` adds `NativeClient::notify_session_mark` and `parse_remote_thread_unread`; `wechat-profile` adds `apply_thread_unread_mark`. Thanks to @teest114514.
+
+- [#1414](https://github.com/thisnick/agent-wechat/pull/1414) [`1a9388d`](https://github.com/thisnick/agent-wechat/commit/1a9388dd0a491a6662b984cba1139cf510b8790d) Thanks [@thisnick](https://github.com/thisnick)! - Raise the native call duration limit from 20 minutes to 24 hours across direct, group, and older-style incoming voice calls, align the client UI cap warning to 23:55 and format multi-hour call timers as `HH:MM:SS`, and allow OpenClaw `calls.voice.maxDurationSeconds` up to 86,400 seconds (keeping the 3,600-second default).
+
+- [#1416](https://github.com/thisnick/agent-wechat/pull/1416) [`7251e52`](https://github.com/thisnick/agent-wechat/commit/7251e528494a6db6ab45faa6bc4a84c8834214d4) Thanks [@thisnick](https://github.com/thisnick)! - Send a location pin with `wx messages send CHAT_ID --location LAT,LON --title NAME` or `kind: "location"` on `POST /v1/accounts/{account}/sends`. The pin is saved to your own chat history like other messages. Coordinates are WGS-84, as GPS gives them, and are converted for mainland China, where WeChat uses GCJ-02; add `--coordinate-system gcj02` to send numbers copied from WeChat, Tencent Maps or Amap unchanged.
+
+  Locations you read are now WGS-84 too: for a pin or favorite in mainland China, `latitude` and `longitude` change by up to about 700 meters, and `coordinateSystem` is `wgs84` instead of `unknown`. The place of a Moments post is converted in the same way. WeChat's own numbers are in the new `wechatLatitude` and `wechatLongitude`. Elsewhere the numbers stay the same.
+
+  `wechat-protocol` gets `location::static_location_xml`, which builds the pin's message XML, and `wechat-profile` gets `ProfileReader::moment_place_ids`. Thanks @teest114514 for the original implementation.
+
+### Patch Changes
+
+- [#1407](https://github.com/thisnick/agent-wechat/pull/1407) [`cc04440`](https://github.com/thisnick/agent-wechat/commit/cc0444024c363526aab9e98aa2821309b7cdf783) Thanks [@thisnick](https://github.com/thisnick)! - `wx messages article`, `wx favorites article` and `wx moments article`, and the matching HTTP routes, answer `article_blocked` if WeChat sends the read to its blocked-page notice instead of the article. This hasn't been confirmed with a real article yet. The command prints "WeChat blocked this page" and doesn't suggest a retry, and the app says that WeChat didn't open the article. Thanks to @teest114514.
+
+- [#1483](https://github.com/thisnick/agent-wechat/pull/1483) [`e41e040`](https://github.com/thisnick/agent-wechat/commit/e41e0400c1b1a2beb44cfbd76a48e6bb1ad2916d) Thanks [@thisnick](https://github.com/thisnick)! - Send paced silent audio frames during active direct and older-style voice calls when no local audio frames are arriving (for example, when no media client is attached, the microphone is unavailable or disconnected, or local audio output is paused). Previously, sending nothing for about 31 seconds caused an official peer to end the call as interrupted.
+
+- [#1445](https://github.com/thisnick/agent-wechat/pull/1445) [`dab0390`](https://github.com/thisnick/agent-wechat/commit/dab03906c19220546f1eaa2a6611bd7c5a16b840) Thanks [@thisnick](https://github.com/thisnick)! - Write the uncompressed size into compressed message fields in the official profile, as the official client does. Without it, the official Linux client's database library can't read the row, and a chat opened there can be missing that message and everything older.
+
+- [#1423](https://github.com/thisnick/agent-wechat/pull/1423) [`79750b7`](https://github.com/thisnick/agent-wechat/commit/79750b7c37ea221fcfc590303632b92401bd90fc) Thanks [@thisnick](https://github.com/thisnick)! - Report the local hub's own startup diagnostic instead of a raw pipe error when the bundled `wx` hub exits before the desktop app finishes writing the access key to stdin, and stop the child process and clear its starting PID if writing the key fails while the child is still running.
+
+- [#1482](https://github.com/thisnick/agent-wechat/pull/1482) [`992a8c6`](https://github.com/thisnick/agent-wechat/commit/992a8c68485b7dbd46f8debcad4743cf1e28d93a) Thanks [@thisnick](https://github.com/thisnick)! - Video calls are less likely to fail with "ffmpeg has no available H265 encoder" when FFmpeg is slow to start on a busy computer. The checks for its encoders, decoders and options now share 10 seconds, instead of each having to finish within 3.
+
+- [#1419](https://github.com/thisnick/agent-wechat/pull/1419) [`ceb747f`](https://github.com/thisnick/agent-wechat/commit/ceb747f0692af3129152fff45f45ecde1b797c73) Thanks [@thisnick](https://github.com/thisnick)! - Bind native hub TCP listeners and desktop/CLI port pre-checks with `SO_EXCLUSIVEADDRUSE` on Windows (plus a Windows TCP listener-table check for existing wildcard listeners) via `wechat_platform::bind_tcp_exclusive`, so the hub and pre-checks reject occupied ports instead of co-binding and loopback traffic stays routed to the hub's listener. Classify port-unavailable bind errors consistently across the hub, desktop app, and CLI via `wechat_platform::is_port_unavailable`, and bind an explicit network listener before an ephemeral (`port 0`) local listener in `wechat-hub` so both cannot land on the same port. Linux and macOS keep existing socket, shutdown, and quick-restart behavior unchanged. On Windows, treat Winsock access-denied bind errors (`WSAEACCES`) for occupied or system-reserved ports with the port-unavailable error path, and after in-progress requests finish during Windows hub shutdown, close any remaining idle or pre-shutdown lingering connections abortively after a brief graceful drain so immediate restarts on the same ports succeed even when a peer never closes its side.
+
+- [#1475](https://github.com/thisnick/agent-wechat/pull/1475) [`7ec9a3e`](https://github.com/thisnick/agent-wechat/commit/7ec9a3ef9c0c6c318c107f36b1176a0d882e605b) Thanks [@thisnick](https://github.com/thisnick)! - Fix an ordering bug where incoming direct calls could stop ringing after a few seconds when a `LiveSync` AV update arrived before the caller's member ID was bound by a roster update.
+
+- [#1430](https://github.com/thisnick/agent-wechat/pull/1430) [`ca5f539`](https://github.com/thisnick/agent-wechat/commit/ca5f5395b0f5b061b46690fa2d95923a9443a21a) Thanks [@thisnick](https://github.com/thisnick)! - The place of a Moments post whose saved latitude and longitude are exchanged is now read in the right order, when the saved latitude is beyond 90 degrees and so can't be one. Other exchanged pairs can't be recognized and stay as saved.
+
+- [#1452](https://github.com/thisnick/agent-wechat/pull/1452) [`f5b32d2`](https://github.com/thisnick/agent-wechat/commit/f5b32d239dc2e62cc251cb76582fe1682830ef4c) Thanks [@thisnick](https://github.com/thisnick)! - Messages that earlier versions saved in a form the official Linux app can't read are repaired once per profile, in the background after the account connects. The official app then shows the older history of those chats again. Message content, IDs, times and order don't change.
+
+- [#1426](https://github.com/thisnick/agent-wechat/pull/1426) [`3d25403`](https://github.com/thisnick/agent-wechat/commit/3d25403db058aff7ff24e9a11c2035a62b33a1c4) Thanks [@thisnick](https://github.com/thisnick)! - Keep `idempotency_key_expired` and other store errors intact on `GET /v1/accounts/{account}/sends/by-idempotency-key` instead of masking them as `not_found`, and allow retrying unreceived single-media, batch, and text sends with their original idempotency key and uploaded sources after Check status confirms `404 not_found`.
+
+- [#1480](https://github.com/thisnick/agent-wechat/pull/1480) [`279a485`](https://github.com/thisnick/agent-wechat/commit/279a485cfb6e4a947685fca1fbabd2f53bd585ce) Thanks [@thisnick](https://github.com/thisnick)! - Allow direct voice and video calls to connect and stay active when a participant is muted (or has microphone and camera off) at join time or mid-call, including AV replacement snapshots that omit muted members.
+
+- Updated dependencies [[`4667130`](https://github.com/thisnick/agent-wechat/commit/4667130183f4181818ef511debac2badc8d0c3e0), [`3d25403`](https://github.com/thisnick/agent-wechat/commit/3d25403db058aff7ff24e9a11c2035a62b33a1c4)]:
+  - @agent-wechat/client-ui@0.20.0
+
 ## 4.14.0
 
 ### Minor Changes

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { NativeApiError } from "@agent-wechat/shared";
 import { MessageRecall, canRecall } from "../src/message-recall.ts";
 const message = {
   id: "opaque",
@@ -26,7 +27,7 @@ const storage = (initial = null) => {
   return {
     read: () => saved,
     write: (value) => {
-      saved = { ...value };
+      saved = value && { ...value };
     },
   };
 };
@@ -60,6 +61,41 @@ test("recall uses one admission key, keeps exact IDs and double clicks submit on
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].slice(0, 3), ["a", "opaque", message.serverId]);
   assert.equal(model.snapshot().operation.state, "succeeded");
+});
+test("a message past its recall time says how long the limit is and is not uncertain", async (t) => {
+  for (const [reason, text] of [
+    ["within_2_minutes", /within 2 minutes/],
+    ["within_3_hours", /within 3 hours/],
+    ["within_5_days", /within 5 days/],
+    [undefined, /can’t be recalled/],
+  ]) {
+    const saved = storage();
+    const model = new MessageRecall(
+      {
+        recallMessage: async () => {
+          throw new NativeApiError(409, "recall_window_expired", false, reason);
+        },
+      },
+      message,
+      saved,
+    );
+    t.after(() => model.close());
+    await model.recall();
+    assert.equal(model.snapshot().uncertain, false);
+    assert.match(model.snapshot().error, text);
+    // Nothing is left to check after a reload.
+    assert.equal(saved.read(), null);
+  }
+});
+test("a recall that expires while queued says how long the limit is", async (t) => {
+  const { result } = operation();
+  const expired = operation("failed", {
+    result: { ...result, status: "not_eligible", code: "recall_window_expired", reason: "within_2_minutes" },
+  });
+  const model = new MessageRecall({ recallMessage: async () => expired }, message, storage());
+  t.after(() => model.close());
+  await model.recall();
+  assert.match(model.snapshot().error, /within 2 minutes/);
 });
 test("lost recall admission reuses its key on deliberate recovery", async (t) => {
   const calls = [],

@@ -19,8 +19,9 @@ mod integration_tests;
 mod tests;
 
 pub(crate) use plan::{
-    MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS, MSG_TYPE_STICKER,
-    MSG_TYPE_SYSTEM_MIN, MSG_TYPE_TEXT, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
+    MSG_TYPE_APP, MSG_TYPE_CONTACT_CARD, MSG_TYPE_IMAGE, MSG_TYPE_LOCATION, MSG_TYPE_RECALLED_SYS,
+    MSG_TYPE_STICKER, MSG_TYPE_SYSTEM_MIN, MSG_TYPE_TEXT, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
+    MSG_TYPE_WECOM_CONTACT_CARD,
 };
 pub(crate) use registry::DownloadRegistry;
 pub use render::{deduplicate_name, extension_for_mime, sanitize_filename};
@@ -207,5 +208,6 @@ impl Core {
         }
         self.forget_favorites(account);
         self.forget_typing(account);
+        self.forget_silent_notes(account);
     }
 }

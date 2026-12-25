@@ -1,7 +1,7 @@
 ---
 title: 设置通话
 description: 开启语音通话、选择可以呼叫的人、添加语音服务凭据，并选择智能体的应答方式。
-sourceHash: "3f03df3ad9f5"
+sourceHash: "a9990cd5333a"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -60,7 +60,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `outboundToolAllowFrom` | 空 | 可以在聊天中要求智能体拨打电话的所有者。仅接受精确 ID。 |
 | `mode` | `bidi` | `bidi` 使用实时语音模型。`agent` 使用语音转文字、你的智能体和文字转语音。 |
 | `sessionScope` | `per-contact` | `per-contact` 让智能体记住之前的通话。`per-call` 每次都从头开始。 |
-| `maxDurationSeconds` | `3600` | 最长通话时长，范围为 30 至 3,600 秒。 |
+| `maxDurationSeconds` | `3600` | 最长通话时长，范围为 30 至 86,400 秒（24 小时）。 |
 
 给智能体 `wechat_call` 工具，使它能按要求拨打电话或挂断。自动接听来电不需要该工具：
 
@@ -250,7 +250,7 @@ Gemini Live 和 `gpt-realtime-2.1` 会自行挂断和邀请他人，无需询问
 
 <Aside title="使用提示">
 - 修改模式会在通道重新加载后对新通话生效。
-- 守护进程目前会在 20 分钟后结束通话，即使 `maxDurationSeconds` 允许最长 3,600 秒（一小时）。
+- 守护进程会在 24 小时后结束通话；`maxDurationSeconds` 默认为 3,600 秒（一小时），最高可设为 86,400 秒。
 - 通话不会被录制。开启会话持久化时，咨询内容保留在 OpenClaw 中。
 - 不支持视频。开启 `calls.video.enabled` 不会让智能体接听视频通话。
 - 会议规则与群聊规则是分开的。参见[机器人回复谁](/openclaw/access/)。

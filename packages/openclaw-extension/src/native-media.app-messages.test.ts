@@ -53,16 +53,18 @@ test("upload notices and plain announcements need no attachment transfer", async
 });
 
 test("static pins and location-sharing notices never request media or join tracking", async () => {
-  const body = "[Location]\nExample park\nLatitude: 12.5\nLongitude: -45.25\nCoordinate system: unknown";
+  const body = "[Location]\nExample park\nLatitude: 12.5\nLongitude: -45.25\nCoordinate system: WGS-84";
   const location = {
     latitude: 12.5,
     longitude: -45.25,
+    wechatLatitude: 12.5,
+    wechatLongitude: -45.25,
     name: "Example park",
     address: null,
     scale: null,
     mapType: "supplied",
     poiId: null,
-    coordinateSystem: "unknown" as const,
+    coordinateSystem: "wgs84" as const,
   };
   const client = new Proxy({} as NativeWeChatClient, { get: () => assert.fail("Location context must not access media or tracking") });
   const result = await prepareNativeAttachment({ client, account, message: { ...message, type: 48, body, location }, core: {} });

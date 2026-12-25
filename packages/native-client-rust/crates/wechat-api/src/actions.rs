@@ -6,10 +6,6 @@ pub(super) fn routes() -> Router<App> {
             get(account_settings).patch(update_settings),
         )
         .api_route("/v1/accounts/{a}/storage", get(account_storage))
-        .api_route(
-            "/v1/accounts/{a}/messages/{id}/recall",
-            post(recall_message),
-        )
         .api_route("/v1/accounts/{a}/capabilities", get(capabilities))
         .api_route("/v1/accounts/{a}/connect", post(connect))
         .api_route("/v1/accounts/{a}/disconnect", post(disconnect))
@@ -32,38 +28,6 @@ pub(super) fn routes() -> Router<App> {
         )
         .api_route("/v1/accounts/{a}/contact-sync", post(sync_contacts))
         .merge(downloads::routes())
-}
-async fn recall_message(
-    State(app): State<App>,
-    Extension(c): Extension<Claims>,
-    Path((a, id)): Path<(String, String)>,
-    headers: HeaderMap,
-    Json(input): Json<contracts::NativeRecallRequest>,
-) -> ApiResult<(StatusCode, Json<Value>)> {
-    c.require(Some(&a), "send")?;
-    let key = idempotency_key(&headers)?;
-    if input
-        .server_id
-        .parse::<u64>()
-        .ok()
-        .filter(|value| *value > 0)
-        .is_none_or(|value| value.to_string() != input.server_id)
-    {
-        return Err(ApiError::new(
-            StatusCode::BAD_REQUEST,
-            "invalid_recall_server_id",
-        ));
-    }
-    let operation = app
-        .core
-        .recall_message(&a, &id, &input.server_id, key)
-        .await?;
-    Ok((
-        StatusCode::ACCEPTED,
-        checked::<contracts::NativeOperation>(
-            serde_json::to_value(operation).map_err(anyhow::Error::from)?,
-        )?,
-    ))
 }
 async fn account_settings(
     State(app): State<App>,
@@ -143,6 +107,7 @@ async fn capabilities(
             "officialBinaryRequired": false,
             "stickers": false,
             "contactCardSend": true,
+            "locationSend": true,
             "groupNoteSend": true,
             "messageForward": true,
             "messageDownload": true,
@@ -196,6 +161,7 @@ async fn capabilities(
         "officialBinaryRequired": false,
         "stickers": true,
         "contactCardSend": true,
+        "locationSend": true,
         "groupNoteSend": true,
         "messageForward": true,
         "messageDownload": true,

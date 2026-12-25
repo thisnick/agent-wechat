@@ -305,6 +305,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "operation_failed",
     ),
     (codes::READ_STATE_CONFLICT, 409, "read_state_conflict"),
+    (
+        codes::RECALL_BATCH_MIXED_CHATS,
+        400,
+        "recall_batch_mixed_chats",
+    ),
     (codes::RECALL_CONFIRMATION_REQUIRED, 500, "operation_failed"),
     (
         codes::RECALL_CONTROL_ACCOUNT_MISSING,
@@ -361,6 +366,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "recall_target_unavailable",
     ),
+    (codes::RECALL_WINDOW_EXPIRED, 409, "recall_window_expired"),
     (
         codes::RED_PACKET_STATUS_UNAVAILABLE,
         502,
@@ -371,6 +377,13 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "red_packet_target_unavailable",
     ),
+    (
+        codes::REMINDER_MESSAGE_UNSUPPORTED,
+        409,
+        "reminder_message_unsupported",
+    ),
+    (codes::REMINDER_REFUSED, 502, "reminder_refused"),
+    (codes::REMINDER_UNCERTAIN, 502, "reminder_uncertain"),
     (codes::RUNTIME_KEY_TOO_LONG, 500, "operation_failed"),
     (
         codes::SAVED_LOGIN_ACCEPTANCE_UNPROVEN,
@@ -570,6 +583,18 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "transfer_target_unavailable",
     ),
+    (codes::TRANSLATION_FAILED, 502, "translation_failed"),
+    (codes::TRANSLATION_NOT_NEEDED, 409, "translation_not_needed"),
+    (
+        codes::TRANSLATION_TEXT_REQUIRED,
+        400,
+        "translation_text_required",
+    ),
+    (
+        codes::TRANSLATION_TEXT_TOO_LONG,
+        400,
+        "translation_text_too_long",
+    ),
     (codes::TRANSPORT_UNAVAILABLE, 500, "operation_failed"),
     (
         codes::UNEXPECTED_CONTACT_MESSAGE_COMMAND,
@@ -765,9 +790,30 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::VIDEO_FRAME_RATE_LIMIT, 500, "operation_failed"),
     (codes::VIDEO_PREPARATION_MISSING, 500, "operation_failed"),
     (codes::VIDEO_STREAM_LIMIT, 500, "operation_failed"),
+    (
+        codes::VOICE_AUDIO_UNAVAILABLE,
+        409,
+        "voice_audio_unavailable",
+    ),
     (codes::VOICE_CANCELLED, 410, "voice_cancelled"),
     (codes::VOICE_DECODE_FAILED, 500, "operation_failed"),
     (codes::VOICE_DURATION_LIMIT, 500, "operation_failed"),
+    (codes::VOICE_MESSAGE_REQUIRED, 400, "voice_message_required"),
+    (
+        codes::VOICE_TRANSCRIPT_REQUIRED,
+        409,
+        "voice_transcript_required",
+    ),
+    (
+        codes::VOICE_TRANSCRIPTION_FAILED,
+        502,
+        "voice_transcription_failed",
+    ),
+    (
+        codes::VOICE_TRANSCRIPTION_TIMEOUT,
+        504,
+        "voice_transcription_timeout",
+    ),
     (codes::WECOM_CONTACT_REQUIRED, 400, "wecom_contact_required"),
     (codes::WECOM_CONTEXT_REQUIRED, 400, "wecom_context_required"),
     (

@@ -13,6 +13,9 @@ mod accepted_media_rows;
 #[path = "sync_commands.rs"]
 mod commands;
 #[cfg(test)]
+#[path = "sync_redelivery_tests.rs"]
+mod sync_redelivery_tests;
+#[cfg(test)]
 #[path = "sync_replay_tests.rs"]
 mod sync_replay_tests;
 
@@ -374,7 +377,14 @@ fn fields(message: &AddMessage, body: &[u8], sort: i64) -> Result<(RawFields, St
     let summary = match message.message_type {
         10000 => {
             let text = std::str::from_utf8(body)?;
-            crate::payments::stored_notice(text).unwrap_or_else(|| text.to_string())
+            let own = if message.outgoing {
+                &message.from
+            } else {
+                &message.to
+            };
+            crate::payments::stored_notice(text)
+                .or_else(|| crate::group_pin_notices::stored_notice(text, Some(own)))
+                .unwrap_or_else(|| text.to_string())
         }
         1 => std::str::from_utf8(body)?.to_string(),
         42 | 66 | 67 => crate::contact_cards::session_summary_for_card(
@@ -1257,7 +1267,7 @@ pub(crate) mod encrypted_roundtrip {
             assert_eq!(value["type"], 48);
             assert_eq!(value["location"]["latitude"], 12.5);
             assert_eq!(value["location"]["mapType"], "supplied");
-            assert_eq!(value["location"]["coordinateSystem"], "unknown");
+            assert_eq!(value["location"]["coordinateSystem"], "wgs84");
             assert!(!value["body"].as_str().unwrap().contains("<msg>"));
             let raw = core
                 .profile_reader("one")

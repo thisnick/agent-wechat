@@ -27,6 +27,11 @@ const RELAY_RETRANSMIT_INTERVAL: Duration = Duration::from_millis(200);
 const FIRST_CHECKIN_TIMEOUT: Duration = Duration::from_secs(3);
 const TOTAL_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const LEGACY_SILK_BITRATE: u32 = 24_000;
+/// Start sending paced silence frames when no local audio arrives for
+/// 100 ms (5 slots). Brief jitter stays silent so live speech is not
+/// interleaved with synthetic silence.
+const SILENCE_KEEPALIVE_AFTER_SLOTS: u64 = 5;
+const SILENCE_PCM_FRAME: [i16; 320] = [0; 320];
 
 fn epoch_ms32() -> u32 {
     SystemTime::now()
@@ -370,6 +375,115 @@ fn handle_checkin_reply(
     }
 }
 
+struct LegacyAudioTx {
+    tx_codec: LegacyAudioCodec,
+    opus_enc: OpusEncoder,
+    silk_enc: SilkFrameEncoder,
+    encoder_generation: u32,
+    missing_audio_slots: u64,
+    silence_active: bool,
+    tx_started: bool,
+    rtp_seq: u16,
+    rtp_ts: u32,
+}
+
+impl LegacyAudioTx {
+    fn new(format: AudioFormat, tx_codec: LegacyAudioCodec, generation: u32) -> Result<Self> {
+        Ok(Self {
+            tx_codec,
+            opus_enc: OpusEncoder::new(format, 20_000)?,
+            silk_enc: SilkFrameEncoder::new(LEGACY_SILK_BITRATE)?,
+            encoder_generation: generation,
+            missing_audio_slots: 0,
+            silence_active: false,
+            tx_started: false,
+            rtp_seq: 1,
+            rtp_ts: 320,
+        })
+    }
+
+    fn reset_encoder(&mut self) -> Result<()> {
+        match self.tx_codec {
+            LegacyAudioCodec::Opus => self.opus_enc.reset()?,
+            LegacyAudioCodec::Silk => self.silk_enc = SilkFrameEncoder::new(LEGACY_SILK_BITRATE)?,
+            other => bail!("Unsupported legacy audio codec {other:?}"),
+        }
+        Ok(())
+    }
+
+    fn sync_generation(&mut self, current_generation: u32) -> Result<()> {
+        if current_generation != self.encoder_generation {
+            self.reset_encoder()?;
+            self.encoder_generation = current_generation;
+            self.missing_audio_slots = 0;
+            self.silence_active = false;
+        }
+        Ok(())
+    }
+
+    fn poll_slot(
+        &mut self,
+        cipher: &mut LegacyRelayCipher,
+        skipped_now: u64,
+        frame: Option<&[i16]>,
+        allow_silence: bool,
+        mut send: impl FnMut(&[u8]) -> Result<bool>,
+    ) -> Result<Option<(usize, usize)>> {
+        if skipped_now > 0 {
+            if self.tx_started {
+                self.rtp_ts = self
+                    .rtp_ts
+                    .wrapping_add((skipped_now as u32).wrapping_mul(320));
+            }
+            self.missing_audio_slots = self.missing_audio_slots.saturating_add(skipped_now);
+        }
+        if let Some(samples) = frame {
+            self.missing_audio_slots = 0;
+            self.silence_active = false;
+            return self.encode_and_send(cipher, samples, &mut send).map(Some);
+        }
+        self.missing_audio_slots = self.missing_audio_slots.saturating_add(1);
+        if self.missing_audio_slots <= SILENCE_KEEPALIVE_AFTER_SLOTS {
+            if self.tx_started {
+                self.rtp_ts = self.rtp_ts.wrapping_add(320);
+            }
+            return Ok(None);
+        }
+        if !allow_silence {
+            return Ok(None);
+        }
+        if !self.silence_active {
+            self.reset_encoder()?;
+            self.silence_active = true;
+        }
+        self.encode_and_send(cipher, &SILENCE_PCM_FRAME, &mut send)
+            .map(Some)
+    }
+
+    fn encode_and_send(
+        &mut self,
+        cipher: &mut LegacyRelayCipher,
+        samples: &[i16],
+        send: &mut impl FnMut(&[u8]) -> Result<bool>,
+    ) -> Result<(usize, usize)> {
+        let encoded = match self.tx_codec {
+            LegacyAudioCodec::Opus => self.opus_enc.encode(samples)?,
+            LegacyAudioCodec::Silk => self.silk_enc.encode_frame(samples)?,
+            other => bail!("Unsupported legacy audio codec {other:?}"),
+        };
+        let framed = pack_legacy_audio(self.tx_codec, self.rtp_seq, self.rtp_ts, &encoded)?;
+        self.tx_started = true;
+        self.rtp_seq = self.rtp_seq.wrapping_add(1);
+        self.rtp_ts = self.rtp_ts.wrapping_add(320);
+        let packet = cipher.seal(LEGACY_DATA_TYPE_AUDIO, &framed)?;
+        let lens = (packet.len(), encoded.len());
+        if !send(&packet)? {
+            self.reset_encoder()?;
+        }
+        Ok(lens)
+    }
+}
+
 struct LegacyVoiceLoop<'a> {
     worker: &'a Arc<Worker>,
     sink: &'a BackendSink,
@@ -377,19 +491,15 @@ struct LegacyVoiceLoop<'a> {
     socket: UdpSocket,
     endpoint: SocketAddr,
     cipher: LegacyRelayCipher,
-    tx_codec: LegacyAudioCodec,
+    tx: LegacyAudioTx,
     audio: Receiver<QueuedAudio>,
     early: VecDeque<Vec<u8>>,
-    opus_enc: OpusEncoder,
     opus_dec: OpusDecoder,
-    silk_enc: SilkFrameEncoder,
     silk_dec: SilkFrameDecoder,
     started: Instant,
     pacer: FramePacer,
     peer_idle_timeout: Duration,
     last_peer_activity: Instant,
-    rtp_seq: u16,
-    rtp_ts: u32,
     trace: bool,
     rx_logged: usize,
     rx_err_logged: usize,
@@ -413,6 +523,7 @@ impl<'a> LegacyVoiceLoop<'a> {
         trace: bool,
     ) -> Result<Self> {
         let format = AudioFormat::new(16000, 1, 20)?;
+        let generation = worker.generation.load(Ordering::Acquire);
         Ok(Self {
             worker,
             sink,
@@ -420,19 +531,15 @@ impl<'a> LegacyVoiceLoop<'a> {
             socket,
             endpoint,
             cipher,
-            tx_codec,
+            tx: LegacyAudioTx::new(format, tx_codec, generation)?,
             audio,
             early,
-            opus_enc: OpusEncoder::new(format, 20_000)?,
             opus_dec: OpusDecoder::new(format)?,
-            silk_enc: SilkFrameEncoder::new(LEGACY_SILK_BITRATE)?,
             silk_dec: SilkFrameDecoder::new()?,
             started: Instant::now(),
             pacer: FramePacer::new(format, Duration::ZERO),
             peer_idle_timeout,
             last_peer_activity: Instant::now(),
-            rtp_seq: 1,
-            rtp_ts: 320,
             trace,
             rx_logged: 0,
             rx_err_logged: 0,
@@ -578,9 +685,13 @@ impl<'a> LegacyVoiceLoop<'a> {
     }
 
     fn send_tx(&mut self) -> Result<()> {
+        self.tx
+            .sync_generation(self.worker.generation.load(Ordering::Acquire))?;
+        let skipped_before = self.pacer.skipped_slots();
         if !self.pacer.poll(self.started.elapsed())? {
             return Ok(());
         }
+        let skipped_now = self.pacer.skipped_slots().saturating_sub(skipped_before);
         let mut next_frame = None;
         while let Ok(item) = self.audio.try_recv() {
             if audio_current(self.worker, &item) {
@@ -592,32 +703,221 @@ impl<'a> LegacyVoiceLoop<'a> {
                 .tx_stale_frames
                 .fetch_add(1, Ordering::Relaxed);
         }
-        let Some(frame) = next_frame else {
+        if next_frame.is_none() {
             self.worker
                 .metrics
                 .tx_input_underruns
                 .fetch_add(1, Ordering::Relaxed);
-            return Ok(());
-        };
-        let encoded = match self.tx_codec {
-            LegacyAudioCodec::Opus => self.opus_enc.encode(&frame.request.samples)?,
-            LegacyAudioCodec::Silk => self.silk_enc.encode_frame(&frame.request.samples)?,
-            other => bail!("Unsupported legacy audio codec {other:?}"),
-        };
-        let framed = pack_legacy_audio(self.tx_codec, self.rtp_seq, self.rtp_ts, &encoded)?;
-        self.rtp_seq = self.rtp_seq.wrapping_add(1);
-        self.rtp_ts = self.rtp_ts.wrapping_add(320);
-        let packet = self.cipher.seal(LEGACY_DATA_TYPE_AUDIO, &framed)?;
-        if self.trace && self.tx_logged < 10 {
-            self.tx_logged += 1;
-            eprintln!(
-                "[wechat-call-legacy] tx audio codec={:?} pkt_len={} enc_len={}",
-                self.tx_codec,
-                packet.len(),
-                encoded.len()
+        }
+        let allow_silence = self.worker.current() && !self.worker.stop.load(Ordering::Acquire);
+        let samples = next_frame
+            .as_ref()
+            .map(|frame| frame.request.samples.as_slice());
+        let socket = &self.socket;
+        let endpoint = self.endpoint;
+        let worker = self.worker;
+        let frame_ref = next_frame.as_ref();
+        if let Some((pkt_len, enc_len)) = self.tx.poll_slot(
+            &mut self.cipher,
+            skipped_now,
+            samples,
+            allow_silence,
+            |packet| {
+                if let Some(frame) = frame_ref {
+                    send_datagram(socket, endpoint, packet, worker, &[frame])
+                } else {
+                    send_datagram(socket, endpoint, packet, worker, &[])
+                }
+            },
+        )? {
+            if self.trace && self.tx_logged < 10 {
+                self.tx_logged += 1;
+                eprintln!(
+                    "[wechat-call-legacy] tx audio codec={:?} pkt_len={pkt_len} enc_len={enc_len}",
+                    self.tx.tx_codec
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_loud_frame() -> Vec<i16> {
+        (0..320usize)
+            .map(|i| {
+                if (i / 8).is_multiple_of(2) {
+                    10_000
+                } else {
+                    -10_000
+                }
+            })
+            .collect()
+    }
+
+    fn test_ciphers() -> (LegacyRelayCipher, LegacyRelayCipher) {
+        let mut tx =
+            LegacyRelayCipher::new(None, 77, 42, 1, 0, LegacyEnvelopeKind::LegacyXor).unwrap();
+        tx.set_allow_sequence_wrap(true);
+        let mut rx =
+            LegacyRelayCipher::new(None, 77, 42, 0, 0, LegacyEnvelopeKind::LegacyXor).unwrap();
+        rx.set_allow_sequence_wrap(true);
+        (tx, rx)
+    }
+
+    fn decode_legacy_packets(
+        rx: &mut LegacyRelayCipher,
+        codec: LegacyAudioCodec,
+        packets: &[Vec<u8>],
+    ) -> Vec<(u16, u32, u16)> {
+        let format = AudioFormat::new(16000, 1, 20).unwrap();
+        packets
+            .iter()
+            .map(|pkt| {
+                let opened = rx.open(pkt).unwrap().unwrap();
+                let audio = parse_legacy_audio(opened.payload()).unwrap();
+                assert_eq!(audio.codec, codec);
+                assert_eq!(audio.frames.len(), 1);
+                let pcm = match codec {
+                    LegacyAudioCodec::Opus => OpusDecoder::new(format)
+                        .unwrap()
+                        .decode(audio.frames[0])
+                        .unwrap(),
+                    LegacyAudioCodec::Silk => SilkFrameDecoder::new()
+                        .unwrap()
+                        .decode_frame(audio.frames[0])
+                        .unwrap(),
+                    other => panic!("unexpected legacy codec {other:?}"),
+                };
+                let peak = pcm.iter().map(|&s| s.unsigned_abs()).max().unwrap_or(0);
+                (audio.sequence, audio.timestamp, peak)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn legacy_tx_preserves_grace_sends_silence_and_keeps_rtp_continuous_for_opus_and_silk() {
+        let format = AudioFormat::new(16000, 1, 20).unwrap();
+        let loud = test_loud_frame();
+        for codec in [LegacyAudioCodec::Opus, LegacyAudioCodec::Silk] {
+            let (mut tx_cipher, mut rx_cipher) = test_ciphers();
+            let mut tx = LegacyAudioTx::new(format, codec, 1).unwrap();
+            let mut sent = Vec::new();
+
+            // 1. Speech frame (seq=1, ts=320).
+            tx.poll_slot(&mut tx_cipher, 0, Some(&loud), true, |pkt| {
+                sent.push(pkt.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(sent.len(), 1);
+
+            // 2. Five missing slots (100 ms grace): zero silence packets emitted.
+            for _ in 0..SILENCE_KEEPALIVE_AFTER_SLOTS {
+                tx.poll_slot(&mut tx_cipher, 0, None, true, |pkt| {
+                    sent.push(pkt.to_vec());
+                    Ok(true)
+                })
+                .unwrap();
+            }
+            assert_eq!(sent.len(), 1);
+
+            // 3. Two silence keepalive slots (seq=2..=3, ts=7*320..=8*320).
+            for _ in 0..2 {
+                tx.poll_slot(&mut tx_cipher, 0, None, true, |pkt| {
+                    sent.push(pkt.to_vec());
+                    Ok(true)
+                })
+                .unwrap();
+            }
+            assert_eq!(sent.len(), 3);
+
+            // 4. Two skipped pacer slots + resumed speech (seq=4, ts=11*320).
+            tx.poll_slot(&mut tx_cipher, 2, Some(&loud), true, |pkt| {
+                sent.push(pkt.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(sent.len(), 4);
+
+            let parsed = decode_legacy_packets(&mut rx_cipher, codec, &sent);
+            assert_eq!(
+                parsed.iter().map(|(s, t, _)| (*s, *t)).collect::<Vec<_>>(),
+                vec![(1, 320), (2, 7 * 320), (3, 8 * 320), (4, 11 * 320)]
+            );
+            assert!(parsed[0].2 > 500, "{codec:?} speech peak={}", parsed[0].2);
+            assert!(
+                parsed[1].2 <= 4 && parsed[2].2 <= 4,
+                "{codec:?} silence peaks={:?}",
+                (&parsed[1].2, &parsed[2].2)
+            );
+            assert!(parsed[3].2 > 500, "{codec:?} resumed peak={}", parsed[3].2);
+        }
+    }
+
+    #[test]
+    fn legacy_tx_resets_encoder_on_generation_bump_and_rejected_submit_and_stops_on_hangup() {
+        let format = AudioFormat::new(16000, 1, 20).unwrap();
+        let loud = test_loud_frame();
+        for codec in [LegacyAudioCodec::Opus, LegacyAudioCodec::Silk] {
+            let (mut tx_cipher, mut rx_cipher) = test_ciphers();
+            let mut tx = LegacyAudioTx::new(format, codec, 1).unwrap();
+            let mut sent = Vec::new();
+
+            // Loud speech rejected at send gate must reset the encoder so the
+            // immediately following zero frame carries no speech lookahead.
+            tx.poll_slot(&mut tx_cipher, 0, Some(&loud), true, |_| Ok(false))
+                .unwrap();
+            tx.poll_slot(&mut tx_cipher, 0, Some(&SILENCE_PCM_FRAME), true, |pkt| {
+                sent.push(pkt.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            // Generation bump (mute/clear) after loud speech resets encoder & grace.
+            tx.poll_slot(&mut tx_cipher, 0, Some(&loud), true, |pkt| {
+                sent.push(pkt.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            tx.sync_generation(2).unwrap();
+            for _ in 0..SILENCE_KEEPALIVE_AFTER_SLOTS {
+                tx.poll_slot(&mut tx_cipher, 0, None, true, |pkt| {
+                    sent.push(pkt.to_vec());
+                    Ok(true)
+                })
+                .unwrap();
+            }
+            assert_eq!(sent.len(), 2);
+            tx.poll_slot(&mut tx_cipher, 0, None, true, |pkt| {
+                sent.push(pkt.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(sent.len(), 3);
+
+            // Hang-up / stop (allow_silence == false) stops silence immediately.
+            tx.poll_slot(&mut tx_cipher, 0, None, false, |pkt| {
+                sent.push(pkt.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(sent.len(), 3);
+
+            let parsed = decode_legacy_packets(&mut rx_cipher, codec, &sent);
+            assert!(
+                parsed[0].2 <= 4,
+                "{codec:?} post-reject silence peak={}",
+                parsed[0].2
+            );
+            assert!(parsed[1].2 > 500, "{codec:?} pre-mute peak={}", parsed[1].2);
+            assert!(
+                parsed[2].2 <= 4,
+                "{codec:?} post-mute silence peak={}",
+                parsed[2].2
             );
         }
-        let _ = send_datagram(&self.socket, self.endpoint, &packet, self.worker, &[&frame])?;
-        Ok(())
     }
 }

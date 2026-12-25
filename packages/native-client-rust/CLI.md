@@ -218,8 +218,9 @@ wx --account home operations get OPERATION_ID
 The limit is1–100 (default25); `--wait` is seconds (default30), and `--detach`
 returns the durable operation immediately. Results report `scanned`, `repaired`,
 `blocked` and `hasMore`. Repair uses only owned cached bytes and accepted-send
-receipts: it never downloads or resends, and can run after logout. A blocked
-unsupported binding remains an explicit export gap; inspect it rather than
+receipts: it never downloads or resends. Saving to the profile needs a signed-in
+account: after a sign-out, items that need the profile count as `blocked`, so run
+the command again after signing in. A blocked unsupported binding remains an explicit export gap; inspect it rather than
 assuming a successful operation means every candidate was repaired.
 
 ## Durable sends and reads

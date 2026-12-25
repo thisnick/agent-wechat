@@ -12,6 +12,8 @@ use wechat_protocol::{
     ContactLookup, ContactRecord, GroupMetadataPage, InitContactPage, MetadataReply, RoomRoster,
 };
 use wechat_store::{MetadataChangedEvent, MetadataKind, ProfileProjection};
+#[path = "metadata_group_refresh.rs"]
+mod group_refresh;
 #[derive(Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(
     tag = "kind",
@@ -737,49 +739,9 @@ impl Core {
                     json!({"recordCount":outcome.applied,"failedItems":outcome.failed,"profileProjection":if outcome.failed==0{"complete"}else{"partial"},"coverage":"known_identity"}),
                 )
             }
-            MetadataAction::Group { group_id } => {
-                let outcome =
-                    self.metadata_contact_lookup(account, std::slice::from_ref(&group_id))?;
-                let profile_revision = self.group_revision(account, &group_id)?;
-                let epoch = self.store.runtime(account, "logout-epoch")?;
-                let raw = self.group_read(account, epoch.as_deref(), |state| {
-                    self.account_upstream(account)?
-                        .group_detail_raw(state, &group_id)
-                })?;
-                let id = self.stage_metadata_body(
-                    account,
-                    ReceiptBody::GroupDetail {
-                        group_id,
-                        raw,
-                        profile_revision,
-                    },
-                )?;
-                self.apply_metadata_receipt(account, &id, false)?;
-                Ok(
-                    json!({"recordCount":outcome.applied+1,"failedItems":outcome.failed,"profileProjection":"partial","coverage":"group_metadata"}),
-                )
-            }
+            MetadataAction::Group { group_id } => self.refresh_group(account, group_id),
             MetadataAction::Members { group_id, version } => {
-                self.metadata_contact_lookup(account, std::slice::from_ref(&group_id))?;
-                let mut state = self.account_state(account)?;
-                let profile_revision = self.group_revision(account, &group_id)?;
-                let reply = self
-                    .account_upstream(account)?
-                    .lookup_room_receipt(&mut state, &group_id, version)?;
-                self.save_state(account, &state)?;
-                let complete = reply.value.full_member_ids.is_some();
-                let id = self.stage_metadata_body(
-                    account,
-                    ReceiptBody::Roster {
-                        reply,
-                        complete,
-                        profile_revision,
-                    },
-                )?;
-                let count = self.apply_metadata_receipt(account, &id, false)?.count;
-                Ok(
-                    json!({"memberCount":count,"profileProjection":"complete","completeRoster":complete}),
-                )
+                self.refresh_group_members(account, group_id, version)
             }
             MetadataAction::Avatar {
                 contact_id,
@@ -1250,6 +1212,8 @@ impl Core {
         Ok(())
     }
 }
+#[path = "metadata_live.rs"]
+mod live;
 #[cfg(test)]
 #[path = "metadata_tests.rs"]
 mod tests;

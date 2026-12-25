@@ -25,6 +25,8 @@ mod media;
 use media::{PendingRecord, RecordReady};
 #[path = "forward_source.rs"]
 mod source;
+#[path = "forward_time.rs"]
+mod time;
 use source::{fallback_upload_name, upload_name};
 
 const MAX_NOTE_BYTES: usize = 64 * 1024;
@@ -259,6 +261,9 @@ struct ForwardStepReceipt {
     /// status (`complete`, `unknown`, `not_applicable`) even without a profile message ID.
     #[serde(default)]
     projection_terminal: bool,
+    /// When a step sent by this operation itself was submitted, in Unix seconds.
+    #[serde(default)]
+    sent_at: Option<u32>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -515,7 +520,7 @@ fn app_session_summary(subtype: u32, title: Option<&str>) -> String {
     }
 }
 
-fn location_session_summary(card: &crate::LocationCard) -> String {
+pub(crate) fn location_session_summary(card: &crate::LocationCard) -> String {
     match card
         .name
         .as_deref()
@@ -540,8 +545,8 @@ pub(crate) fn location_echo_matches(
     let stored_xml = strip_group_sender_prefix(Some(peer), stored_sender, stored_content);
     let incoming_xml = strip_group_sender_prefix(Some(peer), incoming_sender, incoming_content);
     match (
-        crate::locations::parse(stored_xml),
-        crate::locations::parse(incoming_xml),
+        wechat_protocol::location::parse_static_location(stored_xml),
+        wechat_protocol::location::parse_static_location(incoming_xml),
     ) {
         (Some(a), Some(b)) => a == b,
         _ => false,
@@ -1785,6 +1790,7 @@ impl Core {
                                         projected_externally: true,
                                         media_job_id: Some(job.id),
                                         projection_terminal,
+                                        sent_at: None,
                                     }
                                 }
                                 "failed" => ForwardStepReceipt {
@@ -1796,7 +1802,7 @@ impl Core {
                                     ),
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
-                                    projection_terminal: false,
+                                    ..Default::default()
                                 },
                                 "cancelled" => ForwardStepReceipt {
                                     state: "cancelled".into(),
@@ -1805,7 +1811,7 @@ impl Core {
                                     error_code: Some("cancelled".into()),
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
-                                    projection_terminal: false,
+                                    ..Default::default()
                                 },
                                 _ => ForwardStepReceipt {
                                     state: "needs_review".into(),
@@ -1817,7 +1823,7 @@ impl Core {
                                     ),
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
-                                    projection_terminal: false,
+                                    ..Default::default()
                                 },
                             }
                         }
@@ -1827,8 +1833,7 @@ impl Core {
                             local_message_id: None,
                             error_code: Some(error.to_string()),
                             projected_externally: true,
-                            media_job_id: None,
-                            projection_terminal: false,
+                            ..Default::default()
                         },
                     }
                 }
@@ -1853,6 +1858,7 @@ impl Core {
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
                                     projection_terminal: media_job_projection_settled(&done),
+                                    sent_at: None,
                                 },
                                 "failed" => ForwardStepReceipt {
                                     state: "failed".into(),
@@ -1863,7 +1869,7 @@ impl Core {
                                     ),
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
-                                    projection_terminal: false,
+                                    ..Default::default()
                                 },
                                 "cancelled" => ForwardStepReceipt {
                                     state: "cancelled".into(),
@@ -1872,7 +1878,7 @@ impl Core {
                                     error_code: Some("cancelled".into()),
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
-                                    projection_terminal: false,
+                                    ..Default::default()
                                 },
                                 _ => ForwardStepReceipt {
                                     state: "needs_review".into(),
@@ -1884,7 +1890,7 @@ impl Core {
                                     ),
                                     projected_externally: true,
                                     media_job_id: Some(job.id),
-                                    projection_terminal: false,
+                                    ..Default::default()
                                 },
                             }
                         }
@@ -1894,8 +1900,7 @@ impl Core {
                             local_message_id: None,
                             error_code: Some(error.to_string()),
                             projected_externally: true,
-                            media_job_id: None,
-                            projection_terminal: false,
+                            ..Default::default()
                         },
                     }
                 }
@@ -1904,7 +1909,9 @@ impl Core {
                     let core = self.clone();
                     let account_s = account.to_owned();
                     let destination = plan.request.destination.clone();
-                    let step_clone = step.clone();
+                    let sent_at = Some(wechat_protocol::wire::unix_time()?);
+                    let mut step_clone = step.clone();
+                    step_clone.payload = step.payload.sent_at(sent_at);
                     blocking(move || -> Result<ForwardStepReceipt> {
                         let mut permit = crate::account_network::AccountNetworkPermit {
                             guard: Some(guard),
@@ -2025,29 +2032,18 @@ impl Core {
                             Ok((true, true, Some(server_id))) => ForwardStepReceipt {
                                 state: "accepted".into(),
                                 server_id: Some(server_id),
-                                local_message_id: None,
-                                error_code: None,
-                                projected_externally: false,
-                                media_job_id: None,
-                                projection_terminal: false,
+                                sent_at,
+                                ..Default::default()
                             },
                             Ok((false, _, _)) => ForwardStepReceipt {
                                 state: "failed".into(),
-                                server_id: None,
-                                local_message_id: None,
                                 error_code: Some("service_rejected".into()),
-                                projected_externally: false,
-                                media_job_id: None,
-                                projection_terminal: false,
+                                ..Default::default()
                             },
                             _ => ForwardStepReceipt {
                                 state: "needs_review".into(),
-                                server_id: None,
-                                local_message_id: None,
                                 error_code: Some("submission_outcome_unknown".into()),
-                                projected_externally: false,
-                                media_job_id: None,
-                                projection_terminal: false,
+                                ..Default::default()
                             },
                         })
                     })
@@ -2083,6 +2079,7 @@ impl Core {
                     let destination = plan.request.destination.clone();
                     let step_clone = step.clone();
                     let server_id = step_receipt.server_id.clone().unwrap_or_default();
+                    let sent_at = step_receipt.sent_at;
                     let projected = blocking(move || -> Result<String> {
                         let _guard = guard;
                         core.project_forward_step(
@@ -2091,6 +2088,7 @@ impl Core {
                             &destination,
                             &step_clone,
                             &server_id,
+                            sent_at,
                         )
                     })
                     .await;
@@ -2204,9 +2202,10 @@ impl Core {
         destination: &str,
         step: &ForwardStepPlan,
         server_id: &str,
+        sent_at: Option<u32>,
     ) -> Result<String> {
         let receipt = format!("forward-projection:{op_id}:{}", step.index);
-        let source = match &step.payload {
+        let source = match &step.payload.sent_at(sent_at) {
             ForwardStepPayload::Text {
                 text, created_at, ..
             } => self.project_accepted_text(
@@ -2377,6 +2376,7 @@ impl Core {
                                 &plan.request.destination,
                                 step,
                                 server_id,
+                                receipts.items[idx].sent_at,
                             ) {
                                 receipts.items[idx].local_message_id = Some(local_id);
                                 receipts.items[idx].projection_terminal = true;

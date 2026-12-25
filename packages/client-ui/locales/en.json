@@ -395,16 +395,16 @@
     "temporaryDataClearedDraftsPending": "Temporary data cleared. Drafts and pending sends kept."
   },
   "locationMessage": {
-    "coordinateSystemSuppliedWechatUnspecified": "The coordinate system supplied by WeChat is unspecified.",
-    "coordinatesShared": "Coordinates as shared",
     "copied": "Copied",
     "copyCoordinates": "Copy coordinates",
     "couldnTCopy": "Couldn’t copy",
     "location": "Location",
+    "positionConvertedWgs84": "WGS-84, the system GPS uses. WeChat’s own numbers differ in mainland China.",
     "searchPlace": "Search place",
     "sharedLocation": "Shared location",
     "viewPin": "View pin",
-    "viewPinGoogleMapsLatitude": "View pin in Google Maps at latitude {{latitude}}, longitude {{longitude}}"
+    "viewPinGoogleMapsLatitude": "View pin in Google Maps at latitude {{latitude}}, longitude {{longitude}}",
+    "wgs84Coordinates": "WGS-84 coordinates"
   },
   "main": {
     "accountBusyTryingAgain": "This account is still finishing other work. Trying again in a moment…",
@@ -722,7 +722,10 @@
   "messageRecall": {
     "messageCanTRecalled": "This message can’t be recalled.",
     "messageCouldnTRecalled": "This message couldn’t be recalled.",
-    "recallCouldnTConfirmedCheck": "Recall couldn’t be confirmed. Check the conversation."
+    "recallCouldnTConfirmedCheck": "Recall couldn’t be confirmed. Check the conversation.",
+    "recallFileWithinThreeHours": "Files can be recalled within 3 hours of sending.",
+    "recallStoppedUploadWithinFiveDays": "A file whose upload was stopped can be recalled within 5 days of sending.",
+    "recallWithinTwoMinutes": "Messages can be recalled within 2 minutes of sending."
   },
   "messageSummary": {
     "call": "Call",

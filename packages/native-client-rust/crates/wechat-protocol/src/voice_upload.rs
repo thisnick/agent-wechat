@@ -8,9 +8,9 @@ use anyhow::{ensure, Result};
 
 /// Encoded SILK bytes carried by one `uploadvoice` request. A short-link
 /// request travels in one MMTLS record of at most 65,519 plaintext bytes,
-/// including the route, packet header and envelope, so a 60-second note (about
-/// 126-131 KB from the bundled 16 kbit/s profile) cannot use one request. 32 KiB
-/// matches the `downloadvoice` range size and leaves room for that overhead.
+/// including the route, packet header and envelope, so a long note (up to
+/// about 160 KB from the bundled encoder) cannot use one request. 32 KiB matches
+/// the `downloadvoice` range size and leaves room for that overhead.
 pub const VOICE_UPLOAD_CHUNK_BYTES: usize = 32 * 1024;
 
 /// One voice note submitted through `uploadvoice`. A note of at most

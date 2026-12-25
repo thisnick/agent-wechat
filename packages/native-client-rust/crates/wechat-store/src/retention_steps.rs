@@ -68,9 +68,17 @@ pub(super) fn expire_reviews(
         crate::outbox::event(tx, &crate::operations::read_send(tx, account, &id)?)?;
         expired += take(budget, 1);
     }
+    // A sticker send WeChat accepted stays whole for the full window however
+    // many newer jobs there are: its plan is the only record local repair can
+    // add the message from. Its payload is empty once nothing can be repaired.
     for id in ids(
         tx,
-        "SELECT id FROM (SELECT id,updated_at,ROW_NUMBER() OVER (ORDER BY updated_at DESC,id DESC) AS n FROM media_jobs WHERE state='needs_review' AND coalesce(error_code,'')!='review_expired') WHERE updated_at<=?1 OR n>?2 ORDER BY updated_at,id LIMIT ?3",
+        "SELECT id FROM (SELECT id,updated_at,ROW_NUMBER() OVER (ORDER BY updated_at DESC,id DESC) AS n, \
+             kind='sticker_send' AND length(payload)>0 \
+             AND coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted' \
+             AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete' AS repairable \
+         FROM media_jobs WHERE state='needs_review' AND coalesce(error_code,'')!='review_expired') \
+         WHERE updated_at<=?1 OR (n>?2 AND NOT repairable) ORDER BY updated_at,id LIMIT ?3",
         params![before, REVIEW_LIMIT, (*budget).max(0)],
     )? {
         // A send keeps its plan until its uploads are released: the plan is
@@ -139,6 +147,7 @@ pub(super) fn expire_reviews(
 /// bytes any more.
 pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<usize> {
     let before = cutoff(now, WHOLE_DAYS);
+    let reviewed = cutoff(now, REVIEW_DAYS);
     let mut compacted = 0;
     // Recall evidence and the voice fallback read only the newest message
     // batches. Projection has already written inline voice to the profile.
@@ -188,27 +197,33 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
         )?,
     );
     // A finished sticker job's plan is read again only by local writeback
-    // repair, while it was accepted but not yet written to the profile, and,
+    // repair, while it was accepted but not yet written to the profile (for the
+    // review window at most, unless it finished as `available`), and,
     // for an acquisition, by a later pack add that reuses one of the newest
     // owned archives of that pack. A finished acquisition of a pack that was
     // not added needs no writeback, and a failed one without an owned archive
-    // cannot be repaired: repair never starts a transfer. The row's update
-    // time is kept: it orders the newest acquisitions.
+    // cannot be repaired: repair never starts a transfer. The review window
+    // also ends an accepted job that could be retried; without its plan it no
+    // longer can. The row's update time is kept: it orders the newest
+    // acquisitions.
     compacted += take(
         budget,
         write_found(
             tx,
-            "UPDATE media_jobs SET payload=x'' WHERE id IN",
-            &format!("SELECT id FROM media_jobs WHERE length(payload)>0 AND retryable=0 AND updated_at<=?1
+            "UPDATE media_jobs SET payload=x'',retryable=0 WHERE id IN",
+            &format!("SELECT id FROM media_jobs WHERE length(payload)>0 AND updated_at<=?1
+                AND (retryable=0 OR (updated_at<=?3 AND coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted'
+                    AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete'))
                 AND kind IN ('sticker_pack','sticker_saved','sticker_send','sticker_acquire')
                 AND state IN ('available','failed','cancelled','expired','unsupported')
                 AND NOT (coalesce(json_extract(data_json,'$.serverAcceptance'),'')='accepted' AND coalesce(json_extract(data_json,'$.profileWriteback'),'')!='complete'
+                    AND (state='available' OR updated_at>?3)
                     AND NOT (kind='sticker_acquire' AND state='available' AND json_extract(data_json,'$.profileWriteback')='not_applicable')
                     AND NOT (kind='sticker_acquire' AND state!='available' AND NOT EXISTS(SELECT 1 FROM media_assets a
                         WHERE a.id=media_jobs.id||'_archive' AND json_extract(a.metadata_json,'$.state')='available')))
                 AND NOT (kind='sticker_acquire' AND state='available' AND id IN ({}))
             LIMIT ?2", reused_acquisition_ids()),
-            params![before, (*budget).max(0)],
+            params![before, (*budget).max(0), reviewed],
         )?,
     );
     for (table, blobs, phases, keep_projections) in [

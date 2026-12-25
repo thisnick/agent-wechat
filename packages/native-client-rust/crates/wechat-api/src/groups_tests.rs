@@ -134,6 +134,7 @@ const NOT_FOUND: Expected = (404, Some("not_found"));
 const NOT_CACHED: Expected = (404, Some("media_not_cached"));
 const INVALID: Expected = (400, Some("invalid_request"));
 const GROUP_ID: Expected = (400, Some("invalid_group_identity"));
+const PIN_ID: Expected = (400, Some("group_pin_id_invalid"));
 const NO_KEY: Expected = (400, Some("idempotency_key_required"));
 const REJECTED: Expected = (400, None);
 
@@ -142,6 +143,8 @@ fn cases() -> Vec<Case> {
     let k = Some("k");
     let members = || Some(json!({"members":["peer"]}));
     let named = || Some(json!({"name":"New"}));
+    let approval = || Some(json!({"required":true}));
+    let pinned = || Some(json!({"messageId":"m"}));
     let changed = [ACCOUNT, AUTH, AUTH];
     vec![
         case("GET", "groups?limit=0", None, None, [INVALID; 3]),
@@ -212,6 +215,21 @@ fn cases() -> Vec<Case> {
             [INVALID; 3],
         ),
         case("POST", &room("/leave"), None, k, changed),
+        case("PUT", &room("/administrators/peer"), None, None, changed),
+        case("DELETE", &room("/administrators/peer"), None, None, changed),
+        case("PUT", &room("/join-approval"), approval(), None, changed),
+        case(
+            "PUT",
+            "groups/peer/join-approval",
+            approval(),
+            None,
+            [ACCOUNT, GROUP_ID, GROUP_ID],
+        ),
+        case("GET", &room("/pins"), None, None, changed),
+        case("GET", "groups/peer/pins", None, None, [GROUP_ID; 3]),
+        case("POST", &room("/pins"), pinned(), None, changed),
+        case("DELETE", &room("/pins/4"), None, None, changed),
+        case("DELETE", &room("/pins/x"), None, None, [PIN_ID; 3]),
         case("POST", &room("/members"), members(), k, changed),
         case("DELETE", &room("/members"), members(), k, changed),
         case(
@@ -350,7 +368,8 @@ async fn group_routes_keep_their_allowed_methods() {
 
 /// Every group change needs the admin scope. Changes others can see also need
 /// an Idempotency-Key; settings changes (own display name, mute, pin, clearing
-/// the announcement) don't.
+/// the announcement) don't, and neither does pinning a message, which sends
+/// nothing when it is already done.
 #[tokio::test]
 async fn every_group_change_requires_admin_and_visible_ones_a_key() {
     let temp = tempfile::tempdir().unwrap();
@@ -415,6 +434,36 @@ async fn every_group_change_requires_admin_and_visible_ones_a_key() {
             "groups/room%40chatroom/announcement",
             json!({"text":"Hike on Saturday"}),
             visible,
+        ),
+        (
+            "PUT",
+            "groups/room%40chatroom/administrators/peer",
+            json!({}),
+            setting,
+        ),
+        (
+            "DELETE",
+            "groups/room%40chatroom/administrators/peer",
+            json!({}),
+            setting,
+        ),
+        (
+            "PUT",
+            "groups/room%40chatroom/join-approval",
+            json!({"required":true}),
+            setting,
+        ),
+        (
+            "POST",
+            "groups/room%40chatroom/pins",
+            json!({"messageId":"m"}),
+            setting,
+        ),
+        (
+            "DELETE",
+            "groups/room%40chatroom/pins/4",
+            json!({}),
+            setting,
         ),
         (
             "PUT",
