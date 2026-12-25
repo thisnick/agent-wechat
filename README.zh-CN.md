@@ -127,4 +127,11 @@ pnpm client:dev
 
 ## 许可证
 
-MIT 许可证（[LICENSE](LICENSE)）。第三方组件声明见 [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) 与 [OFL.txt](docs/demo/video/fonts/OFL.txt)。
+Agent WeChat 采用 [MIT 许可证](LICENSE)发布。你可以使用、修改、分享和销售它，也可以用于商业产品，但须保留版权声明和许可声明。本软件不提供任何担保，作者不对因使用本软件产生的问题承担责任。
+
+许可证只涵盖本项目的代码，不涵盖微信本身：
+
+- Agent WeChat 是独立项目，并非由腾讯开发，也未获腾讯认可。
+- 微信自身的条款仍适用于你的账号，微信可能会限制使用非官方客户端的账号。
+
+第三方组件声明见 [THIRD_PARTY_NOTICES.txt](packages/cli/THIRD_PARTY_NOTICES.txt) 与 [OFL.txt](docs/demo/video/fonts/OFL.txt)。
