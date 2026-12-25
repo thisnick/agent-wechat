@@ -180,6 +180,7 @@ export function useOfficialAccounts({
             }
             setFeedItems(reply.items);
             setFeedNextCursor(reply.nextCursor ?? null);
+            setFeedLoadMoreError(null);
           } else {
             const incomingIds = new Set(reply.items.map((item) => item.messageId));
             setFeedItems((prev) => [...reply.items, ...prev.filter((item) => !incomingIds.has(item.messageId))]);
