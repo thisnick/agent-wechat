@@ -50,10 +50,10 @@ const MAX_ITEMS: usize = 100_000;
 #[path = "message_pages.rs"]
 mod message_pages;
 // Large history exports need a bounded window longer than an interactive read.
-const VIEW_SECONDS: i64 = 30 * 60;
+pub(crate) const VIEW_SECONDS: i64 = 30 * 60;
 
 /// A chat's kind in the chat list, read from its ID.
-fn catalog_thread_kind(id: &str) -> &'static str {
+pub(crate) fn catalog_thread_kind(id: &str) -> &'static str {
     if id.ends_with("@chatroom") {
         "group"
     } else if id == "filehelper" || id.starts_with("weixin") {
@@ -188,6 +188,9 @@ impl Core {
         if !(1..=200).contains(&limit) {
             bail!(codes::INVALID_REQUEST);
         }
+        if kind == "messages" && !catalog_search_terms(q.search.as_deref()).is_empty() {
+            return self.search_messages_page(account, subject, q, &query, limit);
+        }
         let continuation = match q.cursor.as_deref() {
             Some(cursor) if kind == "messages" => {
                 let (_, view, _, start) = self.pagination_continuation(account, &query, cursor)?;
@@ -259,7 +262,7 @@ impl Core {
         } else {
             // An unfiltered first page needs the full membership/order, but
             // only its delivered rows need content and recall normalization.
-            // Search still requires every normalized body for matching.
+            // A kind-only filter without search still reads via catalog_rows.
             if kind == "messages" && q.search.is_none() && q.thread_kind.is_none() {
                 let (rows, first_size) =
                     self.first_message_rows(account, subject, &reader, own.as_deref(), limit)?;
@@ -453,7 +456,7 @@ impl Core {
         object.insert("viewExpiresAt".into(), json!(expires));
         Ok(result)
     }
-    fn catalog_rows(
+    pub(crate) fn catalog_rows(
         &self,
         account: &str,
         kind: &str,
@@ -617,7 +620,7 @@ impl Core {
     }
 }
 /// The hash a catalog view and its cursors are bound to.
-fn catalog_query_hash(
+pub(crate) fn catalog_query_hash(
     kind: &str,
     subject: Option<&str>,
     q: &CatalogQuery,

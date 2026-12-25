@@ -789,10 +789,12 @@ wx messages forward <TO_CHAT> | position 1, required | Destination chat ID from 
 wx messages get | - | Show a message by local ID, optionally qualified by chat
 wx messages get <ID> | position 2 | Message ID from wx messages list, checked to belong to the chat
 wx messages get <THREAD_OR_ID> | position 1, required | Message ID, or the chat ID when a message ID follows
-wx messages list | - | List messages in a chat
+wx messages list | - | List messages in a chat, or search messages across every chat when no chat ID is given
 wx messages list --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
+wx messages list --kind | takes <KIND>, values direct|group|system | Only list messages from chats of this kind when no chat ID is given: direct, group or system
 wx messages list --limit | takes <LIMIT> | Return at most this many items
-wx messages list <THREAD> | position 1, required | Chat ID from wx chats list
+wx messages list --search | takes <SEARCH> | Only list messages matching this text; repeat it with --cursor to scan older history
+wx messages list <THREAD> | position 1 | Chat ID from wx chats list. Omit to search or list across every chat in the account
 wx messages media | - | Retrieve a message attachment or report its availability
 wx messages media --cached-only | switch | Use only a copy the daemon has already saved; never start a download
 wx messages media --detach | switch | Return as soon as the work is queued instead of waiting for it

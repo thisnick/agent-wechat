@@ -38,22 +38,42 @@ const CATALOG_SEARCH_FIELDS: [&str; 7] = [
 /// not in the returned row itself.
 pub(crate) type SearchKeys = HashMap<String, Vec<String>>;
 
-/// Split a user query into lowercased terms. Whitespace-separated terms are
-/// combined with AND semantics, so a nickname and a WeChat ID can be supplied
-/// together (for example `"Mira wxid_example"`). An empty query matches all.
+/// Fold full-width ASCII (`U+FF01..=U+FF5E` -> `U+0021..=U+007E`) and
+/// ideographic spaces (`U+3000` -> `' '`) alongside Unicode lowercasing so
+/// Chinese/mixed-width queries such as `"ＰＤＦ"` or `"１２３"` match ASCII
+/// text and vice versa.
+pub(crate) fn fold_search_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        let mapped = match ch {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            '\u{3000}' => ' ',
+            other => other,
+        };
+        for lower in mapped.to_lowercase() {
+            out.push(lower);
+        }
+    }
+    out
+}
+
+/// Split a user query into folded, lowercased terms. Whitespace-separated
+/// terms (including full-width spaces) are combined with AND semantics, so a
+/// nickname and a WeChat ID can be supplied together (for example
+/// `"Mira wxid_example"`). An empty query matches all.
 pub(crate) fn catalog_search_terms(search: Option<&str>) -> Vec<String> {
     search
         .map(|s| {
             s.split_whitespace()
-                .map(str::to_lowercase)
+                .map(fold_search_text)
                 .filter(|t| !t.is_empty())
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// True when every term is a case-insensitive substring of at least one
-/// searchable field or extra key. Single-term queries match any field;
+/// True when every term is a case- and width-insensitive substring of at least
+/// one searchable field or extra key. Single-term queries match any field;
 /// multiple terms may match different fields.
 pub(crate) fn catalog_item_matches(item: &Value, extra: &[String], terms: &[String]) -> bool {
     terms.is_empty()
@@ -61,7 +81,7 @@ pub(crate) fn catalog_item_matches(item: &Value, extra: &[String], terms: &[Stri
             CATALOG_SEARCH_FIELDS.iter().any(|key| {
                 item[*key]
                     .as_str()
-                    .is_some_and(|v| v.to_lowercase().contains(term.as_str()))
+                    .is_some_and(|v| fold_search_text(v).contains(term.as_str()))
             }) || extra.iter().any(|key| key.contains(term.as_str()))
         })
 }

@@ -609,6 +609,13 @@ pub struct NativePage<T> {
     #[serde(default)]
     #[ts(optional)]
     pub as_of_event_cursor: Option<String>,
+    /// For streaming message search, `true` when all older matching history has been scanned and
+    /// `false` when older history remains (pass `nextCursor` with the same query to scan older
+    /// messages, even if this page returned fewer than `limit` items after reaching the scan
+    /// budget). Omitted on non-streaming list routes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_complete: Option<bool>,
 }
 /// A background operation such as signing in or out, refreshing contacts or changing a group. Poll
 /// it by ID until it finishes.
@@ -1305,6 +1312,10 @@ mod tests {
     fn deleted_members_preserve_position_without_fabricated_resources() {
         let page = serde_json::json!({"items":[{"id":"gone","deleted":true,"version":"2"}],"nextCursor":null,"coverage":{},"sourceGeneration":"g"});
         assert!(checked::<NativePage<NativeMessage>>(page).is_ok());
+        let streaming = serde_json::json!({"items":[],"nextCursor":"c1","coverage":{},"sourceGeneration":"g","scanComplete":false});
+        let parsed: NativePage<NativeMessage> = serde_json::from_value(streaming).unwrap();
+        assert_eq!(parsed.scan_complete, Some(false));
+        assert!(typescript().contains("scanComplete?: boolean"));
         assert!(serde_json::from_value::<NativeTombstone>(
             serde_json::json!({"id":"x","deleted":false,"version":"1"})
         )

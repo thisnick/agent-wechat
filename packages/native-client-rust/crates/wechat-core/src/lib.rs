@@ -65,6 +65,8 @@ pub use media::{preview_account_trim_offline, trim_account_store_offline};
 mod media_handle;
 pub use media_handle::MediaAccount;
 mod message_enrichment;
+mod message_search;
+pub use message_search::{MAX_MESSAGE_SEARCH_SCAN_BYTES, MAX_MESSAGE_SEARCH_SCAN_ROWS};
 mod message_summary;
 mod message_summary_text;
 pub use message_summary::{

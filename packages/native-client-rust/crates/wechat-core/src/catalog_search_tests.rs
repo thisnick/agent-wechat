@@ -186,3 +186,18 @@ fn groups_match_name_pinyin() {
     // Group pinyin does not leak into the contact search.
     assert!(found(&core, "contacts", "xmz").is_empty());
 }
+
+#[test]
+fn fold_search_text_folds_full_width_ascii_and_ideographic_spaces() {
+    assert_eq!(fold_search_text("ＰＤＦ　１２３"), "pdf 123");
+    assert_eq!(
+        catalog_search_terms(Some("季度报告　ＰＤＦ　１２３")),
+        vec!["季度报告", "pdf", "123"]
+    );
+    let item = serde_json::json!({"id": "m1", "body": "请查收季度报告 PDF 123"});
+    assert!(catalog_item_matches(
+        &item,
+        &[],
+        &catalog_search_terms(Some("季度报告　ＰＤＦ １２３"))
+    ));
+}

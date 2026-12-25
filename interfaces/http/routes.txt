@@ -439,7 +439,7 @@ request PageQuery | object, rejects unknown fields | Paging and filter options f
 request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.
 request PageQuery.folded | boolean, nullable | Chat lists only: `true` lists only folded chats (in "Minimized Groups"), `false` only the others. A chat whose fold setting is unknown counts as unfolded.
-request PageQuery.kind | string, nullable | Only list chats of this kind: `direct`, `group` or `system`.
+request PageQuery.kind | string, nullable | Only list chats (or messages from chats) of this kind: `direct`, `group` or `system`.
 request PageQuery.limit | integer, nullable, min 0, format uint | Items per page, from 1 to 200.
 request PageQuery.relation | string, nullable | Contact lists only: friend (default), non_contact, unknown, or all cached people.
 request PageQuery.search | string, nullable | Text to search for, up to 256 characters. The name `query` is accepted too.
@@ -1447,6 +1447,7 @@ response NativeContactPage.items[]<NativeTombstone>.deleted | boolean, required 
 response NativeContactPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeContactPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeContactPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeContactPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeContactPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeContactRequest | object | One per-peer canonical request conversation with a current action/version.
 response NativeContactRequest.actionable | boolean, required | Whether the current incoming request can be accepted locally.
@@ -1665,6 +1666,7 @@ response NativeGroupMemberPage.items[]<NativeTombstone>.deleted | boolean, requi
 response NativeGroupMemberPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeGroupMemberPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeGroupMemberPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeGroupMemberPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeGroupMemberPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeGroupPage | object | One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other fields describe the saved data the list was read from.
 response NativeGroupPage.asOfEventCursor | string, required, nullable | Event cursor that was current when the list was first read. Resume the event stream from it to catch changes made after the read.
@@ -1723,6 +1725,7 @@ response NativeGroupPage.items[]<NativeTombstone>.deleted | boolean, required | 
 response NativeGroupPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeGroupPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeGroupPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeGroupPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeGroupPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeIssuedAccessToken | object | Response from issuing a new scoped API token.
 response NativeIssuedAccessToken.grant | object, required | Metadata for the newly created token.
@@ -2394,6 +2397,7 @@ response NativeMessagePage.items[]<NativeTombstone>.deleted | boolean, required 
 response NativeMessagePage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeMessagePage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeMessagePage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeMessagePage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeMessagePage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeOperation | object | A background operation such as signing in or out, refreshing contacts or changing a group. Poll it by ID until it finishes.
 response NativeOperation.accountId | string, required | ID of the account the operation belongs to.
@@ -2729,6 +2733,7 @@ response NativeThreadPage.items[]<NativeTombstone>.deleted | boolean, required |
 response NativeThreadPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeThreadPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeThreadPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeThreadPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeThreadPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeTransferPage | object | Transfers still waiting for their receiver, newest first, at most 200.
 response NativeTransferPage.items | array of object, required | The pending transfers.
