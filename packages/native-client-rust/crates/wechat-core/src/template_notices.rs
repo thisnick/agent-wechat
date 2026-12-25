@@ -193,11 +193,6 @@ pub(crate) fn incoming(message: &AddMessage) -> Option<String> {
     Some(xml.to_owned())
 }
 
-/// Whether a stored system notice's content is a template notice.
-pub(crate) fn is_notice(content: &str) -> bool {
-    parse(content).is_some()
-}
-
 /// The sentence of a stored template notice.
 pub(crate) fn stored_notice(content: &str) -> Option<String> {
     parse(content)
@@ -332,7 +327,6 @@ mod tests {
             "\t</sysmsgtemplate>\n",
             "</sysmsg>\n",
         );
-        assert!(is_notice(official_stored));
         assert_eq!(
             stored_notice(official_stored).as_deref(),
             Some("\"Synthetic Member\" changed the group name to \"Project Sync\"")
@@ -413,7 +407,7 @@ mod tests {
             "<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate/></sysmsg>".to_owned(),
             xml("tmpl_type_profile", "  ", ""),
         ] {
-            assert!(!is_notice(&content), "{content}");
+            assert_eq!(stored_notice(&content), None, "{content}");
         }
     }
 }

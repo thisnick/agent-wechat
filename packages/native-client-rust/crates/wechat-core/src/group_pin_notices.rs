@@ -51,11 +51,6 @@ pub(crate) fn incoming(message: &AddMessage) -> Option<String> {
     Some(xml.to_owned())
 }
 
-/// Whether a stored system notice's content is a pin notice.
-pub(crate) fn is_notice(content: &str) -> bool {
-    parse(content).is_some()
-}
-
 /// The sentence of a stored pin notice.
 pub(crate) fn stored_notice(content: &str, own: Option<&str>) -> Option<String> {
     if !content.contains(SYSMSG_TYPE) {
@@ -123,7 +118,6 @@ mod tests {
             "synthetic_room@chatroom:\n<?xml version=\"1.0\"?>\n{}",
             xml("1")
         );
-        assert!(is_notice(&official_prefixed));
         assert_eq!(
             stored_notice(&official_prefixed, Some("bob")).as_deref(),
             Some("\"Ada & co\" pinned a message to top")

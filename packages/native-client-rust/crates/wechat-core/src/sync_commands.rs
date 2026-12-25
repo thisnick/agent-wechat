@@ -1189,7 +1189,7 @@ impl Core {
                 summary,
                 outgoing: message.outgoing,
                 unread: origin != "profile_import"
-                    && !crate::system_notices::is_stored_notice(message.message_type, body),
+                    && message.message_type != crate::system_notices::STORED_TYPE,
                 sender: Some(sender.to_owned()),
                 sender_display: None,
                 created_by_this_intent: created_by_intent,

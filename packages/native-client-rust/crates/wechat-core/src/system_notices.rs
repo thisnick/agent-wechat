@@ -43,15 +43,6 @@ pub(crate) fn control_xml(message: &AddMessage) -> Option<&str> {
     strip_envelope(text)
 }
 
-/// Whether a message is one of these notices in its stored form. They never
-/// count as unread.
-pub(crate) fn is_stored_notice(message_type: i32, body: &[u8]) -> bool {
-    message_type == STORED_TYPE
-        && std::str::from_utf8(body).is_ok_and(|text| {
-            crate::group_pin_notices::is_notice(text) || crate::template_notices::is_notice(text)
-        })
-}
-
 /// The sentence of a system notice stored as XML.
 pub(crate) fn stored_notice(content: &str, own: Option<&str>) -> Option<String> {
     crate::payments::stored_notice(content)

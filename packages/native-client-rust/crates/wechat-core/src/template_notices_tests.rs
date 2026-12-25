@@ -350,3 +350,51 @@ fn revokemsg_holds_batch_only_with_member_envelope_not_group_envelope() {
         .unwrap()
         .is_none());
 }
+
+#[test]
+fn plain_system_notice_updates_preview_without_raising_unread() {
+    let (_temp, core) = joined_fixture();
+    let notice = b"You changed the group name to \"Sprint Sync\"";
+    core.apply_sync_command(
+        "one",
+        &add(10000, ROOM, OWN, notice, 980, 450),
+        "projected:plain:rename",
+        "live",
+    )
+    .unwrap();
+    let reader = core.profile_reader("one").unwrap();
+    let rows = reader
+        .messages_by_server_id(ROOM, "980", Some(OWN))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].local_type, "10000");
+    assert_eq!(rows[0].sender.as_deref(), Some(""));
+
+    let id = crate::message_id(&rows[0].id).unwrap();
+    let shown = core.message("one", &id).unwrap();
+    assert_eq!(shown["type"], 10000);
+    assert_eq!(
+        shown["body"],
+        "You changed the group name to \"Sprint Sync\""
+    );
+    assert!(shown["senderId"].is_null());
+    assert!(shown["direction"].is_null());
+
+    let threads = reader
+        .threads(&ListQuery {
+            search: Some(ROOM.into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(threads.items[0].unread_count, Some(0));
+    assert_eq!(
+        threads.items[0].raw_fields.get("last_msg_sender"),
+        Some(&SqlValue::Text(String::new()))
+    );
+    assert_eq!(
+        threads.items[0].raw_fields.get("summary"),
+        Some(&SqlValue::Text(
+            "You changed the group name to \"Sprint Sync\"".into()
+        ))
+    );
+}
