@@ -12093,6 +12093,100 @@
           }
         ]
       },
+      "OwnTextStatus": {
+        "description": "The logged-in account's currently active 24-hour personal text status.",
+        "properties": {
+          "createdAt": {
+            "description": "When the status was created, as an RFC 3339 UTC timestamp.",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "When the status expires (24 hours after creation), as an RFC 3339 UTC timestamp.",
+            "type": "string"
+          },
+          "iconId": {
+            "description": "Icon ID from WeChat's icon catalog, such as `1011` or `userdefine`.",
+            "type": "string"
+          },
+          "iconLabel": {
+            "description": "Display label for the icon, such as `Coffee` or a custom `userdefine` title.",
+            "type": "string"
+          },
+          "statusId": {
+            "description": "Server-assigned status ID.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Status text, or empty string for an icon-only status.",
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/TextStatusVisibility",
+            "description": "Who can see this status, as stored by WeChat."
+          }
+        },
+        "required": [
+          "statusId",
+          "iconId",
+          "iconLabel",
+          "text",
+          "visibility",
+          "createdAt",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "OwnTextStatusClearResult": {
+        "description": "Outcome of clearing the logged-in account's active personal text status.",
+        "properties": {
+          "accountId": {
+            "description": "ID of the account.",
+            "type": "string"
+          },
+          "cleared": {
+            "description": "True when an active status was ended; false when no status was active.",
+            "type": "boolean"
+          },
+          "clearedStatusId": {
+            "description": "Status ID that was ended, or null when no status was active.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "accountId",
+          "cleared",
+          "clearedStatusId"
+        ],
+        "type": "object"
+      },
+      "OwnTextStatusView": {
+        "description": "Live read of the logged-in account's current personal text status.",
+        "properties": {
+          "accountId": {
+            "description": "ID of the account.",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnTextStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Currently active status, or null when no status is active."
+          }
+        },
+        "required": [
+          "accountId",
+          "status"
+        ],
+        "type": "object"
+      },
       "OwnedMediaSource": {
         "description": "A file uploaded to the daemon, ready to be sent.",
         "properties": {
@@ -13246,6 +13340,37 @@
         ],
         "type": "object"
       },
+      "SetOwnTextStatusInput": {
+        "additionalProperties": false,
+        "description": "Request to publish or replace the logged-in account's 24-hour personal status.",
+        "properties": {
+          "iconId": {
+            "description": "Active icon ID from `GET /profile/status/icons`, such as `1011` or `userdefine`.",
+            "type": "string"
+          },
+          "iconLabel": {
+            "description": "Optional icon display label. Required when `iconId` is `userdefine`; when omitted\nfor a standard catalog icon, the icon's official catalog label is used.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": "",
+            "description": "Status text, up to 2000 half-width units (ASCII counts as 1, non-ASCII as 2).\nMay be omitted or empty for an icon-only status.",
+            "type": "string"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/TextStatusVisibilityInput",
+            "description": "Who can see this status. Required on every publish so visibility is always explicit."
+          }
+        },
+        "required": [
+          "iconId",
+          "visibility"
+        ],
+        "type": "object"
+      },
       "ShareSendRequest": {
         "description": "A share card to send: a link with a title, an optional description and an optional thumbnail\naddress. Nothing is fetched from the linked page.",
         "oneOf": [
@@ -14245,6 +14370,284 @@
           }
         },
         "type": "object"
+      },
+      "TextStatusIcon": {
+        "description": "One active status icon selectable when setting a personal text status.",
+        "properties": {
+          "customLabelAllowed": {
+            "description": "True when this icon supports a caller-chosen custom label (`userdefine`).",
+            "type": "boolean"
+          },
+          "groupId": {
+            "description": "Identifier of the category group this icon belongs to.",
+            "type": "string"
+          },
+          "groupName": {
+            "description": "Display name of the category group.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Icon ID to pass as `iconId` when setting a status.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Localized display label returned by WeChat.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "groupId",
+          "groupName",
+          "customLabelAllowed"
+        ],
+        "type": "object"
+      },
+      "TextStatusIconCatalog": {
+        "description": "Live catalog of active personal text-status icons returned by WeChat.",
+        "properties": {
+          "accountId": {
+            "description": "ID of the account.",
+            "type": "string"
+          },
+          "groups": {
+            "description": "Non-empty active icon groups in display order.",
+            "items": {
+              "$ref": "#/components/schemas/TextStatusIconGroup"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "accountId",
+          "groups"
+        ],
+        "type": "object"
+      },
+      "TextStatusIconGroup": {
+        "description": "One category of active personal text-status icons.",
+        "properties": {
+          "icons": {
+            "description": "Active icons in display order.",
+            "items": {
+              "$ref": "#/components/schemas/TextStatusIcon"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Category group identifier.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Localized display name of the category group.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "icons"
+        ],
+        "type": "object"
+      },
+      "TextStatusVisibility": {
+        "description": "Who can see a personal 24-hour text status.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Visible to all contacts allowed by your contact privacy settings.",
+            "properties": {
+              "kind": {
+                "const": "everyone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible only to this account.",
+            "properties": {
+              "kind": {
+                "const": "only_me",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible only to these contacts and contacts carrying these labels.",
+            "properties": {
+              "kind": {
+                "const": "visible_to",
+                "type": "string"
+              },
+              "labelIds": {
+                "default": [],
+                "description": "Contact label IDs allowed to see this status, from `GET /contact-labels`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "WeChat IDs allowed to see this status.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "users",
+              "labelIds"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible to all contacts except these contacts and contacts carrying these labels.",
+            "properties": {
+              "kind": {
+                "const": "hidden_from",
+                "type": "string"
+              },
+              "labelIds": {
+                "default": [],
+                "description": "Contact label IDs excluded from seeing this status, from `GET /contact-labels`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "WeChat IDs excluded from seeing this status.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind",
+              "users",
+              "labelIds"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TextStatusVisibilityInput": {
+        "description": "Who can see a personal 24-hour text status.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Visible to all contacts allowed by your contact privacy settings.",
+            "properties": {
+              "kind": {
+                "const": "everyone",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible only to this account.",
+            "properties": {
+              "kind": {
+                "const": "only_me",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible only to these contacts and contacts carrying these labels.",
+            "properties": {
+              "kind": {
+                "const": "visible_to",
+                "type": "string"
+              },
+              "labelIds": {
+                "default": [],
+                "description": "Contact label IDs allowed to see this status, from `GET /contact-labels`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "WeChat IDs allowed to see this status.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Visible to all contacts except these contacts and contacts carrying these labels.",
+            "properties": {
+              "kind": {
+                "const": "hidden_from",
+                "type": "string"
+              },
+              "labelIds": {
+                "default": [],
+                "description": "Contact label IDs excluded from seeing this status, from `GET /contact-labels`.",
+                "items": {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "users": {
+                "default": [],
+                "description": "WeChat IDs excluded from seeing this status.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "ThreadUnreadMark": {
         "description": "Result of marking a chat unread.",
@@ -24413,6 +24816,228 @@
         "summary": "Revoke the logged-in account's previous personal QR code link and return the newly issued QR code image with updated x-qr-code-url header.",
         "tags": [
           "profile"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/status": {
+      "delete": {
+        "operationId": "clearOwnTextStatus",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnTextStatusClearResult"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "End the logged-in account's currently active 24-hour personal text status. Repeating when no status is active is a harmless no-op, so it takes no Idempotency-Key.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnTextStatusClearResult"
+          }
+        ]
+      },
+      "get": {
+        "operationId": "ownTextStatus",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnTextStatusView"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read the logged-in account's currently active 24-hour personal text status live from WeChat.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnTextStatusView"
+          }
+        ]
+      },
+      "put": {
+        "operationId": "setOwnTextStatus",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOwnTextStatusInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnTextStatus"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Publish or replace the logged-in account's 24-hour personal text status with an explicit visibility audience. Requires Idempotency-Key; an encrypted publish receipt is kept for 7 days so retries never publish twice.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/SetOwnTextStatusInput"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OwnTextStatus"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/profile/status/icons": {
+      "get": {
+        "operationId": "textStatusIcons",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextStatusIconCatalog"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Fetch the live catalog of active personal text-status icons grouped by category from WeChat.",
+        "tags": [
+          "profile"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/TextStatusIconCatalog"
+          }
         ]
       }
     },

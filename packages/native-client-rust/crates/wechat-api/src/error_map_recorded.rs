@@ -697,6 +697,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::INVALID_STICKER_SOURCE, 400, "invalid_sticker_source"),
     (codes::INVALID_STORED_MESSAGE_TYPE, 400, "invalid_request"),
+    (codes::INVALID_TEXT_STATUS, 400, "invalid_text_status"),
     (codes::INVALID_TOKEN_ACCOUNTS, 400, "invalid_token_accounts"),
     (codes::INVALID_TOKEN_EXPIRY, 400, "invalid_token_expiry"),
     (codes::INVALID_TOKEN_NAME, 400, "invalid_token_name"),
