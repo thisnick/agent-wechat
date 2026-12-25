@@ -35,6 +35,7 @@ import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { remindersAndRecallScenes } from "./reminders-and-recall-scenes.mjs";
 import { locationAndMiniProgramScenes } from "./location-and-miniprogram-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
+import { groupManagementScenes } from "./group-management-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
 import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
@@ -754,6 +755,7 @@ export const scenes = [
   ...channelsScenes,
   ...contactScenes,
   ...groupExtrasScenes,
+  ...groupManagementScenes,
   ...foldScenes,
   ...markedUnreadScenes,
   {
@@ -1423,7 +1425,7 @@ export const scenes = [
       const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
       await targetMsg.hover();
       await targetMsg.locator('summary[aria-label="More message actions"]').click();
-      await targetMsg.getByRole("button", { name: "Select messages" }).click();
+      await targetMsg.getByRole("menuitem", { name: "Select messages" }).click();
       const secondRow = page.locator(".message-select-row", {
         hasText: "Are we still on for lunch tomorrow?",
       });

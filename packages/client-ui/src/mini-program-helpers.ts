@@ -5,26 +5,13 @@ import { fileSize } from "./file-size.ts";
 const APP_ID_RE = /^wx[0-9a-f]{16}$/;
 const DEFAULT_REVOKE_DELAY_MS = 30_000;
 
-/** Top-level `miniProgram` card metadata returned on single-message reads (#1515). */
-export type SingleMessageMiniProgram = {
-  appId?: string;
-  appUsername?: string;
-  pagePath?: string;
-  hasShareToken?: boolean;
-};
-
-/** Native message shape including the optional single-message `miniProgram` object (#1515). */
-export type MessageWithMiniProgram = NativeMessage & {
-  miniProgram?: SingleMessageMiniProgram;
-};
-
 /** Whether `value` is a valid public Mini Program AppID (`wx` + 16 lowercase hex digits). */
 export function isValidMiniProgramAppId(value: string | null | undefined): value is string {
   return typeof value === "string" && APP_ID_RE.test(value);
 }
 
 /** Extract a validated public Mini Program AppID from a single-message read (`#1515`). */
-export function readMiniProgramAppId(message: MessageWithMiniProgram): string | null {
+export function readMiniProgramAppId(message: Pick<NativeMessage, "miniProgram">): string | null {
   const appId = message.miniProgram?.appId;
   return isValidMiniProgramAppId(appId) ? appId : null;
 }

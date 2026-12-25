@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isNativeTombstone, type NativeGroup, type NativeGroupMember, type NativeOperation } from "@agent-wechat/shared";
-import { HubAvatar } from "./avatars.tsx";
 import type { Connection } from "./connection.ts";
 import type { ContactCardTarget } from "./contact-requests.tsx";
+import { GroupAdminControls } from "./group-admin-controls.tsx";
+import { canManageGroupPins } from "./group-admin-helpers.ts";
 import { groupEnded, isThreadPreferenceAction, resolveGroupSettingsLaunch, type GroupAction } from "./group-creation.ts";
 import { groupSettingOutcomeError, waitGroupSettingOperation } from "./group-extras-helpers.ts";
+import { GroupMembersSection } from "./group-members-section.tsx";
+import { useGroupPins } from "./group-pins-context.tsx";
+import { GroupPinsSection } from "./group-pins-section.tsx";
 import { GroupQrDialog } from "./group-qr-dialog.tsx";
 import { refreshGroupAndMembers } from "./group-refresh.ts";
 import { GroupAnnouncementDialog, GroupEditDialog, GroupRemarkDialog, GroupResult } from "./group-settings-dialogs.tsx";
@@ -31,6 +35,7 @@ export function GroupSettings({
 }) {
   const session = connection.session;
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
+  const groupPins = useGroupPins();
   const model = connection.groupCreation(account, groupId);
   const operation = useSyncExternalStore(model.subscribe, model.snapshot);
   const [group, setGroup] = useState<NativeGroup | null>(null);
@@ -137,6 +142,7 @@ export function GroupSettings({
       // If only the members can't be read, the rest is still new.
       await load();
       await session.refresh();
+      void groupPins?.refresh();
       if (!members) throw new Error(t("groupSettings.groupRefreshDidNotFinish"));
     } catch (cause) {
       if (!lifetime.current?.signal.aborted) setError(readableError(cause));
@@ -200,7 +206,32 @@ export function GroupSettings({
   const savedKnown = typeof group?.savedToContacts === "boolean";
   const savedDisplayed = savedPreview ?? (savedKnown ? group.savedToContacts : null);
   const canOpenQr = state.connected && group?.isInGroup === true && state.capabilities.groupQrCode === true && !refreshing;
+  const canManagePins = state.connected && canManageGroupPins(group, own, connection.auth);
   const hasGroupReceipt = !!operation.receipt && !isThreadPreferenceAction(operation.receipt.input.action);
+
+  const resolveSender = useCallback(
+    (senderId: string) => {
+      const member = members.find((item) => item.id === senderId || item.username === senderId);
+      if (member) return member.roomDisplayName || member.displayName || member.username || member.id;
+      const contact = state.contacts.find((item) => item.id === senderId);
+      if (contact) return contact.remark || contact.displayName || contact.nickname || contact.id;
+      return senderId;
+    },
+    [members, state.contacts],
+  );
+
+  const patchGroup = useCallback(
+    async (patch: Partial<NativeGroup>) => {
+      setGroup((current) => (current ? { ...current, ...patch } : current));
+      try {
+        await load();
+        await session.refresh();
+      } catch {
+        // The mutation already succeeded and the local group state was updated.
+      }
+    },
+    [load, session],
+  );
 
   return (
     <>
@@ -265,6 +296,7 @@ export function GroupSettings({
             </div>
           )}
         </div>
+        <GroupPinsSection canManage={canManagePins} resolveSender={resolveSender} />
         <button type="button" className="group-qr-row" disabled={!canOpenQr} onClick={() => setQrOpen(true)}>
           <span>{t("groupSettings.groupQrCode")}</span>
           <span className="group-qr-row-trail" aria-hidden="true">
@@ -272,6 +304,18 @@ export function GroupSettings({
             <Icon name="chevron" />
           </span>
         </button>
+        <GroupAdminControls
+          connection={connection}
+          account={account}
+          groupId={groupId}
+          group={group}
+          members={members}
+          own={own}
+          connected={state.connected}
+          refreshing={refreshing}
+          onRefreshGroup={refresh}
+          onPatchGroup={patchGroup}
+        />
         <Switch
           className="group-toggle"
           checked={savedDisplayed === true}
@@ -310,66 +354,19 @@ export function GroupSettings({
           </p>
         )}
       </div>
-      <div className="detail-section group-settings">
-        <div className="group-section-head">
-          <div className="section-head">
-            {t("groupSettings.members")} <small>{members.length}</small>
-          </div>
-          <div className="group-member-actions">
-            <button type="button" disabled={!enabled("add_members") || refreshing} onClick={() => edit("add_members")}>
-              {t("groupSettings.add")}
-            </button>
-            <button
-              type="button"
-              disabled={!enabled("remove_members") || refreshing || !members.some((member) => member.id !== own)}
-              onClick={() => edit("remove_members")}
-            >
-              {t("groupSettings.remove")}
-            </button>
-          </div>
-        </div>
-        {members.map((member) => {
-          const isSelf = member.id === own;
-          const label = member.roomDisplayName || member.displayName || member.username || member.id;
-          const content = (
-            <>
-              <HubAvatar connection={connection} account={account} username={member.username || member.id} name={member.displayName || member.id} />
-              <span>
-                {label}
-                {isSelf && <small> {t("groupSettings.you")}</small>}
-              </span>
-            </>
-          );
-          if (isSelf || member.id === "filehelper" || !onOpenContact) {
-            return (
-              <div key={member.id} className="member">
-                {content}
-              </div>
-            );
-          }
-          return (
-            <button
-              key={member.id}
-              type="button"
-              className="member member-button"
-              aria-label={t("contactsUi.detailsFor", { name: label })}
-              title={t("contactsUi.detailsFor", { name: label })}
-              onClick={() =>
-                onOpenContact({
-                  id: member.id,
-                  displayName: member.nickname || member.displayName || member.roomDisplayName || member.username || member.id,
-                  nickname: member.nickname,
-                  alias: member.alias,
-                  groupId,
-                })
-              }
-            >
-              {content}
-              <Icon name="chevron" />
-            </button>
-          );
-        })}
-      </div>
+      <GroupMembersSection
+        connection={connection}
+        account={account}
+        groupId={groupId}
+        group={group}
+        members={members}
+        own={own}
+        canAdd={enabled("add_members") && !refreshing}
+        canRemove={enabled("remove_members") && !refreshing}
+        onAdd={() => edit("add_members")}
+        onRemove={() => edit("remove_members")}
+        onOpenContact={onOpenContact}
+      />
       {mode && (
         <GroupEditDialog
           connection={connection}

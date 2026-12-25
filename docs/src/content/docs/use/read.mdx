@@ -242,6 +242,47 @@ curl -H "Authorization: Bearer $TOKEN" -o demo.wxapkg \
 - **Nothing is saved in the daemon.** Each request asks WeChat again.
 </Aside>
 
+### Read a Mini Program card's page link
+
+When someone sends a Mini Program card (app message subtype `33` or `36`), reading that single message shows the page link stored in the card. This reads only the saved message without contacting WeChat or running the Mini Program.
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages get MESSAGE_ID
+```
+
+```text
+Mini Program:
+  App ID: wx0123456789abcdef
+  App Username: gh_0123456789ab@app
+  Has Share Token: Yes
+  Page Path: pages/detail/index.html?waybillCode=DEMO123&from=share
+Summary:
+  App Name: Express Demo
+  Is Profile Card: No
+  Kind: mini_program
+  Title: Parcel delivery status
+```
+
+Add `--json` to parse `miniProgram.appId`, `miniProgram.appUsername`, `miniProgram.pagePath` and `miniProgram.hasShareToken`.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID"
+```
+
+The response includes a `miniProgram` object with `appId`, `appUsername` and `pagePath` (including its query string as stored) when present, plus `hasShareToken` (`true` or `false`), while `summary` stays the same as in message lists. The token needs `read` scope.
+
+</TabItem>
+</Tabs>
+
+- **Only single-message reads include `miniProgram`.** Message lists, chat lists, search, exports, event streams, quoted replies and combined chat histories leave it out.
+- **Share tokens stay hidden.** `hasShareToken` says whether the card carries a WeChat share ID or share key without returning its value. Any parameter stored inside `pagePath`'s own query string is returned as stored.
+
 ## Set a reminder about a message
 
 WeChat can remind you of a message later. Only you see the reminder.
@@ -469,6 +510,11 @@ This marks the whole chat read on your other devices too. If the chat changed si
 To come back to a chat later, mark it unread, as you can from the chat list in WeChat:
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Right-click a conversation in the chat list — or select the **···** button on hover or touch — and choose **Mark as unread**. On a chat that already has an unread badge, the same menu offers **Mark as read**.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

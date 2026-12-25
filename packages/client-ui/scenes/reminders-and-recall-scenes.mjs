@@ -65,7 +65,7 @@ export const remindersAndRecallScenes = [
       const msg = page.locator(`article[data-message-id="${world.receiptMsgId}"]`);
       await msg.hover();
       await msg.locator("details.message-menu > summary").click();
-      await msg.getByRole("button", { name: "Remind me…" }).click();
+      await msg.getByRole("menuitem", { name: "Remind me…" }).click();
       const dialog = page.getByRole("dialog", { name: "Remind me" });
       await expect(dialog).toBeVisible();
       // Deterministic date & time inputs so screenshot baselines stay stable across days.
@@ -106,7 +106,7 @@ export const remindersAndRecallScenes = [
       const msg1 = page.locator(`article[data-message-id="${world.own1Id}"]`);
       await msg1.hover();
       await msg1.locator("details.message-menu > summary").click();
-      await msg1.getByRole("button", { name: "Select messages" }).click();
+      await msg1.getByRole("menuitem", { name: "Select messages" }).click();
       const row2 = page.locator(".message-select-row", { has: page.locator(`article[data-message-id="${world.own2Id}"]`) });
       await row2.getByRole("checkbox").click();
       const bar = page.getByRole("region", { name: "Message selection actions" });
@@ -188,7 +188,7 @@ export const remindersAndRecallScenes = [
       const msg1 = page.locator(`article[data-message-id="${world.own1Id}"]`);
       await msg1.hover();
       await msg1.locator("details.message-menu > summary").click();
-      await msg1.getByRole("button", { name: "Select messages" }).click();
+      await msg1.getByRole("menuitem", { name: "Select messages" }).click();
       const row2 = page.locator(".message-select-row", { has: page.locator(`article[data-message-id="${world.own2Id}"]`) });
       await row2.getByRole("checkbox").click();
       await page.getByRole("button", { name: "Recall (2)" }).click();

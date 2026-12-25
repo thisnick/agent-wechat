@@ -341,7 +341,9 @@ try {
   assert.equal(quotedReply.quote.embeddedText, quoteTarget.body);
   assert.equal(quotedReply.quote.senderId, quoteTarget.senderId);
   assert.equal(quotedReply.quote.direction, quoteTarget.direction);
-  assert.equal((await a.revealQuote(quotedReply, new AbortController().signal)).id, quoteTarget.id);
+  const revealedQuote = await a.revealQuote(quotedReply, new AbortController().signal);
+  assert.equal(revealedQuote.status, "found");
+  assert.equal(revealedQuote.message.id, quoteTarget.id);
   await a.send("Reply to the reply", quotedReply);
   await wait("nested reply references the immediate parent", () =>
     [a, b].every((session) =>

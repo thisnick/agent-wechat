@@ -6357,6 +6357,40 @@
         ],
         "type": "object"
       },
+      "MiniProgramCard": {
+        "description": "Read-only Mini Program card (`49/33` and `49/36`) page link metadata read from the\nsaved message. Populated only on single-message reads\n(`GET /v1/accounts/{account}/messages/{id}`), omitted on lists, search, chat previews,\nexports, events, quoted/combined cards, and recalled messages.",
+        "properties": {
+          "appId": {
+            "description": "Mini Program AppID from `<weappinfo><appid>`. Omitted when absent or invalid.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appUsername": {
+            "description": "Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Omitted when\nabsent or invalid.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasShareToken": {
+            "description": "Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token\nis never returned.",
+            "type": "boolean"
+          },
+          "pagePath": {
+            "description": "Mini Program page path including its query string as stored in\n`<weappinfo><pagepath>`. Omitted when absent, invalid, or over 8,192 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hasShareToken"
+        ],
+        "type": "object"
+      },
       "MiniProgramDomains": {
         "description": "Addresses a Mini Program may connect to, by use.",
         "properties": {
@@ -10804,6 +10838,17 @@
           "mentions": {
             "$ref": "#/components/schemas/NativeMentions",
             "description": "Which members the message mentions."
+          },
+          "miniProgram": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MiniProgramCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read-only Mini Program card (`49/33` and `49/36`) page link metadata. Populated only on\nsingle-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists,\nsearch, exports, events, quoted/combined cards, and other messages."
           },
           "quote": {
             "anyOf": [

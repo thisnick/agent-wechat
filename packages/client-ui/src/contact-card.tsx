@@ -261,33 +261,21 @@ export function ContactCard({
       )}
 
       <ContactMarksSection
+        connection={connection}
+        account={account}
+        friendId={friendId}
+        contactName={state.name}
         isFriend={!!friendId}
         isWeCom={state.wecomContact}
         removal={!!removal}
-        denied={editor.denied}
-        hasSnapshot={!!editor.snapshot}
-        hasPrivacy={!!editor.snapshot?.privacy || editor.privacyEdited}
         showPrivacy={showPrivacy}
-        loading={editor.loading}
-        waiting={editor.waiting}
-        readError={editor.readError}
-        locked={editor.locked}
         privacyLocked={friendId ? editor.locked : state.locked || state.permissionDenied}
-        remarkInput={editor.remarkInput}
-        remarkValue={editor.remarkValue}
-        remarkTooLong={editor.remarkTooLong}
-        remarkDetail={editor.detail("remark")}
-        remarkStatus={statusFor("remark")}
-        onRemarkChange={editor.setRemark}
-        onRemarkBlur={editor.leaveRemark}
+        editor={editor}
+        changed={changed}
         privacy={state.privacy}
         privacyStatus={friendId ? statusFor("privacy") : null}
-        privacyDetail={editor.detail("privacy")}
         onPrivacyChange={friendId ? editor.setPrivacy : state.setInitialPrivacy}
-        blocked={editor.blocked}
         blockStatus={statusFor("block")}
-        blockDetail={editor.detail("block")}
-        onBlockChange={editor.setBlocked}
       />
 
       {request && request.history.length > 0 && (
