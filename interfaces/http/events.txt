@@ -105,7 +105,7 @@ event message.recalled.removed | boolean | True when the message's row was delet
 event message.recalled.serverId | string, required | WeChat's ID of the recalled message, as a string.
 event message.recalled.threadId | string, required | ID of the chat.
 event message.updated | consumer, data MessageUpdatedEvent | A saved message changed after it was announced. `change` says why when the daemon knows.
-event message.updated.change | string, values file_upload_completed|file_upload_removed|payment_status_changed|voice_note_finished|chat_history_expanded | Why the message changed, when the daemon reports it. Omitted otherwise; read the message again to see what changed.
+event message.updated.change | string, values file_upload_completed|file_upload_removed|payment_status_changed|voice_note_finished|chat_history_expanded|security_checked | Why the message changed, when the daemon reports it. Omitted otherwise; read the message again to see what changed.
 event message.updated.direction | string, required, values incoming|outgoing | Whether the message was received or sent.
 event message.updated.messageId | string, required | ID of the message.
 event message.updated.origin | string, required | How the change arrived, such as `live` or `catchup`.
@@ -189,6 +189,7 @@ event send.updated<NativeSendIntent>.errorCode | string, required, nullable | Wh
 event send.updated<NativeSendIntent>.id | string, required | ID of the send.
 event send.updated<NativeSendIntent>.localMessageId | string | ID of the saved message that represents this send, once it appears in the profile. Omitted until then.
 event send.updated<NativeSendIntent>.serverId | string, required, nullable | WeChat's ID of the message once it was accepted, as a string. Null until then.
+event send.updated<NativeSendIntent>.serviceCode | integer, format int32 | WeChat's own result code when it refused the send (`service_rejected`), such as -24. Omitted otherwise.
 event send.updated<NativeSendIntent>.state | string, required | `queued`, `submitting`, `accepted`, `failed`, `needs_review` or `cancelled`.
 event sticker-collections.changed | consumer, data StickerCollectionsChangedEvent | The saved stickers or the added sticker packs changed.
 event sticker-collections.changed.collectionId | string, required, values saved|packs | Which collection changed.

@@ -16,6 +16,8 @@ mod chatroom_deletion;
 mod media_groups;
 #[path = "message_commit.rs"]
 mod message_commit;
+#[path = "sync_message_security.rs"]
+mod message_security;
 #[path = "sync_own_profile.rs"]
 mod own_profile;
 #[path = "sync_upload_notices.rs"]
@@ -214,12 +216,20 @@ impl Core {
                 crate::payments::PaymentOutcome::Unsupported => {}
             }
         }
-        if let Some(notice) = crate::group_pin_notices::incoming(&message) {
-            // WeChat doesn't say which pin changed, so the group's pins are
-            // fetched again.
+        if let Some(control) = message_security::incoming(&message) {
+            self.apply_message_security(step, &message, &control, &state.own_username)?;
+            return Ok(None);
+        }
+        let pin_notice = crate::group_pin_notices::incoming(&message);
+        let pinned = pin_notice.is_some();
+        if let Some(notice) = pin_notice.or_else(|| crate::template_notices::incoming(&message)) {
             self.retain_control_raw(account, command, receipt)?;
-            self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
-            if self.pin_notice_already_saved(account, &message, receipt)? {
+            if pinned {
+                // WeChat doesn't say which pin changed, so the group's pins
+                // are fetched again.
+                self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
+            }
+            if self.notice_already_saved(account, &message, receipt)? {
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(None);
             }
@@ -227,7 +237,7 @@ impl Core {
             // identity. One without an identity can't be saved, so it is
             // skipped below like an unsupported control.
             if message.server_message_id.is_some() && message.server_sequence.is_some() {
-                message.message_type = crate::group_pin_notices::STORED_TYPE;
+                message.message_type = crate::system_notices::STORED_TYPE;
                 message.content = notice.into_bytes();
             }
         }
@@ -700,6 +710,7 @@ impl Core {
         if let Some(marker) = recall.as_ref() {
             return self.commit_recalled_message(step, target, &message, marker, &row);
         }
+        self.apply_waiting_security(account, &message.peer, sid, &row.source, receipt)?;
         self.settle_message(step, target, incoming, row, summary, download_media)
     }
 
@@ -1142,7 +1153,7 @@ impl Core {
                 summary,
                 outgoing: message.outgoing,
                 unread: origin != "profile_import"
-                    && !crate::group_pin_notices::is_stored_notice(message.message_type, body),
+                    && !crate::system_notices::is_stored_notice(message.message_type, body),
                 sender: Some(sender.to_owned()),
                 sender_display: None,
                 created_by_this_intent: created_by_intent,

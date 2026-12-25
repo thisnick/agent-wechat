@@ -163,6 +163,8 @@ pub use sticker_types::*;
 mod message_sessions;
 mod recall_evidence;
 mod recalls;
+mod system_notices;
+mod template_notices;
 mod thread_summaries;
 mod thread_unread;
 pub use thread_unread::{ThreadUnreadMark, ThreadUnreadSyncState};

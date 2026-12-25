@@ -46,6 +46,13 @@ pub struct NativeMessage {
     /// WeChat's own ID for the message, as a string because it can exceed the largest whole number
     /// JavaScript holds exactly. Null when the saved message has none.
     pub server_id: Option<String>,
+    /// The number WeChat gave a received message in this account's sync. Numbers grow across all
+    /// of the account's chats, not within one. A skipped number can be a missed message, but also
+    /// a message this account sent or a control that isn't shown as a message. Omitted for
+    /// messages sent from here and when the saved message has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub server_sequence: Option<u32>,
     /// ID of the sender. Null for system notices and when the sender cannot be determined.
     pub sender_id: Option<String>,
     /// WeChat's numeric message type, such as 1 text, 3 image, 34 voice, 43 video, 47 sticker, 48
@@ -93,6 +100,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub translation: Option<wechat_core::MessageTranslation>,
+    /// The result of WeChat's safety check of the message, such as a shared link that WeChat wants
+    /// shown folded. It can arrive after the message. Omitted when WeChat sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub security: Option<wechat_core::MessageSecurityCheck>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -655,6 +667,11 @@ pub struct NativeSendIntent {
     pub server_id: Option<String>,
     /// Why the send failed or needs review. Null otherwise.
     pub error_code: Option<String>,
+    /// WeChat's own result code when it refused the send (`service_rejected`), such as -24.
+    /// Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service_code: Option<i32>,
     /// ID of the saved message that represents this send, once it appears in the profile. Omitted
     /// until then.
     #[serde(default)]
@@ -1098,6 +1115,7 @@ pub fn typescript() -> String {
         wechat_core::MessageTranslationRequest::decl(),
         wechat_core::MessageTranslation::decl(),
         wechat_core::MessageTranslationRemoval::decl(),
+        wechat_core::MessageSecurityCheck::decl(),
         wechat_core::TranscriptStatus::decl(),
         wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),

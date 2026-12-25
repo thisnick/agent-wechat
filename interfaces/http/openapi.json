@@ -5573,6 +5573,46 @@
         ],
         "type": "object"
       },
+      "MessageSecurityCheck": {
+        "description": "The result of WeChat's safety check of a message. The numbers are WeChat's own: 0 means no\nrestriction, and other values are passed on as they came.",
+        "properties": {
+          "blockRange": {
+            "description": "WeChat's `block-range` value. Omitted when WeChat sent none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "foldReduce": {
+            "description": "WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded.\nOmitted when WeChat sent none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "riskFileFlag": {
+            "description": "WeChat's `risk-file-flag` value, set for a file it considers risky. Omitted when WeChat\nsent none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "riskWarningUrl": {
+            "description": "Page with WeChat's warning about the message. Omitted when there is none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MessageSummary": {
         "description": "Structured read-only summary for a rich message type.",
         "oneOf": [
@@ -10698,6 +10738,17 @@
             ],
             "description": "Recall details. Present only when the message was recalled, in which case `body` is\n`[Message recalled]`."
           },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSecurityCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The result of WeChat's safety check of the message, such as a shared link that WeChat wants\nshown folded. It can arrive after the message. Omitted when WeChat sent none."
+          },
           "senderId": {
             "description": "ID of the sender. Null for system notices and when the sender cannot be determined.",
             "type": [
@@ -10709,6 +10760,15 @@
             "description": "WeChat's own ID for the message, as a string because it can exceed the largest whole number\nJavaScript holds exactly. Null when the saved message has none.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "serverSequence": {
+            "description": "The number WeChat gave a received message in this account's sync. Numbers grow across all\nof the account's chats, not within one. A skipped number can be a missed message, but also\na message this account sent or a control that isn't shown as a message. Omitted for\nmessages sent from here and when the saved message has none.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -11218,6 +11278,14 @@
             "description": "WeChat's ID of the message once it was accepted, as a string. Null until then.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "serviceCode": {
+            "description": "WeChat's own result code when it refused the send (`service_rejected`), such as -24.\nOmitted otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
               "null"
             ]
           },

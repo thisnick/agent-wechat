@@ -190,6 +190,8 @@ async fn a_refused_pin_fails_and_a_bad_one_is_never_queued() {
         .unwrap();
     let refused = settled(&store, &refused.id).await;
     assert_eq!(refused.state, "failed");
+    assert_eq!(refused.error_code.as_deref(), Some("service_rejected"));
+    assert_eq!(refused.service_code, Some(-1));
     assert!(refused.local_message_id.is_none());
     let to = |chat: &str| {
         let LocationSendRequest::Location {

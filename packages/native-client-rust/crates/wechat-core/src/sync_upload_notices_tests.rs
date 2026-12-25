@@ -188,6 +188,30 @@ fn the_file_replaces_its_notice_under_the_same_message_id() {
 }
 
 #[test]
+fn a_safety_check_that_arrives_before_the_file_is_saved_with_it() {
+    let (_directory, core) = fixture();
+    apply(&core, &notice(), "up:0");
+    let check = format!(
+        "<sysmsg type='secmsg'><secmsg><session>peer</session><newmsgid>{FILE_ID}</newmsgid>\
+         <sec_msg_node><risk-file-flag>4</risk-file-flag></sec_msg_node></secmsg></sysmsg>"
+    );
+    let check = add(
+        10002,
+        "peer",
+        "synthetic_self",
+        check.as_bytes(),
+        9003,
+        1008,
+    );
+    apply(&core, &check, "up:1");
+    apply(&core, &file(), "up:2");
+    let after = messages(&core, "peer");
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["appMessageType"], 6);
+    assert_eq!(after[0]["security"], json!({"riskFileFlag": 4}));
+}
+
+#[test]
 fn a_file_without_its_notice_is_saved_and_the_late_notice_is_dropped() {
     let (_directory, core) = fixture();
     apply(&core, &file(), "late:0");
