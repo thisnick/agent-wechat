@@ -41,7 +41,12 @@ pub(crate) fn write_with(
     directory: &Path,
     fill: impl FnOnce(&mut fs::File) -> Result<()>,
 ) -> Result<String> {
-    wechat_platform::private_dir(directory)?;
+    // Payloads are re-creatable and only this account reads them, so an
+    // existing directory the system left world-readable is tightened rather
+    // than refused. Refusing here surfaced as an instant HTTP 500 at offset 0
+    // of every multipart write until the tree was chmodded by hand. Security
+    // critical roots keep the strict `private_dir` behaviour.
+    wechat_platform::adopt_private_dir(directory)?;
     let stem = uuid::Uuid::new_v4().simple().to_string();
     let name = format!("{stem}{SUFFIX}");
     let temporary = directory.join(format!("{TEMPORARY}{stem}"));
