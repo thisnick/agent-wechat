@@ -44,7 +44,7 @@ impl ProfileReader {
         super::batch_lookup_tests::record_batch_query();
         let placeholders = vec!["?"; threads.len()].join(",");
         let mut statement = c.prepare(&format!(
-            "SELECT username,flag,local_type,delete_flag,is_in_chat_room FROM contact WHERE username IN ({placeholders})"
+            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,verify_flag FROM contact WHERE username IN ({placeholders})"
         ))?;
         let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
         let mut pinned = BTreeMap::new();
@@ -60,6 +60,7 @@ impl ProfileReader {
                 true
             } else {
                 ordinary_direct_chat(&name, &fields, flag)
+                    || followed_official_account_chat(&name, &fields, flag)
             };
             let value = (ordinary && contact_not_deleted(&fields))
                 .then(|| flag.map(|flag| flag & 0x800 != 0))
@@ -87,28 +88,28 @@ impl ProfileReader {
         super::batch_lookup_tests::record_batch_query();
         let placeholders = vec!["?"; threads.len()].join(",");
         let mut statement = c.prepare(&format!(
-            "SELECT username,flag,chat_room_notify,local_type,delete_flag FROM contact WHERE username IN ({placeholders})"
+            "SELECT username,flag,chat_room_notify,local_type,delete_flag,verify_flag FROM contact WHERE username IN ({placeholders})"
         ))?;
         let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
         let mut muted = BTreeMap::new();
         for row in rows {
             let fields = row?;
             let name = text(&fields, "username").ok_or(ProfileError::InvalidMetadata)?;
+            let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
             let value = if name.ends_with("@chatroom") {
                 match num(&fields, "chat_room_notify") {
                     Some(0) => Some(true),
                     Some(1) => Some(false),
                     _ => None,
                 }
-            } else if num(&fields, "local_type") == Some(1) && contact_not_deleted(&fields) {
-                num(&fields, "flag")
-                    .and_then(|flag| u32::try_from(flag).ok())
-                    .filter(|flag| flag & 1 != 0)
+            } else if (num(&fields, "local_type") == Some(1)
+                || followed_official_account_chat(&name, &fields, flag))
+                && contact_not_deleted(&fields)
+            {
+                flag.filter(|flag| flag & 1 != 0)
                     .map(|flag| flag & 0x200 != 0)
             } else if openim_chat(&name, &fields) {
-                num(&fields, "flag")
-                    .and_then(|flag| u32::try_from(flag).ok())
-                    .map(|flag| flag & 0x200 != 0)
+                flag.map(|flag| flag & 0x200 != 0)
             } else {
                 None
             };
@@ -137,7 +138,7 @@ impl ProfileReader {
         let c = self.snapshot.open(self.role("contact.db", "contacts")?)?;
         let placeholders = vec!["?"; threads.len()].join(",");
         let mut statement = c.prepare(&format!(
-            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer FROM contact WHERE username IN ({placeholders})"
+            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,verify_flag,extra_buffer FROM contact WHERE username IN ({placeholders})"
         ))?;
         let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
         let mut folded = BTreeMap::new();
@@ -301,11 +302,32 @@ pub(crate) fn row_folded(name: &str, fields: &RawFields) -> Option<bool> {
             .flatten()
     } else if openim_chat(name, fields) {
         ext_varint(fields, OPENIM_EXT_FLAG_FIELD, false).map(|ext| ext & 0x80 != 0)
+    } else if num(fields, "verify_flag")
+        .and_then(|v| u32::try_from(v).ok())
+        .is_some_and(|v| v & 8 != 0)
+    {
+        None
     } else if ordinary_direct_chat(name, fields, flag) {
         ext_varint(fields, DIRECT_EXT_FLAG_FIELD, true).map(|ext| ext & 0x80 != 0)
     } else {
         None
     }
+}
+
+/// A followed Official Account (`verify_flag & 8 != 0`, `flag & 1 != 0`,
+/// no `@` domain suffix). Supports pin (`0x800`), mute (`0x200`) and star
+/// (`0x40`), but not folding.
+pub(crate) fn followed_official_account_chat(
+    name: &str,
+    fields: &RawFields,
+    flag: Option<u32>,
+) -> bool {
+    !name.contains('@')
+        && matches!(num(fields, "local_type"), None | Some(0..=4))
+        && num(fields, "verify_flag")
+            .and_then(|v| u32::try_from(v).ok())
+            .is_some_and(|v| v & 8 != 0)
+        && flag.is_some_and(|flag| flag & 1 != 0)
 }
 
 /// An ordinary direct chat: a saved contact (`local_type` 1, flag bit 0x1)

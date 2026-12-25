@@ -1,4 +1,5 @@
 import type {
+  FollowOfficialAccountRequest,
   MessageArticle,
   MessageTranscript,
   MiniProgram,
@@ -28,6 +29,17 @@ import type {
   MessageReminderRequest,
   MessageTranslation,
   MessageTranslationRemoval,
+  OfficialAccount,
+  OfficialAccountFeed,
+  OfficialAccountFeedQuery,
+  OfficialAccountList,
+  OfficialAccountMenu,
+  OfficialAccountMenuClickRequest,
+  OfficialAccountNotices,
+  OfficialAccountSearchRequest,
+  OfficialAccountSearchResult,
+  OfficialAccountStarRequest,
+  OfficialAccountsQuery,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
@@ -182,14 +194,103 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Read the Official Account article a saved message links to, as Markdown and optional structured
-   * `media` metadata. The daemon fetches the page with the account's web session and stores nothing.
-   * A message without an `mp.weixin.qq.com` link fails with `article_link_required`; a page that
-   * cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200 HTTP
-   * responses, `upstreamStatus`),
-   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
+   * `media` metadata. Pass `{ item }` (zero-based, default `0`) to read a secondary article from a
+   * multi-article Official Account push. The daemon fetches the page with the account's web session
+   * and stores nothing. A message without an `mp.weixin.qq.com` link fails with
+   * `article_link_required`; an out-of-range `item` fails with `article_item_not_found`; a page
+   * that cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200
+   * HTTP responses, `upstreamStatus`), or with `article_blocked` when WeChat shows its blocked-page
+   * notice instead.
    */
-  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
-    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
+  messageArticle(accountId: string, messageId: string, options?: AbortSignal | { item?: number; signal?: AbortSignal }): Promise<MessageArticle> {
+    const opts = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+    if (opts.item !== undefined && (!Number.isInteger(opts.item) || opts.item < 0 || opts.item > 0xffffffff)) {
+      throw new Error("Invalid article item index");
+    }
+    const query = opts.item !== undefined ? `?item=${opts.item}` : "";
+    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article${query}`, opts.signal);
+  }
+  /** List followed Official Accounts from the saved profile, with optional kind, star and search filters. */
+  officialAccounts(accountId: string, query: OfficialAccountsQuery = {}, signal?: AbortSignal): Promise<OfficialAccountList> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Show one followed Official Account's profile, flags and menu summary from the saved profile. */
+  officialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}`, { signal });
+  }
+  /** Fetch the latest public attributes and menu metadata for one Official Account from WeChat and update the saved profile. */
+  refreshOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/refresh`, { method: "POST", signal });
+  }
+  /** Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes. */
+  officialAccountsFeed(accountId: string, query: OfficialAccountFeedQuery = {}, signal?: AbortSignal): Promise<OfficialAccountFeed> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/feed${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Look up one Official Account by exact public WeChat ID or alias and return a session-bound follow handle. */
+  searchOfficialAccounts(accountId: string, query: string, signal?: AbortSignal): Promise<OfficialAccountSearchResult> {
+    const body: OfficialAccountSearchRequest = { query };
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/search`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal,
+    });
+  }
+  /**
+   * Follow an Official Account using either an opaque search `targetRef` or a direct Official Account username (`gh_…`).
+   * Requires a stable `idempotencyKey`; poll the returned operation until it completes.
+   */
+  followOfficialAccount(accountId: string, input: FollowOfficialAccountRequest, idempotencyKey: string, signal?: AbortSignal): Promise<NativeOperation> {
+    if (!/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("Invalid Official Account follow idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Unfollow a saved Official Account while retaining its local chat history. Poll the returned operation. */
+  unfollowOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}`, {
+      method: "DELETE",
+      signal,
+    });
+  }
+  /** Star or unstar a followed Official Account. Repeating the request leaves the same state. Poll the returned operation. */
+  setOfficialAccountStarred(accountId: string, officialAccountId: string, starred: boolean, signal?: AbortSignal): Promise<NativeOperation> {
+    const body: OfficialAccountStarRequest = { starred };
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/star`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      signal,
+    });
+  }
+  /** Read the parsed custom menu tree for one saved Official Account from the profile. */
+  officialAccountMenu(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccountMenu> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/menu`, { signal });
+  }
+  /** Trigger one custom menu click button on a followed Official Account. Requires an idempotency key; poll the returned operation. */
+  clickOfficialAccountMenu(
+    accountId: string,
+    officialAccountId: string,
+    input: OfficialAccountMenuClickRequest,
+    idempotencyKey: string,
+    signal?: AbortSignal,
+  ): Promise<NativeOperation> {
+    if (!/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("Invalid Official Account menu click idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/menu-clicks`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Read live subscribe-message notification settings for one saved Official Account (read-only). */
+  officialAccountNotices(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccountNotices> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/notices`, { signal });
   }
   /**
    * Read the Official Account article a saved link favorite points to, as Markdown and optional

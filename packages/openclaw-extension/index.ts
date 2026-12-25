@@ -15,6 +15,7 @@ import { registerNativeRecallTools } from "./src/native-recall-tools.js";
 import { registerNativeStickerTools } from "./src/native-sticker-tool.js";
 import { registerNativeContactTools } from "./src/native-contact-tool.js";
 import { registerNativeTextStatusTool } from "./src/native-text-status-tool.js";
+import { registerNativeOfficialAccountsTools } from "./src/native-official-accounts-tool.js";
 import { registerNativeGroupTools } from "./src/native-group-tool.js";
 import { registerNativeLoginTool } from "./src/native-login.js";
 import { NativeCallService } from "./src/calls-service.js";
@@ -49,6 +50,7 @@ const plugin: {
     registerNativeGroupTools(api);
     registerNativeContactTools(api);
     registerNativeTextStatusTool(api);
+    registerNativeOfficialAccountsTools(api);
     registerNativeStickerTools(api);
     registerNativeLoginTool(api);
     let calls: NativeCallService | undefined;

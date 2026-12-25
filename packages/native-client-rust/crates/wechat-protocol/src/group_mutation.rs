@@ -336,7 +336,7 @@ pub fn contact_notification_request(record: &ContactRecord, muted: bool) -> Resu
 /// 0x800, and sends ModContact through oplog2. The secondary mask is a uint64.
 /// A folded group is removed from its message box in a preceding oplog74 step.
 pub fn contact_pinning_requests(record: &ContactRecord, pinned: bool) -> Result<Vec<GroupRpc>> {
-    let words = thread_fold::FlagWords::read(record)?;
+    let words = thread_fold::FlagWords::read(record, false)?;
     let folded = words.folded();
     let mut new_flag = (words.flag & !0x800) | if pinned { 0x800 } else { 0 };
     if pinned && folded {
