@@ -961,7 +961,18 @@
     "invalidTokenAccounts": "Choose at least one account or select all accounts.",
     "invalidTokenScopes": "Choose at least one valid permission scope.",
     "invalidTokenExpiry": "Choose an expiration date in the future.",
-    "tokenLimitReached": "This hub has reached its active access key limit. Revoke an unused key and try again."
+    "tokenLimitReached": "This hub has reached its active access key limit. Revoke an unused key and try again.",
+    "invalidTranslationLanguage": "WeChat doesn’t support translating to that language.",
+    "translationNotNeeded": "This message is already in that language.",
+    "voiceTranscriptRequired": "Convert this voice note to text before translating.",
+    "translationTextRequired": "This message has no text to translate.",
+    "translationTextTooLong": "This message is too long to translate.",
+    "translationFailed": "Couldn’t translate this message.",
+    "voiceMessageRequired": "Only voice notes can be converted to text.",
+    "voiceAudioUnavailable": "Couldn’t load the audio for this voice note.",
+    "mediaEncoderUnavailable": "Voice conversion isn’t available on this hub right now.",
+    "voiceTranscriptionFailed": "Couldn’t transcribe this voice note.",
+    "voiceTranscriptionTimeout": "Voice transcription timed out. Try again."
   },
   "accessKeys": {
     "title": "Access keys on {{hub}}",
@@ -2470,5 +2481,34 @@
     "wechatIdBadge": "ID: {{id}}",
     "wechatIdMobileOnly": "Changeable in mobile WeChat only.",
     "zoom": "Zoom"
+  },
+  "voiceTranscript": {
+    "convertToText": "Convert voice note to text",
+    "converting": "Converting voice note to text…",
+    "copied": "Copied",
+    "copy": "Copy",
+    "copyFailed": "Couldn’t copy",
+    "hide": "Hide",
+    "noSpeech": "No speech recognized in this voice note.",
+    "retry": "Retry",
+    "showText": "Show text",
+    "text": "Text",
+    "transcribed": "Transcribed",
+    "tryAgain": "Try again"
+  },
+  "messageTranslation": {
+    "alreadyInLanguage": "Already in {{language}}.",
+    "changeLanguage": "Translation language: {{language}}",
+    "clear": "Clear",
+    "clearing": "Clearing…",
+    "dismiss": "Dismiss",
+    "languages": "Translation languages",
+    "retry": "Retry",
+    "transcribeAndTranslate": "Transcribe & translate",
+    "translate": "Translate",
+    "translateTo": "Translate to {{language}}",
+    "translated": "Translated",
+    "translatingTo": "Translating to {{language}}…",
+    "voiceNeedsTranscript": "Convert this voice note to text before translating."
   }
 }

@@ -958,6 +958,37 @@ export class HubSession {
     if (this.value.account !== account) return;
     await this.canonical(account, messageId, this.generation);
   }
+  /** Apply a confirmed local field update (such as a saved transcript or translation) to a message in memory and cache. */
+  patchMessage(account: string, messageId: string, patch: (message: NativeMessage) => NativeMessage): void {
+    const updateList = (items: NativeMessage[]) => {
+      let changed = false;
+      const next = items.map((item) => {
+        if (item.accountId !== account || item.id !== messageId) return item;
+        changed = true;
+        return patch(item);
+      });
+      return changed ? next : null;
+    };
+    let patchedSelected = false;
+    if (this.value.account === account) {
+      const next = updateList(this.value.messages);
+      if (next) {
+        patchedSelected = true;
+        this.publish({ messages: next });
+        this.remember();
+      }
+    }
+    let patchedBackground = false;
+    for (const [thread, history] of this.histories.export(account)) {
+      if (patchedSelected && thread === this.value.selected) continue;
+      const next = updateList(history.messages);
+      if (next) {
+        this.histories.set(account, thread, { ...history, messages: next });
+        patchedBackground = true;
+      }
+    }
+    if (patchedBackground && this.value.account === account) this.persist();
+  }
   /**
    * Loads a message sent from here, so its pending copy can go. Rejects while the
    * hub can't return it, or the conversation's history is still loading.

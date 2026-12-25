@@ -697,6 +697,49 @@ impl Upstream for SimulatorUpstream {
         self.validate_state(state)?;
         crate::miniprogram_fixture::package_link(app_id, version, md5)
     }
+    fn translate_texts(
+        &self,
+        state: &mut AccountState,
+        items: &[wechat_protocol::msg_translate::TranslateTextInput],
+        target_lang: &str,
+    ) -> Result<wechat_protocol::msg_translate::TranslateReply> {
+        self.validate_state(state)?;
+        crate::message_reading_fixture::translate_texts(items, target_lang)
+    }
+    fn detect_text_language(
+        &self,
+        state: &mut AccountState,
+        text: &str,
+    ) -> Result<wechat_protocol::msg_translate::TextLangDetectReply> {
+        self.validate_state(state)?;
+        crate::message_reading_fixture::detect_text_language(text)
+    }
+    fn check_voice_trans(
+        &self,
+        state: &mut AccountState,
+        input: &wechat_protocol::voice_trans::VoiceTransInput,
+    ) -> Result<wechat_protocol::voice_trans::CheckVoiceReply> {
+        self.validate_state(state)?;
+        crate::message_reading_fixture::check_voice_trans(input)
+    }
+    fn upload_voice_for_trans(
+        &self,
+        state: &mut AccountState,
+        input: &wechat_protocol::voice_trans::VoiceTransInput,
+        start: u32,
+        len: u32,
+    ) -> Result<wechat_protocol::voice_trans::UploadVoiceTransReply> {
+        self.validate_state(state)?;
+        crate::message_reading_fixture::upload_voice_for_trans(input, start, len)
+    }
+    fn get_voice_trans_result(
+        &self,
+        state: &mut AccountState,
+        voice_id: &str,
+    ) -> Result<wechat_protocol::voice_trans::VoiceTransResult> {
+        self.validate_state(state)?;
+        crate::message_reading_fixture::get_voice_trans_result(voice_id)
+    }
     /// Only the synthetic article pages and Mini Program package are served: no request
     /// leaves the process.
     fn public_media_http(&self) -> Option<Arc<dyn wechat_protocol::transport::HttpTransport>> {

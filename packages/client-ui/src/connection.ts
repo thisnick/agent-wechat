@@ -19,6 +19,7 @@ import { FavoriteMediaStore } from "./favorites/favorite-media-store.ts";
 import { OwnCoverCache } from "./me/own-cover-cache.ts";
 import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
+import { MessageReadingStore } from "./message-reading.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
@@ -60,6 +61,7 @@ export type Connection = {
   favoriteMedia: FavoriteMediaStore;
   momentMedia: MomentMediaCache;
   ownCover: OwnCoverCache;
+  messageReading: MessageReadingStore;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
   clearLogout: (account: string) => void;
@@ -197,12 +199,25 @@ export async function connect(
   const favoriteMedia = new FavoriteMediaStore(client);
   const momentMedia = new MomentMediaCache(client);
   const ownCover = new OwnCoverCache(client, { persistent });
+  const messageReading = new MessageReadingStore(client, {
+    onTranscript(account, messageId, transcript) {
+      session.patchMessage(account, messageId, (message) => ({ ...message, transcript }));
+    },
+    onTranslation(account, messageId, translation) {
+      session.patchMessage(account, messageId, (message) => {
+        if (translation) return { ...message, translation };
+        const { translation: _removed, ...rest } = message;
+        return rest;
+      });
+    },
+  });
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
     favoriteMedia.clear(account);
     momentMedia.clear(account);
     ownCover.clear(account);
+    messageReading.clearAccount(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
   });
@@ -214,6 +229,7 @@ export async function connect(
   });
   const stopMediaInvalidation = session.onMediaInvalidated((account, messageId) => {
     incomingMedia.invalidateMessage(account, messageId);
+    messageReading.invalidateMessage(account, messageId);
     invalidateCardAvatar(client, account, messageId);
   });
   const stopOwnProfileAvatar = session.onEvent((event, account) => {
@@ -224,6 +240,7 @@ export async function connect(
     }
   });
   const stopOwnProfileAvatarGap = session.onEventGap((account) => {
+    messageReading.clearAccount(account);
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername) void avatars.revalidateOwn(account, ownUsername).catch(() => {});
   });
@@ -238,6 +255,7 @@ export async function connect(
     favoriteMedia.clear(account);
     momentMedia.clear(account);
     ownCover.clear(account);
+    messageReading.clearAccount(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
     media.get(account)?.close();
@@ -319,6 +337,7 @@ export async function connect(
       favoriteMedia.clear(account);
       momentMedia.clear(account);
       ownCover.clear(account);
+      messageReading.clearAccount(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
       await session.clearLocalCache(account);
@@ -356,6 +375,7 @@ export async function connect(
       favoriteMedia.close();
       momentMedia.close();
       ownCover.close();
+      messageReading.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
       for (const mute of mutes.values()) mute.close();
@@ -389,6 +409,7 @@ export async function connect(
     favoriteMedia,
     momentMedia,
     ownCover,
+    messageReading,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);
