@@ -94,6 +94,21 @@ export function readableProfileError(error: unknown): string {
   return readableError(error);
 }
 
+/** Generates a fresh idempotency key for a new personal text-status publish attempt. */
+export function freshStatusKey(): string {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `status-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Builds a typed `TextStatusVisibility` payload from picker state. */
+export function buildStatusVisibility(kind: TextStatusVisibility["kind"], users: string[], labelIds: number[]): TextStatusVisibility {
+  if (kind === "everyone") return { kind: "everyone" };
+  if (kind === "only_me") return { kind: "only_me" };
+  if (kind === "visible_to") return { kind: "visible_to", users, labelIds };
+  return { kind: "hidden_from", users, labelIds };
+}
+
 /** Human-readable audience summary for a 24-hour personal status. */
 export function describeStatusVisibility(
   visibility: TextStatusVisibility,

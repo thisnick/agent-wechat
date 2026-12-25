@@ -12,6 +12,8 @@ export function isUncertainStatusPublishError(cause: unknown): boolean {
   return true;
 }
 
+export type OwnStatusRefreshResult = { ok: true; status: OwnTextStatus | null } | { ok: false; error: string };
+
 export type OwnStatusHandle = {
   status: OwnTextStatus | null;
   loading: boolean;
@@ -19,7 +21,7 @@ export type OwnStatusHandle = {
   saving: boolean;
   clearing: boolean;
   error: string;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<OwnStatusRefreshResult>;
   setStatus: (input: SetOwnTextStatusInput, idempotencyKey: string) => Promise<OwnTextStatus>;
   clearStatus: () => Promise<void>;
 };
@@ -42,9 +44,9 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
   const requestIdRef = useRef(0);
 
   const load = useCallback(
-    async (isRefresh: boolean) => {
+    async (isRefresh: boolean): Promise<OwnStatusRefreshResult> => {
       const target = activeAccountRef.current;
-      if (!target) return;
+      if (!target) return { ok: false, error: "" };
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -59,11 +61,18 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
       setError("");
       try {
         const view = await connection.session.client.ownTextStatus(target, controller.signal);
-        if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== target || reqId !== requestIdRef.current) return;
+        if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== target || reqId !== requestIdRef.current) {
+          return { ok: false, error: "" };
+        }
         setStatusState(view.status);
+        return { ok: true, status: view.status };
       } catch (cause) {
-        if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== target || reqId !== requestIdRef.current) return;
-        setError(readableProfileError(cause));
+        if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== target || reqId !== requestIdRef.current) {
+          return { ok: false, error: "" };
+        }
+        const message = readableProfileError(cause);
+        setError(message);
+        return { ok: false, error: message };
       } finally {
         if (mountedRef.current && activeAccountRef.current === target && reqId === requestIdRef.current) {
           setLoading(false);
@@ -101,9 +110,7 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
     [],
   );
 
-  const refresh = useCallback(async () => {
-    await load(true);
-  }, [load]);
+  const refresh = useCallback(async (): Promise<OwnStatusRefreshResult> => load(true), [load]);
 
   const setStatus = useCallback(
     async (input: SetOwnTextStatusInput, idempotencyKey: string): Promise<OwnTextStatus> => {

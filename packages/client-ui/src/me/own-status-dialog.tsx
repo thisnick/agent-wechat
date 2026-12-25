@@ -1,11 +1,4 @@
-import type {
-  NativeContact,
-  NativeContactLabel,
-  OwnTextStatus,
-  SetOwnTextStatusInput,
-  TextStatusIconCatalog,
-  TextStatusVisibility,
-} from "@agent-wechat/shared";
+import type { NativeContact, NativeContactLabel, OwnTextStatus, SetOwnTextStatusInput, TextStatusIconCatalog } from "@agent-wechat/shared";
 import { AlertCircle, EyeOff, Globe, Lock, Trash2, Users } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
@@ -17,29 +10,18 @@ import { Dialog } from "../primitives/dialog.tsx";
 import { ModalHeader } from "../primitives/modal-header.tsx";
 import { Spinner } from "../primitives/spinner.tsx";
 import {
+  buildStatusVisibility,
   CUSTOM_STATUS_ICON_ID,
   describeStatusVisibility,
+  freshStatusKey,
   halfWidthUnits,
   MAX_STATUS_CUSTOM_LABEL_UNITS,
   MAX_STATUS_TEXT_UNITS,
   readableProfileError,
 } from "./profile-helpers.ts";
 import { StatusIconGlyph } from "./status-icon-glyph.tsx";
-import { isUncertainStatusPublishError } from "./use-own-status.ts";
+import { isUncertainStatusPublishError, type OwnStatusRefreshResult } from "./use-own-status.ts";
 import "./own-status-dialog.css";
-
-function freshKey(): string {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `status-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function buildVisibility(kind: MomentVisibilityKind, users: string[], labelIds: number[]): TextStatusVisibility {
-  if (kind === "everyone") return { kind: "everyone" };
-  if (kind === "only_me") return { kind: "only_me" };
-  if (kind === "visible_to") return { kind: "visible_to", users, labelIds };
-  return { kind: "hidden_from", users, labelIds };
-}
 
 /**
  * Dialog for setting, updating, or clearing the account's 24-hour personal status.
@@ -65,7 +47,7 @@ export function OwnStatusDialog({
   labels: readonly NativeContactLabel[];
   onSave: (input: SetOwnTextStatusInput, idempotencyKey: string) => Promise<OwnTextStatus>;
   onClear: () => Promise<void>;
-  onRefresh?: () => Promise<void>;
+  onRefresh?: () => Promise<OwnStatusRefreshResult>;
   onClose: () => void;
 }) {
   const titleId = useId();
@@ -91,8 +73,9 @@ export function OwnStatusDialog({
   const [clearing, setClearing] = useState(false);
   const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [publishUncertain, setPublishUncertain] = useState(false);
+  const [liveNotice, setLiveNotice] = useState("");
   const [error, setError] = useState("");
-  const keyRef = useRef<string>(freshKey());
+  const keyRef = useRef<string>(freshStatusKey());
   const iconsAbortRef = useRef<AbortController | null>(null);
 
   const selectableFriends = useMemo(() => contacts.filter((contact) => isSavedGroupContact(contact, ownUsername)), [contacts, ownUsername]);
@@ -129,8 +112,9 @@ export function OwnStatusDialog({
   }, [loadIcons]);
 
   function markDraftChanged() {
-    keyRef.current = freshKey();
+    keyRef.current = freshStatusKey();
     setError("");
+    setLiveNotice("");
     setPublishUncertain(false);
   }
 
@@ -140,7 +124,7 @@ export function OwnStatusDialog({
   const customTrimmed = customLabel.trim();
   const customUnits = halfWidthUnits(customTrimmed);
   const customInvalid = isCustomIcon && (!customTrimmed || customUnits > MAX_STATUS_CUSTOM_LABEL_UNITS);
-  const visibility = visibilityKind ? buildVisibility(visibilityKind, visibilityUsers, visibilityLabels) : null;
+  const visibility = visibilityKind ? buildStatusVisibility(visibilityKind, visibilityUsers, visibilityLabels) : null;
   const needsAudience =
     visibilityKind === null ||
     ((visibilityKind === "visible_to" || visibilityKind === "hidden_from") && visibilityUsers.length === 0 && visibilityLabels.length === 0);
@@ -154,6 +138,7 @@ export function OwnStatusDialog({
     setPickerOpen(false);
     setSubmitting(true);
     setError("");
+    setLiveNotice("");
     setPublishUncertain(false);
     const payload: SetOwnTextStatusInput = {
       iconId,
@@ -176,7 +161,23 @@ export function OwnStatusDialog({
     if (!onRefresh || busy) return;
     setRefreshingStatus(true);
     try {
-      await onRefresh();
+      const result = await onRefresh();
+      if (result.ok) {
+        keyRef.current = freshStatusKey();
+        setError("");
+        setPublishUncertain(false);
+        setLiveNotice(
+          result.status
+            ? t("me.statusRefreshedActive", {
+                icon: result.status.iconLabel || result.status.iconId,
+                audience: describeStatusVisibility(result.status.visibility, selectableFriends, labels),
+              })
+            : t("me.statusRefreshedNone"),
+        );
+      } else if (result.error) {
+        setLiveNotice("");
+        setError(result.error);
+      }
     } finally {
       setRefreshingStatus(false);
     }
@@ -186,6 +187,7 @@ export function OwnStatusDialog({
     setPickerOpen(false);
     setClearing(true);
     setError("");
+    setLiveNotice("");
     setPublishUncertain(false);
     try {
       await onClear();
@@ -344,6 +346,12 @@ export function OwnStatusDialog({
             </span>
           </div>
         </div>
+
+        {liveNotice && (
+          <div className="own-status-audience-preview" role="status">
+            <span>{liveNotice}</span>
+          </div>
+        )}
 
         {error && (
           <div className="own-status-error" role="alert">

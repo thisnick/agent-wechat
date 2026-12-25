@@ -291,3 +291,42 @@ test("uncertain or timed-out publish re-reads live status while explicit refusal
   assert.equal(isUncertainStatusPublishError(new NativeApiError(503, "upstream_unavailable", "offline")), false);
   assert.equal(isUncertainStatusPublishError(new NativeApiError(400, "invalid_text_status", "invalid")), false);
 });
+
+test("refresh reports success with live status or failure with readable error", async (t) => {
+  const active = makeStatus({ statusId: "v2_live", iconLabel: "Coffee", visibility: { kind: "only_me" } });
+  let mode = "none";
+
+  const client = {
+    async ownTextStatus() {
+      if (mode === "none") return { accountId: "acct-1", status: null };
+      if (mode === "active") return { accountId: "acct-1", status: active };
+      throw new NativeApiError(503, "upstream_unavailable", "upstream_unavailable");
+    },
+    async setOwnTextStatus() {
+      return active;
+    },
+    async clearOwnTextStatus() {
+      return { accountId: "acct-1", cleared: false, clearedStatusId: null };
+    },
+  };
+
+  const hook = await mountHook(t, client);
+  let res;
+  await act(async () => {
+    res = await hook.current.refresh();
+  });
+  assert.deepEqual(res, { ok: true, status: null });
+
+  mode = "active";
+  await act(async () => {
+    res = await hook.current.refresh();
+  });
+  assert.deepEqual(res, { ok: true, status: active });
+
+  mode = "fail";
+  await act(async () => {
+    res = await hook.current.refresh();
+  });
+  assert.equal(res.ok, false);
+  assert.ok(res.error.length > 0);
+});

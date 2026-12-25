@@ -2449,6 +2449,8 @@
     "statusPost": "Post status",
     "statusPosting": "Posting…",
     "statusRefresh": "Refresh status",
+    "statusRefreshedActive": "Live status: {{icon}} · Visible to: {{audience}}",
+    "statusRefreshedNone": "Live status: no active status. You can post again.",
     "statusSet": "Set status",
     "statusTextCounter": "{{count}} / {{max}} units",
     "statusTextLabel": "Status text (optional)",

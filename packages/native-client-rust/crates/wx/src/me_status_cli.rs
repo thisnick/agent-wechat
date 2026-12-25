@@ -388,23 +388,33 @@ mod tests {
         assert_eq!((described.exit, described.retryable), (8, false));
         assert_eq!(described.code, "text_status_uncertain");
         assert!(described.message.contains(key), "{}", described.message);
+        assert!(
+            described.message.contains("--idempotency-key"),
+            "{}",
+            described.message
+        );
         assert_eq!(described.next, ["wx me status get"]);
 
-        // The daemon itself reported text_status_uncertain.
+        // The daemon itself reported text_status_uncertain using the real error envelope.
         let daemon_uncertain = crate::outcome::daemon_failure(
             reqwest::StatusCode::BAD_GATEWAY,
-            &json!({"code": "text_status_uncertain", "error": "text_status_uncertain"}),
+            &json!({"error": {"code": "text_status_uncertain", "message": "text_status_uncertain"}}),
         );
         let described = crate::outcome::describe(&set_error(daemon_uncertain, key));
         assert_eq!((described.exit, described.retryable), (8, false));
         assert_eq!(described.code, "text_status_uncertain");
         assert!(described.message.contains(key), "{}", described.message);
+        assert!(
+            described.message.contains("before publishing again"),
+            "{}",
+            described.message
+        );
         assert_eq!(described.next, ["wx me status get"]);
 
         // An explicit daemon refusal stays exit 9 and keeps its original error code.
         let refused_input = crate::outcome::daemon_failure(
             reqwest::StatusCode::BAD_REQUEST,
-            &json!({"code": "invalid_text_status", "error": "invalid_text_status"}),
+            &json!({"error": {"code": "invalid_text_status", "message": "invalid_text_status"}}),
         );
         let described = crate::outcome::describe(&set_error(refused_input, key));
         assert_eq!((described.exit, described.retryable), (9, false));
