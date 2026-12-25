@@ -38,4 +38,89 @@ export const markedUnreadScenes = [
       await expect(row(page, "Daniel Park").locator(".count")).toHaveCount(0);
     },
   },
+  {
+    name: "chat-row-mark-unread-menu",
+    route: "chats",
+    description: "Conversation row menu showing Mark as unread at the top above Pin and Mute.",
+    viewports: ["desktop", "narrow"],
+    setup: async (sim) => {
+      const world = await standardWorld(sim);
+      await sim.markRead(world.mei);
+      return world;
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const meiRow = page.locator('.thread-list-item[data-thread-id="sim_mei"]');
+      await meiRow.hover();
+      await meiRow.getByRole("button", { name: "More actions", exact: true }).click();
+      const menu = page.getByRole("menu", { name: "Actions for Mei Chen" });
+      await expect(menu).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Mark as unread", exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: "chat-row-mark-unread-toggle",
+    route: "chats",
+    description: "Marking a read chat unread from the row menu adds its badge and flips the menu action to Mark as read.",
+    viewports: ["desktop"],
+    coveredBy: "chat-list",
+    setup: async (sim) => {
+      const world = await standardWorld(sim);
+      await sim.markRead(world.mei);
+      return world;
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const meiItem = page.locator('.thread-list-item[data-thread-id="sim_mei"]');
+      await meiItem.hover();
+      await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveText("1");
+      await meiItem.hover();
+      await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
+      await expect(page.getByRole("menuitem", { name: "Mark as read", exact: true })).toBeVisible();
+      await page.getByRole("menuitem", { name: "Mark as read", exact: true }).click();
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
+    },
+  },
+  {
+    name: "chat-row-mark-unread-partial",
+    route: "chats",
+    description: "Partial remote-sync warning with Retry shown under a chat row when marking unread succeeds locally but fails to notify other devices.",
+    viewports: ["desktop"],
+    setup: async (sim) => {
+      const world = await standardWorld(sim);
+      await sim.markRead(world.mei);
+      return world;
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    prepare: async ({ page }) => {
+      await page.route(/\/v1\/accounts\/[^/]+\/threads\/sim_mei\/unread-mark$/, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({ response, json: { ...body, remoteSync: "failed", serviceCode: null } });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Mei Chen")).toBeVisible();
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
+    },
+    actions: async ({ page, expect }) => {
+      const meiItem = page.locator('.thread-list-item[data-thread-id="sim_mei"]');
+      await meiItem.hover();
+      await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
+      await expect(row(page, "Mei Chen").locator(".count")).toHaveText("1");
+      await expect(meiItem.getByRole("alert")).toContainText("Marked unread here, but could not notify other devices.");
+      await expect(meiItem.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    },
+  },
 ];
