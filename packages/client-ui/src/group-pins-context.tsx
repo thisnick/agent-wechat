@@ -133,7 +133,10 @@ export function GroupPinsProvider({
             setLoaded(true);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (loadAbortRef.current === controller) loadAbortRef.current = null;
+        });
     },
     [client],
   );
@@ -164,6 +167,7 @@ export function GroupPinsProvider({
       const info = describeGroupPinError(cause);
       setError({ message: info.message, uncertain: info.uncertain });
     } finally {
+      if (loadAbortRef.current === controller) loadAbortRef.current = null;
       if (!controller.signal.aborted && generation === generationRef.current && version === pinsVersionRef.current) {
         setLoading(false);
       }
@@ -265,11 +269,20 @@ export function GroupPinsProvider({
     [detailsOpen, navigation, onCloseDetails],
   );
 
+  const hasActiveLoad = useCallback(() => Boolean(loadAbortRef.current && !loadAbortRef.current.signal.aborted), []);
+
+  const cancelActiveLoad = useCallback(() => {
+    const active = Boolean(loadAbortRef.current && !loadAbortRef.current.signal.aborted);
+    loadAbortRef.current?.abort();
+    loadAbortRef.current = null;
+    setLoading(false);
+    return active;
+  }, []);
+
   const runPin = useCallback(
     async (message: NativeMessage, replaceEarliest: boolean, replacedPinId?: number) => {
       if (!accountId || !groupId || !canManage || busy) return;
-      loadAbortRef.current?.abort();
-      setLoading(false);
+      const cancelledLoad = cancelActiveLoad();
       mutationAbortRef.current?.abort();
       const controller = new AbortController();
       mutationAbortRef.current = controller;
@@ -282,7 +295,7 @@ export function GroupPinsProvider({
           signal: controller.signal,
         });
         if (controller.signal.aborted || generation !== generationRef.current) return;
-        loadAbortRef.current?.abort();
+        cancelActiveLoad();
         pinsVersionRef.current += 1;
         setPins((current) => mergePinnedMessage(current, added, replacedPinId));
         setLoaded(true);
@@ -295,11 +308,17 @@ export function GroupPinsProvider({
         const info = describeGroupPinError(cause);
         if (!replaceEarliest && info.limitReached) {
           setDialog({ kind: "confirm-replace", message, earliestPin: info.earliestPin, error: null });
+          if (cancelledLoad && !hasActiveLoad()) {
+            startBackgroundResync(accountId, groupId, generation);
+          }
           return;
         }
         setDialog((current) => (current ? { ...current, error: { message: info.message, uncertain: info.uncertain } } : null));
         if (info.uncertain) {
           setError({ message: info.message, uncertain: true });
+        }
+        if (cancelledLoad && !hasActiveLoad()) {
+          startBackgroundResync(accountId, groupId, generation);
         }
       } finally {
         if (!controller.signal.aborted && generation === generationRef.current) {
@@ -307,14 +326,13 @@ export function GroupPinsProvider({
         }
       }
     },
-    [accountId, busy, canManage, client, groupId, startBackgroundResync],
+    [accountId, busy, canManage, cancelActiveLoad, client, groupId, hasActiveLoad, startBackgroundResync],
   );
 
   const runUnpin = useCallback(
     async (pin: GroupPin) => {
       if (!accountId || !groupId || !canManage || busy) return;
-      loadAbortRef.current?.abort();
-      setLoading(false);
+      const cancelledLoad = cancelActiveLoad();
       mutationAbortRef.current?.abort();
       const controller = new AbortController();
       mutationAbortRef.current = controller;
@@ -324,7 +342,7 @@ export function GroupPinsProvider({
       try {
         await client.unpinGroupMessage(accountId, groupId, pin.id, controller.signal);
         if (controller.signal.aborted || generation !== generationRef.current) return;
-        loadAbortRef.current?.abort();
+        cancelActiveLoad();
         pinsVersionRef.current += 1;
         setPins((current) => removePinnedMessage(current, pin.id));
         setError(null);
@@ -334,8 +352,7 @@ export function GroupPinsProvider({
         if (controller.signal.aborted || generation !== generationRef.current) return;
         const info = describeGroupPinError(cause);
         if (info.notFound) {
-          loadAbortRef.current?.abort();
-          setLoading(false);
+          cancelActiveLoad();
           pinsVersionRef.current += 1;
           setPins((current) => removePinnedMessage(current, pin.id));
           setDialog(null);
@@ -346,13 +363,16 @@ export function GroupPinsProvider({
         if (info.uncertain) {
           setError({ message: info.message, uncertain: true });
         }
+        if (cancelledLoad && !hasActiveLoad()) {
+          startBackgroundResync(accountId, groupId, generation);
+        }
       } finally {
         if (!controller.signal.aborted && generation === generationRef.current) {
           setBusy(false);
         }
       }
     },
-    [accountId, busy, canManage, client, groupId, refresh, startBackgroundResync],
+    [accountId, busy, canManage, cancelActiveLoad, client, groupId, hasActiveLoad, refresh, startBackgroundResync],
   );
 
   const bannerSig = pinBannerSignature(accountId, groupId, pins);

@@ -504,3 +504,131 @@ test("HubSession refreshes selectedGroup live on remote group.updated (admin cha
     session.close();
   }
 });
+
+test("failed pin and failed unpin restart a cancelled reload while keeping the dialog and its error intact", async () => {
+  const env = createDomEnv();
+  const initialPin = { id: 401, messageId: "msg-1", serverId: "4001", messageType: 1, summary: "Initial pin", senderId: "wxid_mei", pinnedById: "wxid_owner" };
+  const remotePinAfterPinFail = {
+    id: 402,
+    messageId: "msg-2",
+    serverId: "4002",
+    messageType: 1,
+    summary: "Remote pin from phone",
+    senderId: "wxid_mei",
+    pinnedById: "wxid_mei",
+  };
+  const remotePinAfterUnpinFail = {
+    id: 403,
+    messageId: "msg-3",
+    serverId: "4003",
+    messageType: 1,
+    summary: "Second remote pin",
+    senderId: "wxid_mei",
+    pinnedById: "wxid_mei",
+  };
+
+  let listCall = 0;
+  let serverPins = [initialPin];
+  const client = {
+    groupPins: (_account, _groupId, signal) => {
+      listCall += 1;
+      // Calls 2 and 4 are in-flight remote reloads cancelled by Pin / Unpin confirmation.
+      if (listCall === 2 || listCall === 4) {
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      }
+      return Promise.resolve({ items: [...serverPins] });
+    },
+    pinGroupMessage: async () => {
+      throw new NativeApiError(502, "group_pin_rejected");
+    },
+    unpinGroupMessage: async () => {
+      throw new NativeApiError(502, "group_pin_rejected");
+    },
+  };
+  const session = createFakeSession(client);
+  let handle = null;
+
+  try {
+    await env.render(
+      createElement(
+        GroupPinsProvider,
+        {
+          connection: { session },
+          accountId: "acc",
+          group: baseGroup,
+          connected: true,
+          ownUsername: "wxid_owner",
+          detailsOpen: true,
+          resolveName: (id) => id,
+          onOpenDetails: () => {},
+          onCloseDetails: () => {},
+          remoteRefreshDebounceMs: 10,
+        },
+        createElement(CapturePinsHandle, {
+          onCapture: (value) => {
+            handle = value;
+          },
+        }),
+        createElement(GroupPinBanner, { resolveName: (id) => id }),
+        createElement(GroupPinsSection, { canManage: true, resolveSender: (id) => id }),
+      ),
+    );
+    await env.flush();
+    assert.equal(listCall, 1);
+
+    // 1. A remote reload starts (call 2), then user confirms Pin which aborts it and fails with refusal.
+    serverPins = [remotePinAfterPinFail, initialPin];
+    await act(async () => {
+      void handle.refresh();
+      handle.requestPin({
+        id: "msg-9",
+        accountId: "acc",
+        threadId: baseGroup.id,
+        serverId: "4009",
+        type: 1,
+        body: "Will be refused",
+        direction: "incoming",
+        senderId: "wxid_mei",
+        createdAt: "2023-11-14T22:15:00Z",
+      });
+    });
+    const pinDialog = walk(env.doc.body, (n) => n.tagName === "DIALOG")[0];
+    const pinBtn = walk(pinDialog, (n) => n.tagName === "BUTTON" && textOf(n) === "Pin")[0];
+    await act(async () => {
+      clickNode(pinBtn);
+    });
+    await env.flush();
+
+    assert.equal(listCall, 3, "failed Pin must restart the cancelled reload");
+    assert.match(textOf(env.host), /Remote pin from phone/, "restarted reload must deliver the remote pin change");
+    assert.equal(walk(env.doc.body, (n) => n.tagName === "DIALOG").length, 1, "dialog stays open on failure");
+    assert.match(textOf(pinDialog), /refused|owner|administrators/i, "dialog keeps its refusal error");
+
+    // Close the Pin dialog, then repeat for a failed Unpin cancelling an in-flight reload (call 4).
+    const cancelPinBtn = walk(pinDialog, (n) => n.tagName === "BUTTON" && textOf(n) === "Cancel")[0];
+    await act(async () => {
+      clickNode(cancelPinBtn);
+    });
+
+    serverPins = [remotePinAfterUnpinFail, remotePinAfterPinFail];
+    await act(async () => {
+      void handle.refresh();
+      handle.requestUnpin(initialPin);
+    });
+    const unpinDialog = walk(env.doc.body, (n) => n.tagName === "DIALOG")[0];
+    const unpinBtn = walk(unpinDialog, (n) => n.tagName === "BUTTON" && textOf(n) === "Unpin")[0];
+    await act(async () => {
+      clickNode(unpinBtn);
+    });
+    await env.flush();
+
+    assert.equal(listCall, 5, "failed Unpin must restart the cancelled reload");
+    assert.match(textOf(env.host), /Second remote pin/, "restarted reload must deliver the remote pin change after failed unpin");
+    assert.equal(walk(env.doc.body, (n) => n.tagName === "DIALOG").length, 1, "unpin dialog stays open on failure");
+    assert.match(textOf(unpinDialog), /refused|owner|administrators/i, "unpin dialog keeps its refusal error");
+  } finally {
+    await env.unmount();
+  }
+});
