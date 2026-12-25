@@ -291,6 +291,9 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("invalid_token_scopes", StatusCode::BAD_REQUEST),
     ("media_expired", StatusCode::GONE),
     ("media_set_too_small", StatusCode::BAD_REQUEST),
+    // The account's media directory or a payload file inside it is a symlink,
+    // has the wrong file type, or is owned by another user.
+    ("media_storage_unsafe", StatusCode::CONFLICT),
     ("message_not_found", StatusCode::NOT_FOUND),
     ("moment_comment_not_deletable", StatusCode::CONFLICT),
     ("moment_comment_not_found", StatusCode::NOT_FOUND),

@@ -16,6 +16,14 @@ use wechat_store::{AccountTrimReport, Store};
 const WARN_TRIM_RECLAIM_BYTES: i64 = 16 * 1024 * 1024;
 const WARN_TRIM_REMOVED_ROWS: i64 = 1_000;
 const HUMAN_RUNTIME_FAMILY_LIMIT: usize = 20;
+const MEDIA_DIRECTORY_REPLACE_ACTION: &str = concat!(
+    "copy any existing .bin files from agent/media into a new normal folder owned by ",
+    "your user before replacing it"
+);
+const MEDIA_DIRECTORY_REPLACE_HINT: &str = concat!(
+    "Copy any existing .bin files from agent/media into a new normal folder owned by ",
+    "your user before replacing it, then run `wx daemon doctor --fix` while stopped."
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,17 +131,34 @@ fn preview_stopped_account(
             let file_before = format_bytes(report.file_bytes_before.max(0) as u64);
             let free_before = format_bytes(report.free_bytes_before.max(0) as u64);
             let reclaim = format_bytes(report.reclaimed_bytes.max(0) as u64);
-            if let Some(warning) = &report.vault_warning {
+            if report.vault_warning.is_some() || report.media_warning.is_some() {
+                let mut warnings = Vec::new();
+                if let Some(warning) = &report.vault_warning {
+                    warnings.push(warning.as_str());
+                }
+                if let Some(warning) = &report.media_warning {
+                    warnings.push(warning.as_str());
+                }
+                let next = match (&report.vault_warning, &report.media_warning) {
+                    (Some(_), Some(_)) => concat!(
+                        "Check storage-key permissions/integrity, copy any existing .bin files ",
+                        "from agent/media into a new normal folder owned by your user before ",
+                        "replacing it, then run `wx daemon doctor --fix` while stopped."
+                    ),
+                    (Some(_), None) => {
+                        "Check storage-key permissions and integrity, then run `wx daemon doctor --fix` while stopped."
+                    }
+                    (None, Some(_)) => MEDIA_DIRECTORY_REPLACE_HINT,
+                    (None, None) => unreachable!(),
+                };
                 checks.push(Check::warn(
                     format!("account.{account_id}.trim"),
                     format!(
-                        "Account {account_id} control.sqlite is {file_before} ({free_before} free); partial trim preview ({} row(s), about {reclaim}): {warning}",
-                        report.total_rows_removed
+                        "Account {account_id} control.sqlite is {file_before} ({free_before} free); partial trim preview ({} row(s), about {reclaim}): {}",
+                        report.total_rows_removed,
+                        warnings.join("; ")
                     ),
-                    Some(
-                        "Check storage-key permissions and integrity, then run `wx daemon doctor --fix` while stopped."
-                            .into(),
-                    ),
+                    Some(next.into()),
                 ));
             } else if report.reclaimed_bytes >= WARN_TRIM_RECLAIM_BYTES
                 || report.total_rows_removed >= WARN_TRIM_REMOVED_ROWS
@@ -175,14 +200,24 @@ fn preview_stopped_account(
         }
         Ok(None) => {}
         Err(err) => {
-            checks.push(Check::warn(
-                format!("account.{account_id}.trim"),
-                format!("Could not preview store trim for account {account_id}: {err}"),
-                Some(
-                    "Set TMPDIR to a drive with enough free space to preview, or run `wx daemon doctor --fix` while stopped."
-                        .into(),
-                ),
-            ));
+            if wechat_error::codes::MEDIA_STORAGE_UNSAFE.is_in(&err) {
+                checks.push(Check::warn(
+                    format!("account.{account_id}.trim"),
+                    format!(
+                        "Account {account_id} agent/media is unsafe (symlink, non-directory, or owned by another user)"
+                    ),
+                    Some(MEDIA_DIRECTORY_REPLACE_HINT.into()),
+                ));
+            } else {
+                checks.push(Check::warn(
+                    format!("account.{account_id}.trim"),
+                    format!("Could not preview store trim for account {account_id}: {err}"),
+                    Some(
+                        "Set TMPDIR to a drive with enough free space to preview, or run `wx daemon doctor --fix` while stopped."
+                            .into(),
+                    ),
+                ));
+            }
         }
     }
 }
@@ -287,23 +322,28 @@ pub(super) fn apply_stopped_store_trims(
                 let after = format_bytes(report.file_bytes_after.max(0) as u64);
                 let free_after = format_bytes(report.free_bytes_after.max(0) as u64);
                 let reclaimed = format_bytes(report.reclaimed_bytes.max(0) as u64);
-                if report.vacuum_skipped_reason.is_some() || report.vault_warning.is_some() {
+                if report.vacuum_skipped_reason.is_some()
+                    || report.vault_warning.is_some()
+                    || report.media_warning.is_some()
+                {
                     let mut notes = Vec::new();
+                    let mut actions = Vec::new();
                     if let Some(reason) = &report.vacuum_skipped_reason {
                         notes.push(format!("VACUUM was skipped: {reason}"));
+                        actions.push("free disk space");
                     }
                     if let Some(warning) = &report.vault_warning {
                         notes.push(warning.clone());
+                        actions.push("check storage-key permissions and integrity");
                     }
-                    let next = if report.vacuum_skipped_reason.is_some()
-                        && report.vault_warning.is_some()
-                    {
-                        "Check storage-key permissions/integrity, free disk space, and run `wx daemon doctor --fix` again."
-                    } else if report.vacuum_skipped_reason.is_some() {
-                        "Free disk space and run `wx daemon doctor --fix` again to run VACUUM."
-                    } else {
-                        "Check storage-key permissions and integrity, then run `wx daemon doctor --fix` again."
-                    };
+                    if let Some(warning) = &report.media_warning {
+                        notes.push(warning.clone());
+                        actions.push(MEDIA_DIRECTORY_REPLACE_ACTION);
+                    }
+                    let next = format!(
+                        "{}, then run `wx daemon doctor --fix` again.",
+                        capitalize_first(&actions.join(", "))
+                    );
                     checks.push(Check::warn(
                         format!("account.{account_id}.trim"),
                         format!(
@@ -311,7 +351,7 @@ pub(super) fn apply_stopped_store_trims(
                             report.total_rows_removed,
                             notes.join("; ")
                         ),
-                        Some(next.into()),
+                        Some(next),
                     ));
                 } else {
                     checks.push(Check::ok(
@@ -328,11 +368,21 @@ pub(super) fn apply_stopped_store_trims(
                 });
             }
             Err(err) => {
-                checks.push(Check::fail(
-                    format!("account.{account_id}.trim"),
-                    format!("Failed to trim account {account_id} control.sqlite: {err}"),
-                    None,
-                ));
+                if wechat_error::codes::MEDIA_STORAGE_UNSAFE.is_in(&err) {
+                    checks.push(Check::fail(
+                        format!("account.{account_id}.trim"),
+                        format!(
+                            "Account {account_id} agent/media is unsafe (symlink, non-directory, or owned by another user)"
+                        ),
+                        Some(MEDIA_DIRECTORY_REPLACE_HINT.into()),
+                    ));
+                } else {
+                    checks.push(Check::fail(
+                        format!("account.{account_id}.trim"),
+                        format!("Failed to trim account {account_id} control.sqlite: {err}"),
+                        None,
+                    ));
+                }
             }
         }
     }
@@ -373,6 +423,9 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
                 if let Some(warning) = &r.vault_warning {
                     let _ = writeln!(out, "  Warning: {warning}");
                 }
+                if let Some(warning) = &r.media_warning {
+                    let _ = writeln!(out, "  Warning: {warning}");
+                }
             }
             TrimMode::Applied => {
                 let vacuum_label = if r.vacuumed { "complete" } else { "skipped" };
@@ -390,6 +443,9 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
                     );
                 }
                 if let Some(warning) = &r.vault_warning {
+                    let _ = writeln!(out, "  Warning: {warning}");
+                }
+                if let Some(warning) = &r.media_warning {
                     let _ = writeln!(out, "  Warning: {warning}");
                 }
             }
@@ -446,6 +502,14 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
                 );
             }
         }
+    }
+}
+
+fn capitalize_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
     }
 }
 

@@ -316,6 +316,7 @@ codes! {
     MEDIA_SOURCE_CHANGED = "media_source_changed",
     MEDIA_SOURCE_LIMIT = "media_source_limit",
     MEDIA_SOURCE_MISSING = "media_source_missing",
+    MEDIA_STORAGE_UNSAFE = "media_storage_unsafe",
     MEDIA_VOICE_LENGTH_MISSING = "media_voice_length_missing",
     MEDIA_WORKER_STOPPED = "media_worker_stopped",
     MEDIA_WORKER_STOPPING = "media_worker_stopping",
