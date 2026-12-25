@@ -30,7 +30,7 @@ impl Core {
             self.enrich_contact_card_summary(account, reader, msg, own, single_message_read, value);
         }
         if single_message_read && crate::mini_program_cards::is_mini_program_message(msg) {
-            crate::mini_program_cards::enrich_summary(msg, value);
+            crate::mini_program_cards::enrich_message(msg, value);
         }
         if crate::pats::is_pat(msg) {
             crate::pats::render_for_read(reader, msg, value);

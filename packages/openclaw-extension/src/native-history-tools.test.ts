@@ -1233,7 +1233,7 @@ test("history tools expose contact card details and forwarded batches (49/19 and
   assert.equal(single.details.summary.avatarAvailable, undefined);
 });
 
-test("history and single-message lookup tools strip Mini Program link fields", async (t) => {
+test("history and single-message lookup tools omit Mini Program link metadata", async (t) => {
   const value = await mediaFixture(t);
   value.setMessages([
     {
@@ -1250,6 +1250,8 @@ test("history and single-message lookup tools strip Mini Program link fields", a
         appName: "Express Demo",
         title: "Parcel delivery status",
         isProfileCard: false,
+      },
+      miniProgram: {
         appId: "wx0123456789abcdef",
         appUsername: "gh_0123456789ab@app",
         pagePath: "pages/detail/index.html?waybillCode=DEMO123",
@@ -1267,7 +1269,7 @@ test("history and single-message lookup tools strip Mini Program link fields", a
     title: "Parcel delivery status",
     isProfileCard: false,
   });
-  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken"]) {
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken", "miniProgram"]) {
     assert.ok(!JSON.stringify(listed).includes(hidden));
   }
 
@@ -1281,7 +1283,7 @@ test("history and single-message lookup tools strip Mini Program link fields", a
     title: "Parcel delivery status",
     isProfileCard: false,
   });
-  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken"]) {
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken", "miniProgram"]) {
     assert.ok(!JSON.stringify(single).includes(hidden));
   }
 });

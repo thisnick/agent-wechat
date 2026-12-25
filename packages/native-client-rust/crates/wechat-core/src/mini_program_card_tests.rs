@@ -3,7 +3,7 @@ use crate::downloads::{
     extract_zip_file_to_new_dir, DownloadBundleState, DownloadQuality, MessageDownloadRequest,
 };
 use crate::runtime::sync_projection::encrypted_roundtrip::{add, state};
-use crate::{Core, MessageSummary, Store};
+use crate::{Core, MessageSummary, MiniProgramCard, Store};
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::sync::Arc;
@@ -60,6 +60,7 @@ const SENSITIVE_MARKERS: &[&str] = &[
     "DEMO123",
     "synthetic_share_id_secret",
     "synthetic_share_key_secret",
+    "miniProgram",
     "hasShareToken",
     "pagePath",
     "appUsername",
@@ -164,7 +165,7 @@ impl TestProfile {
 }
 
 #[test]
-fn single_message_read_extracts_weappinfo_and_never_exposes_raw_share_tokens() {
+fn single_message_read_extracts_weappinfo_and_keeps_summary_equal_to_list() {
     let profile = TestProfile::new();
     let id33 = profile.insert(
         "group_demo@chatroom",
@@ -175,7 +176,17 @@ fn single_message_read_extracts_weappinfo_and_never_exposes_raw_share_tokens() {
         &format!("wxid_sender_demo:\n{EXTERNAL_CARD_33_XML}"),
     );
 
+    let listed = profile
+        .core
+        .messages("one", "group_demo@chatroom", Some(10), None)
+        .unwrap();
+    let list_item = &listed["items"][0];
     let single = profile.core.message("one", &id33).unwrap();
+
+    // Released clients compare list vs. single-read summaries: they must stay identical.
+    assert_eq!(list_item["summary"], single["summary"]);
+    assert!(list_item.get("miniProgram").is_none());
+
     let summary: MessageSummary = serde_json::from_value(single["summary"].clone()).unwrap();
     assert_eq!(
         summary,
@@ -184,10 +195,16 @@ fn single_message_read_extracts_weappinfo_and_never_exposes_raw_share_tokens() {
             description: Some("Tap to view shipment details".into()),
             app_name: Some("Express Demo".into()),
             is_profile_card: false,
+        }
+    );
+    let card: MiniProgramCard = serde_json::from_value(single["miniProgram"].clone()).unwrap();
+    assert_eq!(
+        card,
+        MiniProgramCard {
             app_id: Some("wx0123456789abcdef".into()),
             app_username: Some("gh_0123456789ab@app".into()),
             page_path: Some("pages/detail/index.html?waybillCode=DEMO123&from=share".into()),
-            has_share_token: Some(true),
+            has_share_token: true,
         }
     );
     let single_json = serde_json::to_string(&single).unwrap();
@@ -195,8 +212,8 @@ fn single_message_read_extracts_weappinfo_and_never_exposes_raw_share_tokens() {
     assert!(!single_json.contains("waerrpage"));
     assert!(!single["body"].as_str().unwrap().contains("DEMO123"));
 
-    // Subtype 36 with dynamic <updatablemsginfo><sharekey> and query token preserved as stored.
-    let xml36 = r#"<msg><appmsg appid="" sdkver="0"><title>Live order card</title><type>36</type><sourcedisplayname>Express Demo</sourcedisplayname><weappinfo><appid>wx0123456789abcdef</appid><username>gh_0123456789ab@app</username><pagepath>pages/track?waybillCode=DEMO%2F123&amp;token=query_tok_demo&amp;city=%E4%B8%8A%E6%B5%B7</pagepath><type>2</type><updatablemsginfo><sharekey>synthetic_share_key_secret</sharekey></updatablemsginfo></weappinfo></appmsg></msg>"#;
+    // Subtype 36 with <weappinfo><sharekey> and query token preserved as stored.
+    let xml36 = r#"<msg><appmsg appid="" sdkver="0"><title>Live order card</title><type>36</type><sourcedisplayname>Express Demo</sourcedisplayname><weappinfo><appid>wx0123456789abcdef</appid><username>gh_0123456789ab@app</username><pagepath>pages/track?waybillCode=DEMO%2F123&amp;token=query_tok_demo&amp;city=%E4%B8%8A%E6%B5%B7</pagepath><type>2</type><sharekey>synthetic_share_key_secret</sharekey></weappinfo></appmsg></msg>"#;
     let id36 = profile.insert(
         "peer_demo",
         "peer_demo",
@@ -206,18 +223,21 @@ fn single_message_read_extracts_weappinfo_and_never_exposes_raw_share_tokens() {
         xml36,
     );
     let single36 = profile.core.message("one", &id36).unwrap();
-    assert_eq!(single36["summary"]["appId"], "wx0123456789abcdef");
-    assert_eq!(single36["summary"]["appUsername"], "gh_0123456789ab@app");
+    assert_eq!(single36["miniProgram"]["appId"], "wx0123456789abcdef");
     assert_eq!(
-        single36["summary"]["pagePath"],
+        single36["miniProgram"]["appUsername"],
+        "gh_0123456789ab@app"
+    );
+    assert_eq!(
+        single36["miniProgram"]["pagePath"],
         "pages/track?waybillCode=DEMO%2F123&token=query_tok_demo&city=%E4%B8%8A%E6%B5%B7"
     );
-    assert_eq!(single36["summary"]["hasShareToken"], true);
+    assert_eq!(single36["miniProgram"]["hasShareToken"], true);
     let single36_json = serde_json::to_string(&single36).unwrap();
     assert!(!single36_json.contains("synthetic_share_key_secret"));
 
-    // WeCom group (@im.chatroom) sender prefix and <updatablemsginfo> directly under <appmsg>.
-    let wecom_xml = "wxid_wecom_sender:\n<msg><appmsg><type>36</type><title>WeCom share</title><weappinfo><appid>wx0123456789abcdef</appid><username>gh_wecom@app</username><pagepath>pages/wecom?id=7</pagepath></weappinfo><updatablemsginfo><share_key>synthetic_share_key_secret</share_key></updatablemsginfo></appmsg></msg>";
+    // WeCom group (@im.chatroom) sender prefix stripping.
+    let wecom_xml = "wxid_wecom_sender:\n<msg><appmsg><type>36</type><title>WeCom share</title><weappinfo><appid>wx0123456789abcdef</appid><username>gh_wecom@app</username><pagepath>pages/wecom?id=7</pagepath><sharekey>synthetic_share_key_secret</sharekey></weappinfo></appmsg></msg>";
     let id_wecom = profile.insert(
         "wecom_demo@im.chatroom",
         "wxid_wecom_sender",
@@ -227,10 +247,10 @@ fn single_message_read_extracts_weappinfo_and_never_exposes_raw_share_tokens() {
         wecom_xml,
     );
     let single_wecom = profile.core.message("one", &id_wecom).unwrap();
-    assert_eq!(single_wecom["summary"]["appId"], "wx0123456789abcdef");
-    assert_eq!(single_wecom["summary"]["appUsername"], "gh_wecom@app");
-    assert_eq!(single_wecom["summary"]["pagePath"], "pages/wecom?id=7");
-    assert_eq!(single_wecom["summary"]["hasShareToken"], true);
+    assert_eq!(single_wecom["miniProgram"]["appId"], "wx0123456789abcdef");
+    assert_eq!(single_wecom["miniProgram"]["appUsername"], "gh_wecom@app");
+    assert_eq!(single_wecom["miniProgram"]["pagePath"], "pages/wecom?id=7");
+    assert_eq!(single_wecom["miniProgram"]["hasShareToken"], true);
     assert!(!serde_json::to_string(&single_wecom)
         .unwrap()
         .contains("synthetic_share_key_secret"));
@@ -251,13 +271,13 @@ fn handles_empty_app_id_missing_tags_escaping_bounds_and_invalid_xml() {
         empty_app_id,
     );
     let msg = profile.core.message("one", &id_empty).unwrap();
-    assert!(msg["summary"].get("appId").is_none());
-    assert_eq!(msg["summary"]["appUsername"], "gh_only_user@app");
+    assert!(msg["miniProgram"].get("appId").is_none());
+    assert_eq!(msg["miniProgram"]["appUsername"], "gh_only_user@app");
     assert_eq!(
-        msg["summary"]["pagePath"],
+        msg["miniProgram"]["pagePath"],
         "pages/track?code=DEMO&note=\"ok\""
     );
-    assert_eq!(msg["summary"]["hasShareToken"], false);
+    assert_eq!(msg["miniProgram"]["hasShareToken"], false);
 
     // 2. CDATA containing literal &amp; is NOT double-unescaped; percent-encoding stays intact.
     let cdata_literal = r#"<msg><appmsg><type>33</type><title>Literal CDATA</title><weappinfo><username>gh_lit@app</username><pagepath><![CDATA[pages/track?a=1&amp;b=2&code=%2F%3D%26]]></pagepath></weappinfo></appmsg></msg>"#;
@@ -271,7 +291,7 @@ fn handles_empty_app_id_missing_tags_escaping_bounds_and_invalid_xml() {
     );
     let msg = profile.core.message("one", &id_cdata).unwrap();
     assert_eq!(
-        msg["summary"]["pagePath"],
+        msg["miniProgram"]["pagePath"],
         "pages/track?a=1&amp;b=2&code=%2F%3D%26"
     );
 
@@ -287,15 +307,15 @@ fn handles_empty_app_id_missing_tags_escaping_bounds_and_invalid_xml() {
     );
     let msg = profile.core.message("one", &id_token).unwrap();
     assert_eq!(msg["summary"]["isProfileCard"], true);
-    assert!(msg["summary"].get("appId").is_none());
-    assert!(msg["summary"].get("appUsername").is_none());
-    assert!(msg["summary"].get("pagePath").is_none());
-    assert_eq!(msg["summary"]["hasShareToken"], true);
+    assert!(msg["miniProgram"].get("appId").is_none());
+    assert!(msg["miniProgram"].get("appUsername").is_none());
+    assert!(msg["miniProgram"].get("pagePath").is_none());
+    assert_eq!(msg["miniProgram"]["hasShareToken"], true);
     assert!(!serde_json::to_string(&msg)
         .unwrap()
         .contains("synthetic_share_key_secret"));
 
-    // 4. Oversized appId (>128), appUsername (>256), pagePath (>8192) and control chars are dropped.
+    // 4. Oversized appId (>128), appUsername (>256), pagePath (>8192) are dropped cleanly.
     let big_app = "a".repeat(129);
     let big_user = format!("gh_{}@app", "b".repeat(256));
     let big_path = format!("pages/track?x={}", "c".repeat(8200));
@@ -312,10 +332,10 @@ fn handles_empty_app_id_missing_tags_escaping_bounds_and_invalid_xml() {
     );
     let msg = profile.core.message("one", &id_big).unwrap();
     assert_eq!(msg["summary"]["title"], "Bounded card");
-    assert!(msg["summary"].get("appId").is_none());
-    assert!(msg["summary"].get("appUsername").is_none());
-    assert!(msg["summary"].get("pagePath").is_none());
-    assert_eq!(msg["summary"]["hasShareToken"], false);
+    assert!(msg["miniProgram"].get("appId").is_none());
+    assert!(msg["miniProgram"].get("appUsername").is_none());
+    assert!(msg["miniProgram"].get("pagePath").is_none());
+    assert_eq!(msg["miniProgram"]["hasShareToken"], false);
 }
 
 #[test]
@@ -333,12 +353,13 @@ fn rejects_control_chars_duplicate_tags_missing_weappinfo_and_mismatched_subtype
         ctrl_dup,
     );
     let msg = profile.core.message("one", &id_ctrl).unwrap();
-    assert!(msg["summary"].get("appId").is_none());
-    assert!(msg["summary"].get("appUsername").is_none());
-    assert!(msg["summary"].get("pagePath").is_none());
-    assert_eq!(msg["summary"]["hasShareToken"], false);
+    assert!(msg["miniProgram"].get("appId").is_none());
+    assert!(msg["miniProgram"].get("appUsername").is_none());
+    assert!(msg["miniProgram"].get("pagePath").is_none());
+    assert_eq!(msg["miniProgram"]["hasShareToken"], false);
 
-    // 2. Card with empty display fields still surfaces link details on single-message read only.
+    // 2. Card with empty display fields keeps summary absent on both list and single reads
+    //    while still surfacing miniProgram link details on single-message read only.
     let headless = "<msg><appmsg><type>36</type><title /><weappinfo><username>gh_headless@app</username><pagepath>pages/order?id=42</pagepath></weappinfo></appmsg></msg>";
     let id_headless = profile.insert(
         "peer_edge",
@@ -359,11 +380,18 @@ fn rejects_control_chars_duplicate_tags_missing_weappinfo_and_mismatched_subtype
         .find(|item| item["id"] == id_headless)
         .unwrap();
     assert!(listed_headless.get("summary").is_none());
+    assert!(listed_headless.get("miniProgram").is_none());
     let single_headless = profile.core.message("one", &id_headless).unwrap();
-    assert_eq!(single_headless["summary"]["kind"], "mini_program");
-    assert_eq!(single_headless["summary"]["appUsername"], "gh_headless@app");
-    assert_eq!(single_headless["summary"]["pagePath"], "pages/order?id=42");
-    assert_eq!(single_headless["summary"]["hasShareToken"], false);
+    assert!(single_headless.get("summary").is_none());
+    assert_eq!(
+        single_headless["miniProgram"]["appUsername"],
+        "gh_headless@app"
+    );
+    assert_eq!(
+        single_headless["miniProgram"]["pagePath"],
+        "pages/order?id=42"
+    );
+    assert_eq!(single_headless["miniProgram"]["hasShareToken"], false);
 
     // 3. Missing <weappinfo>, malformed XML, and mismatched local_type subtype stay safe.
     let no_weapp = "<msg><appmsg><type>33</type><title>Upgrade your WeChat</title></appmsg></msg>";
@@ -375,12 +403,9 @@ fn rejects_control_chars_duplicate_tags_missing_weappinfo_and_mismatched_subtype
         1_700_000_106,
         no_weapp,
     );
-    assert!(profile
-        .core
-        .message("one", &id_stub)
-        .unwrap()
-        .get("summary")
-        .is_none());
+    let stub = profile.core.message("one", &id_stub).unwrap();
+    assert!(stub.get("summary").is_none());
+    assert!(stub.get("miniProgram").is_none());
 
     let malformed_xml = "<msg><appmsg><type>33</type><weappinfo><appid>wx0123456789abcdef";
     let id_malformed = profile.insert(
@@ -393,6 +418,7 @@ fn rejects_control_chars_duplicate_tags_missing_weappinfo_and_mismatched_subtype
     );
     let malformed = profile.core.message("one", &id_malformed).unwrap();
     assert!(malformed.get("summary").is_none());
+    assert!(malformed.get("miniProgram").is_none());
     assert_no_link_fields_or_tokens(&serde_json::to_string(&malformed).unwrap(), "malformed xml");
 
     let id_mismatch = profile.insert(
@@ -405,6 +431,7 @@ fn rejects_control_chars_duplicate_tags_missing_weappinfo_and_mismatched_subtype
     );
     let mismatched = profile.core.message("one", &id_mismatch).unwrap();
     assert!(mismatched.get("summary").is_none());
+    assert!(mismatched.get("miniProgram").is_none());
     assert_no_link_fields_or_tokens(&serde_json::to_string(&mismatched).unwrap(), "mismatched");
 }
 
@@ -493,7 +520,7 @@ fn privacy_paths_omit_link_fields_and_share_tokens_everywhere_except_single_read
         "message search by title",
     );
 
-    // 4. Chat list (Core::threads, catalog threads, and bounded_for_thread_preview defense-in-depth).
+    // 4. Chat list (Core::threads, catalog threads, and thread preview summary).
     let threads = profile.core.threads("one", &Default::default()).unwrap();
     assert_no_link_fields_or_tokens(&serde_json::to_string(&threads).unwrap(), "Core::threads");
     let catalog_threads = profile
@@ -505,8 +532,9 @@ fn privacy_paths_omit_link_fields_and_share_tokens_everywhere_except_single_read
         "catalog threads",
     );
     let single = profile.core.message("one", &card_id).unwrap();
-    let enriched: MessageSummary = serde_json::from_value(single["summary"].clone()).unwrap();
-    let preview = enriched.bounded_for_thread_preview();
+    assert_eq!(list_direct["items"][0]["summary"], single["summary"]);
+    let summary: MessageSummary = serde_json::from_value(single["summary"].clone()).unwrap();
+    let preview = summary.bounded_for_thread_preview();
     assert_no_link_fields_or_tokens(
         &serde_json::to_string(&preview).unwrap(),
         "bounded_for_thread_preview",
@@ -611,13 +639,19 @@ async fn exports_events_and_recalls_never_expose_mini_program_link_fields_or_tok
         .unwrap();
     let projected_id = synced_list["items"][0]["id"].as_str().unwrap();
     assert_no_link_fields_or_tokens(&serde_json::to_string(&synced_list).unwrap(), "synced list");
-    // Single-message read of the sync-projected card returns the enriched link fields.
+    // Single-message read of the sync-projected card returns the enriched miniProgram object
+    // while keeping summary identical to the list.
+    let projected_single = profile.core.message("one", projected_id).unwrap();
     assert_eq!(
-        profile.core.message("one", projected_id).unwrap()["summary"]["pagePath"],
+        synced_list["items"][0]["summary"],
+        projected_single["summary"]
+    );
+    assert_eq!(
+        projected_single["miniProgram"]["pagePath"],
         "pages/detail/index.html?waybillCode=DEMO123&from=share"
     );
 
-    // 3. Recalled Mini Program card omits summary and all link fields even on single-message read.
+    // 3. Recalled Mini Program card omits summary, miniProgram, and all link fields even on single-message read.
     profile
         .core
         .store
@@ -633,6 +667,7 @@ async fn exports_events_and_recalls_never_expose_mini_program_link_fields_or_tok
         .unwrap();
     let recalled = profile.core.message("one", &card_id).unwrap();
     assert!(recalled.get("summary").is_none());
+    assert!(recalled.get("miniProgram").is_none());
     assert_no_link_fields_or_tokens(&serde_json::to_string(&recalled).unwrap(), "recalled card");
 }
 
@@ -666,6 +701,7 @@ fn quoted_and_combined_messages_stay_display_safe_on_list_and_single_read() {
         single_quote["quote"]["embeddedSummary"]["title"],
         "Parcel delivery status"
     );
+    assert!(single_quote.get("miniProgram").is_none());
     assert_no_link_fields_or_tokens(
         &serde_json::to_string(&single_quote).unwrap(),
         "single-read quoted Mini Program",
@@ -690,6 +726,7 @@ fn quoted_and_combined_messages_stay_display_safe_on_list_and_single_read() {
         single_combine["chatHistory"]["items"][0]["title"],
         "Parcel delivery status"
     );
+    assert!(single_combine.get("miniProgram").is_none());
     assert_no_link_fields_or_tokens(
         &serde_json::to_string(&single_combine).unwrap(),
         "single-read combined chat history",

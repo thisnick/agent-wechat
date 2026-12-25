@@ -87,32 +87,50 @@ test("transfers and red packets do not auto-start model work, while rich summari
     assert.equal(value.runs.length, 0);
   }
   const mp = fixture(t, { readPolicy: "on_model_dispatch" });
-  const summary = {
-    kind: "mini_program" as const,
-    appName: "Coffee Express",
-    title: "Group order",
-    isProfileCard: false,
+  const summary = { kind: "mini_program" as const, appName: "Coffee Express", title: "Group order", isProfileCard: false };
+  const miniProgram = {
     appId: "wx0123456789abcdef",
     appUsername: "gh_0123456789ab@app",
     pagePath: "pages/detail/index.html?waybillCode=DEMO123",
     hasShareToken: true,
   };
-  Object.assign(mp.message, { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee Express\nGroup order", summary });
+  Object.assign(mp.message, { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee Express\nGroup order", summary, miniProgram });
   assert.equal(await dispatchNativeMessage(mp), "completed");
   assert.match(mp.runs[0].ctx.BodyForAgent, /\[Mini Program · Coffee Express\]/);
   const inboundContext = JSON.stringify(mp.runs[0].ctx);
-  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "pages/detail/index.html", "DEMO123", "hasShareToken"]) {
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "pages/detail/index.html", "DEMO123", "hasShareToken", "miniProgram"]) {
     assert.ok(!mp.runs[0].ctx.BodyForAgent.includes(hidden), `inbound model text leaked ${hidden}`);
     assert.ok(!inboundContext.includes(hidden), `inbound model context leaked ${hidden}`);
   }
   assert.equal(mp.state.readPending(mp.message.threadId), true);
-  // List read omitting single-read link fields still matches single-message recheck carrying them.
-  const listThenGet = fixture(t, { readPolicy: "on_model_dispatch" });
-  const displayOnly = { kind: "mini_program" as const, appName: "Coffee Express", title: "Group order", isProfileCard: false };
-  Object.assign(listThenGet.message, { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee Express\nGroup order", summary: displayOnly });
-  listThenGet.client.message = async () => ({ ...listThenGet.message, summary });
-  assert.equal(await dispatchNativeMessage(listThenGet), "completed");
-  assert.ok(!listThenGet.runs[0].ctx.BodyForAgent.includes("DEMO123"));
+  // List read omitting single-read `miniProgram` still matches single-message recheck carrying it
+  // because `summary` stays identical (preserving compatibility with already released extensions),
+  // including when a Mini Program card enters group history before a mention.
+  const group = fixture(t, { group: true, mention: true, readPolicy: "on_model_dispatch" });
+  const mpInHistory: NativeMessage = {
+    ...group.message,
+    id: "mp-hist",
+    serverId: "9007199254740998",
+    type: 49,
+    appMessageType: 33,
+    body: "[Mini Program]\nCoffee Express\nGroup order",
+    summary,
+    mentions: { state: "unknown", userIds: [], self: null, all: null, source: null },
+  };
+  group.store.set(mpInHistory.id, mpInHistory);
+  group.store.delete(group.message.id);
+  group.store.set(group.message.id, { ...group.message, body: "What was that link?" });
+  const baseMessage = group.client.message;
+  group.client.message = async (accountId, id) => {
+    const found = await baseMessage(accountId, id);
+    return id === mpInHistory.id ? { ...found, miniProgram } : found;
+  };
+  assert.equal(await dispatchNativeMessage(group), "completed");
+  assert.equal(group.runs.length, 1);
+  assert.match(group.runs[0].ctx.BodyForAgent, /\[Mini Program · Coffee Express\]/);
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "pages/detail/index.html", "DEMO123", "hasShareToken", "miniProgram"]) {
+    assert.ok(!JSON.stringify(group.runs[0].ctx).includes(hidden), `group history context leaked ${hidden}`);
+  }
   const stale = fixture(t);
   Object.assign(stale.message, { type: 49, appMessageType: 33, body: "[Mini Program]\nCoffee Express\nGroup order", summary });
   stale.client.message = async () => ({ ...stale.message, summary: { ...summary, title: "Changed" } });

@@ -1,41 +1,53 @@
 //! Read-only Mini Program card (`49/33` and `49/36`) summary and `<weappinfo>` parsing.
 //!
-//! Display-safe fields (`title`, `description`, `appName`, `isProfileCard`) are returned on
-//! every normalized read. Page link metadata (`appId`, `appUsername`, `pagePath`,
-//! `hasShareToken`) is populated only on single-message reads
-//! (`GET /v1/accounts/{account}/messages/{id}` and `wx messages get`). Raw share token values
-//! (`<shareId>`, `<sharekey>`, etc.) are never returned, logged, or persisted outside the
+//! Display-safe fields (`title`, `description`, `appName`, `isProfileCard`) stay in
+//! `MessageSummary::MiniProgram` identically across every normalized read. Page link
+//! metadata (`appId`, `appUsername`, `pagePath`, `hasShareToken`) is populated as a
+//! separate top-level `miniProgram` object (`MiniProgramCard`) only on single-message reads
+//! (`GET /v1/accounts/{account}/messages/{id}` and `wx messages get`). Raw share token
+//! values (`<shareId>`, `<sharekey>`) are never returned, logged, or persisted outside the
 //! canonical profile row.
 use crate::app_subtypes;
 use crate::message_summary::strip_group_sender_prefix;
 use crate::quotes::{child, leaf};
 use crate::readonly_summaries::{bounded_display_text, child_display, parse_xml_bounded};
 use crate::MessageSummary;
-use serde_json::{json, Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use ts_rs::TS;
 
 const MAX_XML_BYTES: usize = 256 * 1024;
 const MAX_APP_ID_BYTES: usize = 128;
 const MAX_APP_USERNAME_BYTES: usize = 256;
 const MAX_PAGE_PATH_BYTES: usize = 8192;
 
-/// Raw trimmed `<weappinfo>` tags extracted by one shared parser for both
-/// `forwards.rs` echo matching and single-message Mini Program enrichment.
-pub(crate) struct RawWeappTags {
-    pub(crate) app_id: Option<String>,
-    pub(crate) app_username: Option<String>,
-    pub(crate) page_path: Option<String>,
-    pub(crate) has_share_token: bool,
-    pub(crate) weapp_type: Option<i32>,
+/// Read-only Mini Program card (`49/33` and `49/36`) page link metadata read from the
+/// saved message. Populated only on single-message reads
+/// (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists, search, chat previews,
+/// exports, events, quoted/combined cards, and recalled messages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MiniProgramCard {
+    /// Mini Program AppID from `<weappinfo><appid>`. Omitted when absent or invalid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_id: Option<String>,
+    /// Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Omitted when
+    /// absent or invalid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub app_username: Option<String>,
+    /// Mini Program page path including its query string as stored in
+    /// `<weappinfo><pagepath>`. Omitted when absent, invalid, or over 8,192 bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub page_path: Option<String>,
+    /// Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token
+    /// is never returned.
+    pub has_share_token: bool,
 }
 
-struct WeappLinkDetails {
-    app_id: Option<String>,
-    app_username: Option<String>,
-    page_path: Option<String>,
-    has_share_token: bool,
-}
-
-impl WeappLinkDetails {
+impl MiniProgramCard {
     fn from_tags(tags: &RawWeappTags) -> Self {
         Self {
             app_id: tags
@@ -57,6 +69,15 @@ impl WeappLinkDetails {
             && self.page_path.is_none()
             && !self.has_share_token
     }
+}
+
+/// Raw trimmed `<weappinfo>` tags extracted by one shared parser for both
+/// `forwards.rs` echo matching and single-message Mini Program enrichment.
+pub(crate) struct RawWeappTags {
+    pub(crate) app_id: Option<String>,
+    pub(crate) app_username: Option<String>,
+    pub(crate) page_path: Option<String>,
+    pub(crate) has_share_token: bool,
 }
 
 fn trimmed_leaf(node: roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
@@ -94,34 +115,15 @@ fn is_profile_card(subtype: i32, weapp_type: Option<i32>) -> bool {
     subtype == app_subtypes::MINI_PROGRAM && weapp_type == Some(1)
 }
 
-fn has_non_empty_share_tag(parent: roxmltree::Node<'_, '_>) -> bool {
-    parent.children().any(|node| {
+fn has_weapp_share_token(weapp: roxmltree::Node<'_, '_>) -> bool {
+    weapp.children().any(|node| {
         node.is_element()
             && node.tag_name().namespace().is_none()
             && matches!(
                 node.tag_name().name().to_ascii_lowercase().as_str(),
-                "shareid" | "sharekey" | "share_key"
+                "shareid" | "sharekey"
             )
             && leaf(node).is_some_and(|value| !value.trim().is_empty())
-    })
-}
-
-fn has_weapp_share_token(app: roxmltree::Node<'_, '_>, weapp: roxmltree::Node<'_, '_>) -> bool {
-    if has_non_empty_share_tag(weapp) {
-        return true;
-    }
-    // Dynamic / updatable Mini Program cards (subtype 36 or 33) may carry a share key
-    // inside <updatablemsginfo> under <weappinfo> or <appmsg>.
-    [weapp, app].into_iter().any(|parent| {
-        parent.children().any(|node| {
-            node.is_element()
-                && node.tag_name().namespace().is_none()
-                && node
-                    .tag_name()
-                    .name()
-                    .eq_ignore_ascii_case("updatablemsginfo")
-                && has_non_empty_share_tag(node)
-        })
     })
 }
 
@@ -135,8 +137,7 @@ pub(crate) fn raw_weapp_tags(app: roxmltree::Node<'_, '_>) -> Option<RawWeappTag
         app_id: trimmed_leaf(weapp, "appid"),
         app_username: trimmed_leaf(weapp, "username"),
         page_path: trimmed_leaf(weapp, "pagepath"),
-        has_share_token: has_weapp_share_token(app, weapp),
-        weapp_type: trimmed_leaf(weapp, "type").and_then(|raw| raw.parse::<i32>().ok()),
+        has_share_token: has_weapp_share_token(weapp),
     })
 }
 
@@ -148,7 +149,7 @@ pub(crate) fn weapp_echo_key(
     Some((tags.app_username, tags.page_path))
 }
 
-/// Build the display-safe Mini Program summary returned on every normalized read.
+/// Build the display-safe Mini Program summary returned identically on every normalized read.
 pub(crate) fn parse_summary(
     app: roxmltree::Node<'_, '_>,
     subtype: i32,
@@ -170,10 +171,6 @@ pub(crate) fn parse_summary(
         description,
         app_name,
         is_profile_card: is_profile_card(subtype, weapp_type),
-        app_id: None,
-        app_username: None,
-        page_path: None,
-        has_share_token: None,
     })
 }
 
@@ -192,25 +189,13 @@ pub(crate) fn is_mini_program_message(msg: &wechat_profile::Message) -> bool {
     )
 }
 
-fn insert_link_details(summary: &mut Map<String, Value>, details: WeappLinkDetails) {
-    if let Some(app_id) = details.app_id {
-        summary.insert("appId".into(), json!(app_id));
-    }
-    if let Some(app_username) = details.app_username {
-        summary.insert("appUsername".into(), json!(app_username));
-    }
-    if let Some(page_path) = details.page_path {
-        summary.insert("pagePath".into(), json!(page_path));
-    }
-    summary.insert("hasShareToken".into(), json!(details.has_share_token));
-}
-
-/// Populate `<weappinfo>` link metadata on `value["summary"]` for a single-message read.
+/// Populate top-level `value["miniProgram"]` on a single-message read while leaving
+/// `value["summary"]` unchanged so list and single-message summaries remain identical.
 ///
 /// Only top-level `49/33` and `49/36` cards are enriched; quoted cards (`quote.embeddedSummary`)
 /// and combined chat histories (`chatHistory.items`) remain display-safe, matching
 /// `ContactCard.recipientRef`.
-pub(crate) fn enrich_summary(msg: &wechat_profile::Message, value: &mut Value) {
+pub(crate) fn enrich_message(msg: &wechat_profile::Message, value: &mut Value) {
     if !is_mini_program_message(msg) {
         return;
     }
@@ -252,30 +237,16 @@ pub(crate) fn enrich_summary(msg: &wechat_profile::Message, value: &mut Value) {
     let Some(tags) = raw_weapp_tags(app) else {
         return;
     };
-    let details = WeappLinkDetails::from_tags(&tags);
-
-    if let Some(summary) = value.get_mut("summary").and_then(Value::as_object_mut) {
-        if summary.get("kind").and_then(Value::as_str) != Some("mini_program") {
-            return;
-        }
-        insert_link_details(summary, details);
+    let card = MiniProgramCard::from_tags(&tags);
+    let has_mp_summary = value
+        .get("summary")
+        .and_then(|summary| summary.get("kind"))
+        .and_then(Value::as_str)
+        == Some("mini_program");
+    if !has_mp_summary && card.is_empty() {
         return;
     }
-
-    if details.is_empty() {
-        return;
-    }
-    let summary = MessageSummary::MiniProgram {
-        title: None,
-        description: None,
-        app_name: None,
-        is_profile_card: is_profile_card(subtype, tags.weapp_type),
-        app_id: details.app_id,
-        app_username: details.app_username,
-        page_path: details.page_path,
-        has_share_token: Some(details.has_share_token),
-    };
-    if let Ok(serialized) = serde_json::to_value(summary) {
-        value["summary"] = serialized;
+    if let Ok(serialized) = serde_json::to_value(card) {
+        value["miniProgram"] = serialized;
     }
 }

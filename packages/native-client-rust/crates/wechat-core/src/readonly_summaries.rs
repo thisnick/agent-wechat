@@ -754,10 +754,6 @@ mod tests {
                 description: Some("Group order".into()),
                 app_name: Some("Coffee Express".into()),
                 is_profile_card: false,
-                app_id: None,
-                app_username: None,
-                page_path: None,
-                has_share_token: None,
             })
         );
         let mp_json = serde_json::to_string(&mp_share.summary).unwrap();

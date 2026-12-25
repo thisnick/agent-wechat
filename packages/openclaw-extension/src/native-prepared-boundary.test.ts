@@ -89,8 +89,7 @@ test("location metadata binds prepared input without changing older message hash
     ...params,
     message: {
       ...mp,
-      summary: {
-        ...mp.summary,
+      miniProgram: {
         appId: "wx0123456789abcdef",
         appUsername: "gh_0123456789ab@app",
         pagePath: "pages/detail/index.html?waybillCode=DEMO123",

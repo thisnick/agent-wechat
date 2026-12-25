@@ -979,6 +979,7 @@ impl Core {
             if let Some(object) = value.as_object_mut() {
                 object.remove("location");
                 object.remove("summary");
+                object.remove("miniProgram");
                 object.remove("chatHistory");
                 for field in crate::runtime::message_results::RESULT_FIELDS {
                     object.remove(field);

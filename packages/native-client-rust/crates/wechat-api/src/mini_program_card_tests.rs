@@ -1,7 +1,7 @@
 //! HTTP integration tests verifying Mini Program card single-read enrichment,
 //! permissions, and privacy across lists, search, chat lists, events, SSE, and exports.
 use super::*;
-use crate::contracts::{NativeMessage, NativePage};
+use crate::contracts::{NativeMessage, NativePage, NativePageItem};
 use crate::tokens::NativeIssuedAccessToken;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
@@ -45,6 +45,7 @@ const SENSITIVE: &[&str] = &[
     "waybillCode=DEMO123",
     "DEMO123",
     "synthetic_share_id_secret",
+    "miniProgram",
     "hasShareToken",
     "pagePath",
     "appUsername",
@@ -183,7 +184,22 @@ async fn single_message_route_returns_mini_program_link_with_read_scope() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_clean(&forbidden, "403 response");
 
-    // Same `read` scope returns the enriched Mini Program summary without raw shareId.
+    // Same `read` scope returns top-level `miniProgram` without raw shareId, while keeping
+    // `summary` identical to the list read so released OpenClaw extensions stay compatible.
+    let (list_status, list_raw) = get_path(
+        &app,
+        &read_token,
+        "/v1/accounts/one/threads/peer_http/messages",
+    )
+    .await;
+    assert_eq!(list_status, StatusCode::OK);
+    let listed: NativePage<NativeMessage> = serde_json::from_str(&list_raw).unwrap();
+    assert_eq!(listed.items.len(), 1);
+    let NativePageItem::Resource(listed_msg) = &listed.items[0] else {
+        panic!("expected message resource in thread list");
+    };
+    assert!(listed_msg.mini_program.is_none());
+
     let (status, raw) = get_path(
         &app,
         &read_token,
@@ -193,6 +209,7 @@ async fn single_message_route_returns_mini_program_link_with_read_scope() {
     assert_eq!(status, StatusCode::OK);
     assert!(!raw.contains("synthetic_share_id_secret"));
     let parsed: NativeMessage = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed.summary, listed_msg.summary);
     assert_eq!(
         parsed.summary,
         Some(wechat_core::MessageSummary::MiniProgram {
@@ -200,10 +217,15 @@ async fn single_message_route_returns_mini_program_link_with_read_scope() {
             description: Some("Tap to view shipment details".into()),
             app_name: Some("Express Demo".into()),
             is_profile_card: false,
+        })
+    );
+    assert_eq!(
+        parsed.mini_program,
+        Some(wechat_core::MiniProgramCard {
             app_id: Some("wx0123456789abcdef".into()),
             app_username: Some("gh_0123456789ab@app".into()),
             page_path: Some("pages/detail/index.html?waybillCode=DEMO123&from=share".into()),
-            has_share_token: Some(true),
+            has_share_token: true,
         })
     );
 

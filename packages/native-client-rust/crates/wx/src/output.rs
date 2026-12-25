@@ -888,7 +888,9 @@ mod tests {
                 "kind": "mini_program",
                 "appName": "Express Demo",
                 "title": "Parcel delivery status",
-                "isProfileCard": false,
+                "isProfileCard": false
+            },
+            "miniProgram": {
                 "appId": "wx0123456789abcdef",
                 "appUsername": "gh_0123456789ab@app",
                 "pagePath": "pages/detail/index.html?waybillCode=DEMO%2F123&from=share",
@@ -896,6 +898,7 @@ mod tests {
             }
         });
         let text = details(&message);
+        assert!(text.contains("Mini Program:\n"), "{text}");
         assert!(text.contains("  App ID: wx0123456789abcdef\n"), "{text}");
         assert!(
             text.contains("  App Username: gh_0123456789ab@app\n"),
@@ -909,7 +912,7 @@ mod tests {
         );
         assert!(text.contains("  Has Share Token: Yes\n"), "{text}");
 
-        // List rows never display summary link fields even if present on an object.
+        // List rows never display miniProgram link fields even if present on an object.
         let row = message_row(&message).join(" ");
         assert!(row.contains("[Mini Program]"), "{row}");
         assert!(!row.contains("wx0123456789abcdef"), "{row}");
@@ -926,12 +929,15 @@ mod tests {
             "summary": {
                 "kind": "mini_program",
                 "appName": "Express Demo",
-                "isProfileCard": true,
+                "isProfileCard": true
+            },
+            "miniProgram": {
                 "appUsername": "gh_only@app",
                 "hasShareToken": false
             }
         });
         let min_text = details(&minimal);
+        assert!(min_text.contains("Mini Program:\n"), "{min_text}");
         assert!(!min_text.contains("App ID:"), "{min_text}");
         assert!(!min_text.contains("Page Path:"), "{min_text}");
         assert!(

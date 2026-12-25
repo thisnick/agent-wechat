@@ -50,15 +50,9 @@ export function isKnownNativeSummary(summary: MessageSummary | null | undefined)
  * pre-dispatch rechecks stay stable across list vs. single-message reads.
  */
 export function comparableNativeSummary(summary: MessageSummary): MessageSummary {
-  if (summary.kind === "contact_card") {
-    const { recipientRef: _recipientRef, contactId: _contactId, isSelf: _isSelf, avatarAvailable: _avatarAvailable, ...stable } = summary;
-    return stable;
-  }
-  if (summary.kind === "mini_program") {
-    const { appId: _appId, appUsername: _appUsername, pagePath: _pagePath, hasShareToken: _hasShareToken, ...stable } = summary;
-    return stable;
-  }
-  return summary;
+  if (summary.kind !== "contact_card") return summary;
+  const { recipientRef: _recipientRef, contactId: _contactId, isSelf: _isSelf, avatarAvailable: _avatarAvailable, ...stable } = summary;
+  return stable;
 }
 
 export function sameNativeSummary(a: MessageSummary | null | undefined, b: MessageSummary | null | undefined): boolean {

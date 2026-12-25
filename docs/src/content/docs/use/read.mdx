@@ -186,18 +186,19 @@ wx messages get MESSAGE_ID
 ```
 
 ```text
-Summary:
+Mini Program:
   App ID: wx0123456789abcdef
-  App Name: Express Demo
   App Username: gh_0123456789ab@app
   Has Share Token: Yes
+  Page Path: pages/detail/index.html?waybillCode=DEMO123&from=share
+Summary:
+  App Name: Express Demo
   Is Profile Card: No
   Kind: mini_program
-  Page Path: pages/detail/index.html?waybillCode=DEMO123&from=share
   Title: Parcel delivery status
 ```
 
-Add `--json` to parse `summary.appId`, `summary.appUsername`, `summary.pagePath` and `summary.hasShareToken`.
+Add `--json` to parse `miniProgram.appId`, `miniProgram.appUsername`, `miniProgram.pagePath` and `miniProgram.hasShareToken`.
 
 </TabItem>
 <TabItem label="HTTP API">
@@ -206,12 +207,12 @@ Add `--json` to parse `summary.appId`, `summary.appUsername`, `summary.pagePath`
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID"
 ```
 
-The response's `summary` gains `appId`, `appUsername` and `pagePath` (including its query string as stored) when present, plus `hasShareToken` (`true` or `false`). The token needs `read` scope.
+The response includes a `miniProgram` object with `appId`, `appUsername` and `pagePath` (including its query string as stored) when present, plus `hasShareToken` (`true` or `false`), while `summary` stays the same as in message lists. The token needs `read` scope.
 
 </TabItem>
 </Tabs>
 
-- **Only single-message reads include these fields.** Message lists, chat lists, search, exports, event streams, quoted replies and combined chat histories leave them out.
+- **Only single-message reads include `miniProgram`.** Message lists, chat lists, search, exports, event streams, quoted replies and combined chat histories leave it out.
 - **Share tokens stay hidden.** `hasShareToken` says whether the card carries a WeChat share ID or share key without returning its value. Any parameter stored inside `pagePath`'s own query string is returned as stored.
 
 ## Set a reminder about a message
