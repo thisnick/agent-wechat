@@ -1,6 +1,6 @@
-//! Normal video uses the official Linux client's frame sizes and bitrate caps
-//! (see [`playback_limits`]). The rest is an owned encoding policy: keep the
-//! entire video while fitting the legacy upload cap.
+//! Normal video follows the official Linux client's size, frame rate and bitrate
+//! rules (see [`policy`]). The rest is an owned encoding policy: keep the entire
+//! video while fitting the legacy upload cap.
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     fs::File,
@@ -16,52 +16,15 @@ use std::{
 };
 use wechat_error::codes;
 
+#[path = "media_video_policy.rs"]
+mod policy;
+use policy::{playback_limits, EncodePlan, PlaybackLimits, MAX_PLAYBACK_EDGE};
+
 const OUTPUT_LIMIT: usize = wechat_protocol::media::MAX_NATIVE_UPLOAD_BYTES;
 const REPORT_LIMIT: usize = 65_536;
 const STDERR_LIMIT: usize = 16_384;
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(300);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// The largest frame edge a playback copy can have, for any duration.
-const MAX_PLAYBACK_EDGE: u64 = 1280;
-
-struct PlaybackLimits {
-    longest_edge: u64,
-    video_bitrate: u64,
-}
-
-/// The official Linux client's built-in `C2CVideoCompressConfig` (4.1.13.29):
-/// 720x1280 at 1600 kbit/s up to 120 seconds, 540x960 at 1200 kbit/s above.
-/// The client reads only the larger number of each size, as a longest-edge limit.
-fn playback_limits(seconds: u32) -> PlaybackLimits {
-    if seconds <= 120 {
-        PlaybackLimits {
-            longest_edge: MAX_PLAYBACK_EDGE,
-            video_bitrate: 1_600_000,
-        }
-    } else {
-        PlaybackLimits {
-            longest_edge: 960,
-            video_bitrate: 1_200_000,
-        }
-    }
-}
-
-/// FFmpeg's `scale` with the official client's rounding (`modiVideoPara`). A
-/// frame over the limit gets the limit as its longest edge and a shorter edge
-/// rounded to the nearest multiple of 16. Other frames keep their size, with
-/// odd edges rounded up to even. FFmpeg applies this after display rotation.
-fn playback_scale(longest_edge: u64) -> String {
-    let edge = |this: &str, other: &str| {
-        format!(
-            "if(gt(max(iw,ih),{longest_edge}),\
-             if(gte({this},{other}),{longest_edge},\
-             max(16,trunc((trunc({this}*{longest_edge}/{other})+8)/16)*16)),\
-             ceil({this}/2)*2)"
-        )
-    };
-    format!("scale=w='{}':h='{}'", edge("iw", "ih"), edge("ih", "iw"))
-}
 
 /// [`prepare_normal_file`] for a source held in memory.
 #[cfg(test)]
@@ -89,12 +52,12 @@ pub(super) fn prepare_normal(
     prepare_normal_file(&source, seconds, cancelled)
 }
 
-/// Produce one MP4 with H.264 Main/yuv420p, the size from [`playback_scale`], at most
-/// 30 frames/second, and stereo 48kHz AAC when the source has audio. The bitrate
-/// budget reserves 20% of the upload cap for muxing/encoder variation. Inputs
-/// that cannot fit even 32kbps video plus 64kbps audio are refused. A file-size
-/// stop is only a safety guard: independently decoded frame counts and video
-/// durations must still match before any bytes are returned.
+/// Produce one MP4 with 8-bit H.264 and at most stereo 48 kHz AAC, no larger or
+/// faster than [`policy`] allows. A source that already qualifies keeps its
+/// encoded video; anything else is encoded. Inputs that cannot fit even 32kbps
+/// video plus 64kbps audio are refused. A file-size stop is only a safety
+/// guard: the frame count and video duration must still match before any bytes
+/// are returned.
 ///
 /// The source is a private file that FFprobe and FFmpeg read directly; it is
 /// never loaded into memory.
@@ -118,21 +81,56 @@ pub(super) fn prepare_normal_file(
             .mode(0o600)
             .open(&output)?,
     );
-    let original = probe(source, false, deadline, &mut cancelled)?;
+    let original = probe(source, false, Frames::Packets, deadline, &mut cancelled)?;
     ensure!(
         original.container_duration.ceil() as u32 == seconds,
         codes::VIDEO_DURATION_CHANGED
     );
     let limits = playback_limits(seconds);
-    let video_bitrate =
-        bitrate_budget(original.duration, original.audio)?.min(limits.video_bitrate);
+    let budget = bitrate_budget(original.duration, original.audio)?;
+    let copied = policy::can_copy_video(&original, &limits, budget)
+        && match copy_video(source, &output, &original, deadline, &mut cancelled) {
+            Ok(()) => true,
+            // A damaged or unusual stream can still be encoded. A cancelled job
+            // stops here instead.
+            Err(_) => {
+                cancelled()?;
+                false
+            }
+        };
+    if !copied {
+        // An oversized copy would trip the encoder's own size check.
+        File::create(&output)?;
+        encode_video(
+            source,
+            &output,
+            &original,
+            (&limits, budget),
+            deadline,
+            &mut cancelled,
+        )?;
+    }
+    cancelled()?;
+    let mut bytes = Vec::new();
+    File::open(&output)?
+        .take(OUTPUT_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= OUTPUT_LIMIT,
+        codes::MEDIA_ENCODER_OUTPUT_LIMIT
+    );
+    cancelled()?;
+    Ok(bytes)
+}
+
+/// FFmpeg reading one private file, with every other input refused.
+fn ffmpeg(source: &Path, strict: bool) -> Command {
     let mut command = Command::new("ffmpeg");
+    command.args(["-v", "error", "-nostdin", "-y"]);
+    if strict {
+        command.arg("-xerror");
+    }
     command.args([
-        "-v",
-        "error",
-        "-nostdin",
-        "-y",
-        "-xerror",
         "-max_alloc",
         "67108864",
         "-protocol_whitelist",
@@ -149,74 +147,129 @@ pub(super) fn prepare_normal_file(
         "1",
         "-i",
     ]);
-    command.arg(source).args([
-        "-map",
-        // `V` skips attached pictures (cover art), which FFmpeg lists as video.
-        "0:V:0",
-        "-map",
-        "0:a:0?",
-        "-map_metadata",
-        "-1",
-        "-map_chapters",
-        "-1",
-        "-sn",
-        "-dn",
-        "-vf",
-        // Full-range sources (yuvj420p or color_range=pc) keep their range
-        // through the encoder on FFmpeg 7 and later unless it is converted
-        // here, and the result would fail the yuv420p check below.
-        &format!(
-            "{}:out_range=tv,setsar=1,fps=30",
-            playback_scale(limits.longest_edge)
-        ),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "fast",
-        "-profile:v",
-        "main",
-        // Level 3.1 ends at 1280x720. A 3:4 or square video needs more.
-        "-level:v",
-        "4.0",
-        "-pix_fmt",
-        "yuv420p",
-        "-threads",
-        "2",
-        "-b:v",
-    ]);
+    command.arg(source);
     command
+}
+
+/// The streams a playback copy has, without the source's metadata.
+const STREAM_OPTIONS: &[&str] = &[
+    "-map",
+    // `V` skips attached pictures (cover art), which FFmpeg lists as video.
+    "0:V:0",
+    "-map",
+    "0:a:0?",
+    "-map_metadata",
+    "-1",
+    "-map_chapters",
+    "-1",
+    "-sn",
+    "-dn",
+];
+const AUDIO_BITRATE: u64 = 64_000;
+const AUDIO_OPTIONS: &[&str] = &["-c:a", "aac", "-b:a", "64000", "-ac", "2", "-ar", "48000"];
+
+/// Rewrite the container around the source's own video, which removes its
+/// metadata (a phone records the location there), then decode the result
+/// strictly so a damaged stream is encoded instead. Cameras can also write
+/// metadata between the frames, in H.264's SEI units (type 6).
+fn copy_video(
+    source: &Path,
+    output: &Path,
+    original: &VideoProbe,
+    deadline: Instant,
+    cancelled: &mut impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let mut command = ffmpeg(source, true);
+    command
+        .args(STREAM_OPTIONS)
+        .args(["-c:v", "copy", "-bsf:v", "filter_units=remove_types=6"]);
+    if original.copy_audio {
+        command.args(["-c:a", "copy"]);
+    } else {
+        command.args(AUDIO_OPTIONS);
+    }
+    command
+        .args(["-movflags", "+faststart", "-fs"])
+        .arg((OUTPUT_LIMIT + 1).to_string())
+        .args(["-f", "mp4"])
+        .arg(output);
+    execute(command, Some(output), deadline, cancelled)?;
+    let copied = probe(output, true, Frames::Packets, deadline, cancelled)?;
+    check_duration(original, &copied)?;
+    let mut decode = ffmpeg(output, true);
+    decode.args(["-f", "null", "-"]);
+    execute(decode, None, deadline, cancelled)?;
+    Ok(())
+}
+
+/// Encode the source. A few damaged frames are concealed or skipped, as players
+/// do; FFmpeg fails when more than a tenth of them cannot be decoded.
+fn encode_video(
+    source: &Path,
+    output: &Path,
+    original: &VideoProbe,
+    (limits, budget): (&PlaybackLimits, u64),
+    deadline: Instant,
+    cancelled: &mut impl FnMut() -> Result<()>,
+) -> Result<()> {
+    let tone_map = original.hdr_transfer().is_some() && tone_mapping_available(deadline, cancelled);
+    let EncodePlan {
+        filter,
+        video_bitrate,
+    } = policy::encode_plan(original, limits, budget, tone_map);
+    let mut command = ffmpeg(source, false);
+    command
+        .args(STREAM_OPTIONS)
+        .args(["-max_error_rate", "0.1", "-vf"])
+        // Full-range sources (yuvj420p or color_range=pc) keep their range
+        // through the encoder on FFmpeg 7 and later unless the filter converts
+        // it, and the result would fail the yuv420p check below.
+        .arg(filter)
+        .args(["-c:v", "libx264", "-preset", "fast", "-profile:v", "main"])
+        // Level 3.1 ends at 1280x720. A 3:4 or square video needs more.
+        .args(["-level:v", "4.0", "-pix_fmt", "yuv420p", "-threads", "2"]);
+    if tone_map {
+        command.args(["-color_primaries", "bt709", "-color_trc", "bt709"]);
+        command.args(["-colorspace", "bt709"]);
+    }
+    command
+        .arg("-b:v")
         .arg(video_bitrate.to_string())
         .args(["-maxrate", &video_bitrate.to_string(), "-bufsize"])
         .arg((video_bitrate * 2).to_string())
-        .args([
-            "-c:a", "aac", "-b:a", "64000", "-ac", "2", "-ar", "48000", "-t",
-        ])
+        .args(AUDIO_OPTIONS)
+        .arg("-t")
         .arg(format!("{:.9}", original.duration))
         .args(["-movflags", "+faststart", "-fs"])
         .arg((OUTPUT_LIMIT + 1).to_string())
         .args(["-f", "mp4"])
-        .arg(&output);
-    execute(command, Some(&output), deadline, &mut cancelled)?;
-    let encoded = probe(&output, true, deadline, &mut cancelled)?;
+        .arg(output);
+    run(command, Some(output), Reports::Ignored, deadline, cancelled)?;
+    let encoded = probe(output, true, Frames::Decoded, deadline, cancelled)?;
+    check_duration(original, &encoded)
+}
+
+fn check_duration(original: &VideoProbe, prepared: &VideoProbe) -> Result<()> {
     let tolerance = (2.0 / original.frame_rate)
-        .max(2.0 / encoded.frame_rate)
+        .max(2.0 / prepared.frame_rate)
         .max(0.1);
     ensure!(
-        (encoded.duration - original.duration).abs() <= tolerance
-            && encoded.audio == original.audio,
+        (prepared.duration - original.duration).abs() <= tolerance
+            && prepared.audio == original.audio,
         codes::VIDEO_ENCODER_DURATION_MISMATCH
     );
-    cancelled()?;
-    let mut bytes = Vec::new();
-    File::open(&output)?
-        .take(OUTPUT_LIMIT as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= OUTPUT_LIMIT,
-        codes::MEDIA_ENCODER_OUTPUT_LIMIT
-    );
-    cancelled()?;
-    Ok(bytes)
+    Ok(())
+}
+
+/// Whether FFmpeg here can convert HDR: `zscale` needs a build with zimg. HDR
+/// is sent unconverted without it.
+fn tone_mapping_available(deadline: Instant, cancelled: &mut impl FnMut() -> Result<()>) -> bool {
+    ["zscale", "tonemap"].iter().all(|filter| {
+        let mut command = Command::new("ffmpeg");
+        command.args(["-hide_banner", "-h", &format!("filter={filter}")]);
+        run(command, None, Reports::Ignored, deadline, cancelled)
+            .is_ok_and(|out| String::from_utf8_lossy(&out).contains(&format!("Filter {filter}")))
+    })
 }
 
 fn validate_input_length(length: usize) -> Result<()> {
@@ -233,7 +286,7 @@ fn bitrate_budget(duration: f64, audio: bool) -> Result<u64> {
         codes::VIDEO_DURATION_LIMIT
     );
     let total = (OUTPUT_LIMIT as f64 * 8.0 * 0.8 / duration).floor() as u64;
-    let video = total.saturating_sub(if audio { 64_000 } else { 0 });
+    let video = total.saturating_sub(if audio { AUDIO_BITRATE } else { 0 });
     ensure!(video >= 32_000, codes::NORMAL_VIDEO_SIZE_LIMIT);
     Ok(video.min(2_000_000))
 }
@@ -246,13 +299,35 @@ pub(crate) struct VideoProbe {
     pub(crate) width: u64,
     pub(crate) height: u64,
     pub(crate) codec: String,
+    /// The video stream's rate, else the file's; the maximum when neither is known.
+    video_bitrate: u64,
+    color_transfer: String,
+    plain_h264: bool,
+    /// The audio can be copied, or there is none.
+    copy_audio: bool,
+    /// The frames are evenly spaced, so the average rate describes them all.
+    even_timing: bool,
+    /// The file holds frames it does not show, as after a trim without encoding.
+    hidden_frames: bool,
 }
 
-fn parse_probe(bytes: &[u8], normal: bool) -> Result<VideoProbe> {
-    parse_probe_inner(bytes, normal, true)
+impl VideoProbe {
+    fn hdr_transfer(&self) -> Option<&str> {
+        Some(self.color_transfer.as_str()).filter(|name| policy::is_hdr_transfer(name))
+    }
 }
 
-fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result<VideoProbe> {
+/// How [`probe`] checks that a file holds the video it advertises.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Frames {
+    /// Read the packets, which finds a truncated file without decoding it. For
+    /// a source, which is decoded once anyway when it is prepared.
+    Packets,
+    /// Decode every frame. For a file the encoder wrote.
+    Decoded,
+}
+
+fn parse_probe(bytes: &[u8], normal: bool, frames: Option<Frames>) -> Result<VideoProbe> {
     ensure!(bytes.len() <= REPORT_LIMIT, codes::MEDIA_PROBE_OUTPUT_LIMIT);
     let result: serde_json::Value =
         serde_json::from_slice(bytes).context(codes::MEDIA_PROBE_FAILED)?;
@@ -315,22 +390,30 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
         duration <= 3600.0 && container_duration <= 3600.05,
         codes::VIDEO_DURATION_LIMIT
     );
-    let (numerator, denominator) = video["avg_frame_rate"]
-        .as_str()
-        .and_then(|s| s.split_once('/'))
-        .context(codes::MEDIA_PROBE_FAILED)?;
-    let frame_rate = numerator
-        .parse::<f64>()
-        .context(codes::MEDIA_PROBE_FAILED)?
-        / denominator
-            .parse::<f64>()
+    let rate = |value: &serde_json::Value| -> Result<f64> {
+        let (numerator, denominator) = value
+            .as_str()
+            .and_then(|s| s.split_once('/'))
             .context(codes::MEDIA_PROBE_FAILED)?;
+        Ok(numerator
+            .parse::<f64>()
+            .context(codes::MEDIA_PROBE_FAILED)?
+            / denominator
+                .parse::<f64>()
+                .context(codes::MEDIA_PROBE_FAILED)?)
+    };
+    let frame_rate = rate(&video["avg_frame_rate"])?;
     ensure!(
         frame_rate.is_finite() && frame_rate > 0.0 && frame_rate <= 1000.0,
         codes::VIDEO_FRAME_RATE_LIMIT
     );
-    if require_frames {
-        let frames = video["nb_read_frames"]
+    let mut hidden_frames = false;
+    if let Some(counted) = frames {
+        let key = match counted {
+            Frames::Packets => "nb_read_packets",
+            Frames::Decoded => "nb_read_frames",
+        };
+        let frames = video[key]
             .as_str()
             .and_then(|s| s.parse::<u64>().ok())
             .context(codes::MEDIA_PROBE_FAILED)?;
@@ -339,11 +422,15 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
             codes::VIDEO_FRAME_COUNT_LIMIT
         );
         // Reading/decoding every frame prevents a muxer's unchanged duration
-        // from disguising early termination at the file-size guard.
+        // from disguising early termination at the file-size guard. A trimmed
+        // video keeps packets outside its shown range, so more are accepted.
+        let excess = frames as f64 / frame_rate - duration;
+        let tolerance = (2.0 / frame_rate).max(0.1);
         ensure!(
-            (frames as f64 / frame_rate - duration).abs() <= (2.0 / frame_rate).max(0.1),
+            excess >= -tolerance && (counted == Frames::Packets || excess <= tolerance),
             codes::VIDEO_ENCODER_INCOMPLETE
         );
+        hidden_frames = excess > tolerance;
     }
     if normal {
         ensure!(
@@ -359,12 +446,19 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
         if let Some(audio) = audios.first() {
             ensure!(
                 audio["codec_name"] == "aac"
-                    && audio["sample_rate"] == "48000"
-                    && audio["channels"] == 2,
+                    && audio["sample_rate"]
+                        .as_str()
+                        .and_then(|rate| rate.parse::<u32>().ok())
+                        .is_some_and(|rate| rate <= 48_000)
+                    && matches!(audio["channels"].as_u64(), Some(1 | 2)),
                 codes::NORMAL_VIDEO_FORMAT
             );
         }
     }
+    let bitrate = |value: &serde_json::Value| {
+        let rate = value["bit_rate"].as_str()?.parse::<u64>().ok()?;
+        (rate > 0).then_some(rate)
+    };
     Ok(VideoProbe {
         duration,
         container_duration,
@@ -373,12 +467,27 @@ fn parse_probe_inner(bytes: &[u8], normal: bool, require_frames: bool) -> Result
         width,
         height,
         codec: video["codec_name"].as_str().unwrap_or_default().to_owned(),
+        video_bitrate: bitrate(video)
+            .or_else(|| bitrate(&result["format"]))
+            .unwrap_or(u64::MAX),
+        color_transfer: video["color_transfer"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        plain_h264: policy::is_plain_h264(video),
+        copy_audio: audios
+            .first()
+            .is_none_or(|audio| policy::can_copy_audio(audio, duration)),
+        even_timing: rate(&video["r_frame_rate"])
+            .is_ok_and(|base| (base - frame_rate).abs() <= frame_rate / 500.0),
+        hidden_frames,
     })
 }
 
 pub(crate) fn probe(
     path: &Path,
     normal: bool,
+    frames: Frames,
     deadline: Instant,
     cancelled: &mut impl FnMut() -> Result<()>,
 ) -> Result<VideoProbe> {
@@ -402,19 +511,29 @@ pub(crate) fn probe(
             "-threads",
             "1",
             "-show_entries",
-            "stream=codec_name,codec_type,pix_fmt,width,height,duration,avg_frame_rate,nb_read_frames,sample_rate,channels:stream_disposition=attached_pic:format=duration",
+            "stream=codec_name,codec_type,profile,level,pix_fmt,width,height,duration,bit_rate,avg_frame_rate,r_frame_rate,nb_read_frames,nb_read_packets,sample_rate,channels,sample_aspect_ratio,field_order,color_range,color_transfer:stream_disposition=attached_pic:stream_side_data=rotation:format=duration,bit_rate",
             "-of",
             "json",
         ]);
         if count_frames {
-            command.arg("-count_frames");
+            command.arg(match frames {
+                Frames::Packets => "-count_packets",
+                Frames::Decoded => "-count_frames",
+            });
         }
         command.arg(path);
-        let bytes = execute(command, None, deadline, cancelled)?;
+        // FFprobe reports damage in a source that the encoder can conceal. A
+        // file the encoder wrote must have none.
+        let reports = if normal || frames == Frames::Decoded {
+            Reports::Refused
+        } else {
+            Reports::Ignored
+        };
+        let bytes = run(command, None, reports, deadline, cancelled)?;
         if count_frames {
-            return parse_probe(&bytes, normal);
+            return parse_probe(&bytes, normal, Some(frames));
         }
-        parse_probe_inner(&bytes, normal, false)?;
+        parse_probe(&bytes, normal, None)?;
     }
     unreachable!("full frame-count pass returns above")
 }
@@ -443,9 +562,27 @@ fn read_pipe(mut pipe: impl Read, limit: usize, overflow: Arc<AtomicBool>) -> Re
     }
 }
 
+/// What an error message from a command that succeeded means. A flood of them
+/// stops the command either way.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reports {
+    Refused,
+    Ignored,
+}
+
 pub(crate) fn execute(
+    command: Command,
+    output: Option<&Path>,
+    deadline: Instant,
+    cancelled: &mut impl FnMut() -> Result<()>,
+) -> Result<Vec<u8>> {
+    run(command, output, Reports::Refused, deadline, cancelled)
+}
+
+fn run(
     mut command: Command,
     output: Option<&Path>,
+    reports: Reports,
     deadline: Instant,
     cancelled: &mut impl FnMut() -> Result<()>,
 ) -> Result<Vec<u8>> {
@@ -501,10 +638,18 @@ pub(crate) fn execute(
         .map_err(|_| anyhow::anyhow!(codes::MEDIA_ENCODER_FAILED))?;
     status?;
     let bytes = stdout?;
-    ensure!(stderr?.is_empty(), codes::MEDIA_ENCODER_FAILED);
+    let stderr = stderr?;
+    ensure!(
+        stderr.is_empty() || reports == Reports::Ignored,
+        codes::MEDIA_ENCODER_FAILED
+    );
     cancelled()?;
     Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "media_video_source_tests.rs"]
+mod source_tests;
 
 #[cfg(test)]
 mod tests {
@@ -676,13 +821,22 @@ mod tests {
     #[test]
     fn normal_video_rejects_truncation_and_changed_format() {
         let mut value = report();
-        assert!(parse_probe(&serde_json::to_vec(&value).unwrap(), true).is_ok());
+        assert!(parse_probe(
+            &serde_json::to_vec(&value).unwrap(),
+            true,
+            Some(Frames::Decoded)
+        )
+        .is_ok());
         value["streams"][0]["nb_read_frames"] = json!("30");
-        assert!(parse_probe(&serde_json::to_vec(&value).unwrap(), true)
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("incomplete"));
+        assert!(parse_probe(
+            &serde_json::to_vec(&value).unwrap(),
+            true,
+            Some(Frames::Decoded)
+        )
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("incomplete"));
         for (key, invalid) in [
             ("codec_name", json!("hevc")),
             ("width", json!(1920)),
@@ -690,7 +844,12 @@ mod tests {
         ] {
             let mut value = report();
             value["streams"][0][key] = invalid;
-            assert!(parse_probe(&serde_json::to_vec(&value).unwrap(), true).is_err());
+            assert!(parse_probe(
+                &serde_json::to_vec(&value).unwrap(),
+                true,
+                Some(Frames::Decoded)
+            )
+            .is_err());
         }
     }
 
@@ -736,7 +895,7 @@ mod tests {
             let output = dir.path().join("normal.mp4");
             std::fs::write(&output, encoded).unwrap();
             let deadline = Instant::now() + PREPARE_TIMEOUT;
-            let probe = probe(&output, true, deadline, &mut || Ok(())).unwrap();
+            let probe = probe(&output, true, Frames::Decoded, deadline, &mut || Ok(())).unwrap();
             assert_eq!((probe.width, probe.height), expected, "{source} {seconds}s");
         }
     }
@@ -766,7 +925,7 @@ mod tests {
         let output = dir.path().join("normal.mp4");
         std::fs::write(&output, encoded).unwrap();
         let deadline = Instant::now() + PREPARE_TIMEOUT;
-        let probe = probe(&output, true, deadline, &mut || Ok(())).unwrap();
+        let probe = probe(&output, true, Frames::Decoded, deadline, &mut || Ok(())).unwrap();
         assert_eq!((probe.width, probe.height), (960, 1280));
     }
 
@@ -885,9 +1044,13 @@ mod tests {
         assert_eq!(openssl::sha::sha256(&input), original_hash);
         let output = dir.path().join("normal.mp4");
         std::fs::write(&output, encoded).unwrap();
-        let probe = probe(&output, true, Instant::now() + PREPARE_TIMEOUT, &mut || {
-            Ok(())
-        })
+        let probe = probe(
+            &output,
+            true,
+            Frames::Decoded,
+            Instant::now() + PREPARE_TIMEOUT,
+            &mut || Ok(()),
+        )
         .unwrap();
         assert!((probe.duration - 3.0).abs() < 0.1);
         assert!(probe.audio);
@@ -912,7 +1075,11 @@ mod tests {
         let probe = |streams: Vec<serde_json::Value>| {
             let mut value = report();
             value["streams"] = serde_json::Value::Array(streams);
-            parse_probe(&serde_json::to_vec(&value).unwrap(), false)
+            parse_probe(
+                &serde_json::to_vec(&value).unwrap(),
+                false,
+                Some(Frames::Decoded),
+            )
         };
         let mut phone = vec![video.clone(), aac.clone(), spatial];
         phone.extend(std::iter::repeat_n(metadata.clone(), 7));
@@ -1010,9 +1177,13 @@ mod tests {
         let encoded = prepare_normal(&input, 1, || Ok(())).unwrap();
         let output = dir.path().join("normal.mp4");
         std::fs::write(&output, encoded).unwrap();
-        let probe = probe(&output, true, Instant::now() + PREPARE_TIMEOUT, &mut || {
-            Ok(())
-        })
+        let probe = probe(
+            &output,
+            true,
+            Frames::Decoded,
+            Instant::now() + PREPARE_TIMEOUT,
+            &mut || Ok(()),
+        )
         .unwrap();
         assert!(probe.audio);
     }
