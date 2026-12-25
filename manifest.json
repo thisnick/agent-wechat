@@ -1,0 +1,22 @@
+[
+  {
+    "name": "official-accounts-read",
+    "description": "Browsing followed Official Accounts, refreshing a profile, reading a secondary article from a multi-article push, and opening its chat.",
+    "viewport": "desktop",
+    "seconds": 13.6,
+    "chapters": [
+      {
+        "title": "Official Accounts",
+        "at": 0.712
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "official-accounts-read.gif",
+      "mp4": "official-accounts-read.mp4",
+      "frames": "official-accounts-read-frames.png"
+    },
+    "commit": "0a5d73ecdf79ad8da667f9c87a65f0c4b2e75fa1",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51747836395"
+  }
+]
