@@ -742,3 +742,103 @@ fn a_null_break_flag_reads_as_joined() {
         Some(0)
     );
 }
+
+#[test]
+fn stored_timeline_rows_orders_unsigned_tids_excludes_ignored_and_reports_coverage() {
+    let temp = tempfile::tempdir().unwrap();
+    let (location, mut keys, _) =
+        initialize_profile(temp.path().join("profile"), &[9; 32]).unwrap();
+    let options = WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "sns-search-test".into(),
+    };
+    // Profile without sns.db reports has_database=false and empty rows.
+    std::fs::remove_file(location.root().join("db_storage/sns/sns.db")).unwrap();
+    keys.databases.remove("sns/sns.db");
+    let empty_reader = reader(&location, &keys);
+    assert!(empty_reader
+        .stored_timeline_rows(None, None, 10)
+        .unwrap()
+        .is_empty());
+    let empty_cov = empty_reader.stored_moments_coverage(None).unwrap();
+    assert!(!empty_cov.has_database);
+    assert_eq!(empty_cov.saved_count, 0);
+    assert!(!empty_cov.has_gaps);
+
+    let feed = MomentTimeline::Feed;
+    let make = |tid: u64, author: &str| {
+        let xml = format!(
+            "<TimelineObject><username>{author}</username><contentDesc>p {tid}</contentDesc>\
+             <ContentObject><type>2</type></ContentObject></TimelineObject>"
+        );
+        crate::stage_moment(
+            &MomentObject {
+                id: tid,
+                create_time: 100,
+                object_desc: xml.into_bytes(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap()
+    };
+    let rows = vec![
+        make(u64::MAX, "wxid_a"),
+        make(BIG + 5, "wxid_b"),
+        make(BIG, "wxid_a"),
+        make(BIG - 1, "wxid_a"),
+        make(42, "wxid_b"),
+    ];
+    let key = crate::apply_initialize_moments(&location, &keys, &[9; 32], &options).unwrap();
+    keys.databases.insert("sns/sns.db".into(), key);
+    crate::apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    // Mute BIG+5 so it enters SnsIgnoredDataItem.
+    crate::apply_moments_sync(
+        &location,
+        &keys,
+        &[crate::MomentSyncWrite::Mute {
+            tid: BIG + 5,
+            muted: true,
+        }],
+        &options,
+    )
+    .unwrap();
+
+    let r = reader(&location, &keys);
+    let all: Vec<u64> = r
+        .stored_timeline_rows(None, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(all, [u64::MAX, BIG, BIG - 1, 42]);
+
+    // `before = Some(BIG)` crosses the signed i64 boundary cleanly.
+    let below_big: Vec<u64> = r
+        .stored_timeline_rows(None, Some(BIG), 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(below_big, [BIG - 1, 42]);
+
+    // Author filter scopes both rows and coverage.
+    let only_a: Vec<u64> = r
+        .stored_timeline_rows(Some("wxid_a"), None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(only_a, [u64::MAX, BIG, BIG - 1]);
+
+    let feed_cov = r.stored_moments_coverage(None).unwrap();
+    assert!(feed_cov.has_database);
+    assert_eq!(feed_cov.saved_count, 4);
+    assert!(feed_cov.has_gaps);
+
+    let author_cov = r.stored_moments_coverage(Some("wxid_a")).unwrap();
+    assert!(author_cov.has_database);
+    assert_eq!(author_cov.saved_count, 3);
+    assert!(!author_cov.has_gaps);
+}

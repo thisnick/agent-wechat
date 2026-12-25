@@ -8,6 +8,47 @@ use rusqlite::{types::Value, OptionalExtension};
 /// Most rows one page read returns.
 pub const MAX_MOMENT_ROWS: usize = 200;
 
+/// Maximum number of raw `SnsTimeLine` rows returned in one call to
+/// [`ProfileReader::stored_timeline_rows`].
+pub const MAX_STORED_MOMENT_BATCH: usize = 500;
+
+/// One raw stored row from `SnsTimeLine`, returned by
+/// [`ProfileReader::stored_timeline_rows`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StoredMomentRow {
+    /// Unsigned 64-bit post ID.
+    pub tid: u64,
+    /// Author's WeChat ID from `SnsTimeLine.user_name` (empty when NULL).
+    pub user_name: String,
+    /// Stored `<SnsDataItem>` or `<TimelineObject>` XML from
+    /// `SnsTimeLine.content` (empty when NULL).
+    pub content: String,
+}
+
+/// Local coverage of stored Moments in `sns/sns.db`, returned by
+/// [`ProfileReader::stored_moments_coverage`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StoredMomentsCoverage {
+    /// Whether `sns/sns.db` is present and readable in the profile.
+    pub has_database: bool,
+    /// Number of visible `SnsTimeLine` rows in scope (excluding
+    /// `SnsIgnoredDataItem` rows, and scoped to `author` when given).
+    pub saved_count: u64,
+    /// Whether the break-flag table for the scope (`SnsMainTimeLineBreakFlag`
+    /// for the feed, or `SnsUserTimeLineBreakFlagV2` for an author) has at
+    /// least one row with `break_flag != 0`.
+    pub has_gaps: bool,
+}
+
+fn has_ignored_table(db: &rusqlite::Connection) -> Result<bool> {
+    Ok(
+        crate::schema::inspect_named_table(db, "SnsIgnoredDataItem")?
+            .is_some_and(|table| table.columns.iter().any(|col| col.name == "tid")),
+    )
+}
+
 /// One listed feed or album row with its stored post.
 #[derive(Clone)]
 pub struct MomentRow {
@@ -427,5 +468,137 @@ impl ProfileReader {
             out.push((tid, files));
         }
         Ok(out)
+    }
+
+    /// Read up to `limit` (1 to [`MAX_STORED_MOMENT_BATCH`]) visible rows
+    /// directly from `SnsTimeLine`, newest first by unsigned 64-bit post ID
+    /// (`ORDER BY (tid < 0) DESC, tid DESC`), excluding rows in
+    /// `SnsIgnoredDataItem`. Optionally scopes to `author` (`user_name = ?`)
+    /// and continues strictly below `before` in unsigned 64-bit order.
+    /// Returns an empty list when `sns/sns.db` is absent.
+    pub fn stored_timeline_rows(
+        &self,
+        author: Option<&str>,
+        before: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<StoredMomentRow>> {
+        if limit == 0 || limit > MAX_STORED_MOMENT_BATCH {
+            return Err(ProfileError::InvalidQuery);
+        }
+        if let Some(user) = author {
+            crate::projection::identity(user)?;
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(Vec::new());
+        };
+        let mut conditions = Vec::new();
+        let mut values = Vec::new();
+        if has_ignored_table(&db)? {
+            conditions.push(
+                "NOT EXISTS(SELECT 1 FROM SnsIgnoredDataItem i WHERE i.tid=t.tid)".to_owned(),
+            );
+        }
+        if let Some(user) = author {
+            values.push(Value::Text(user.to_owned()));
+            conditions.push(format!("t.user_name=?{}", values.len()));
+        }
+        if let Some(before) = before {
+            let signed = before as i64;
+            values.push(Value::Integer(signed));
+            let param = values.len();
+            if signed < 0 {
+                conditions.push(format!("(t.tid>=0 OR t.tid<?{param})"));
+            } else {
+                conditions.push(format!("(t.tid>=0 AND t.tid<?{param})"));
+            }
+        }
+        values.push(Value::Integer(limit as i64));
+        let limit_param = values.len();
+        let where_clause = if conditions.is_empty() {
+            "1".to_owned()
+        } else {
+            conditions.join(" AND ")
+        };
+        let sql = format!(
+            "SELECT t.tid,t.user_name,t.content FROM SnsTimeLine t \
+             WHERE {where_clause} \
+             ORDER BY (t.tid < 0) DESC, t.tid DESC \
+             LIMIT ?{limit_param}"
+        );
+        let mut query = db.prepare(&sql)?;
+        let rows = query
+            .query_map(rusqlite::params_from_iter(values), |row| {
+                Ok((
+                    row.get::<_, Option<i64>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let out = rows
+            .into_iter()
+            .filter_map(|(tid, user_name, content)| {
+                Some(StoredMomentRow {
+                    tid: tid? as u64,
+                    user_name: user_name.unwrap_or_default(),
+                    content: content.unwrap_or_default(),
+                })
+            })
+            .collect();
+        Ok(out)
+    }
+
+    /// Lightweight coverage summary of stored Moments in `sns/sns.db`: count
+    /// of visible `SnsTimeLine` rows (excluding `SnsIgnoredDataItem`, scoped
+    /// to `author` when given) and whether the corresponding break-flag table
+    /// records any gap (`break_flag != 0`). Returns `has_database: false` when
+    /// `sns/sns.db` is absent.
+    pub fn stored_moments_coverage(&self, author: Option<&str>) -> Result<StoredMomentsCoverage> {
+        if let Some(user) = author {
+            crate::projection::identity(user)?;
+        }
+        let Some(db) = self.sns()? else {
+            return Ok(StoredMomentsCoverage::default());
+        };
+        let mut conditions = Vec::new();
+        let mut values = Vec::new();
+        if has_ignored_table(&db)? {
+            conditions.push(
+                "NOT EXISTS(SELECT 1 FROM SnsIgnoredDataItem i WHERE i.tid=t.tid)".to_owned(),
+            );
+        }
+        if let Some(user) = author {
+            values.push(Value::Text(user.to_owned()));
+            conditions.push(format!("t.user_name=?{}", values.len()));
+        }
+        let where_clause = if conditions.is_empty() {
+            "1".to_owned()
+        } else {
+            conditions.join(" AND ")
+        };
+        let count_sql = format!("SELECT COUNT(*) FROM SnsTimeLine t WHERE {where_clause}");
+        let saved_count: i64 =
+            db.query_row(&count_sql, rusqlite::params_from_iter(values), |row| {
+                row.get(0)
+            })?;
+        let has_gaps: bool = match author {
+            Some(user) => db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM SnsUserTimeLineBreakFlagV2 \
+                 WHERE user_name=?1 AND COALESCE(break_flag,0)!=0)",
+                [user],
+                |row| row.get(0),
+            )?,
+            None => db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM SnsMainTimeLineBreakFlag \
+                 WHERE COALESCE(break_flag,0)!=0)",
+                [],
+                |row| row.get(0),
+            )?,
+        };
+        Ok(StoredMomentsCoverage {
+            has_database: true,
+            saved_count: saved_count.max(0) as u64,
+            has_gaps,
+        })
     }
 }

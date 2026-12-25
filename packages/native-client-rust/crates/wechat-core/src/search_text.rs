@@ -1,0 +1,182 @@
+//! Shared text normalization, query validation, XML pre-check and contact/pinyin
+//! name resolution for strictly local text search (Favorites and Moments).
+//!
+//! Nothing is written: no index, no profile mutation, no sidecar copy.
+use crate::catalog_search::name_keys;
+use crate::contact_sort::non_empty;
+use anyhow::{ensure, Result};
+use std::collections::HashSet;
+use wechat_error::ErrorCode;
+use wechat_profile::ProfileReader;
+
+/// Maximum UTF-8 byte length accepted for a `search` query parameter.
+pub(crate) const MAX_SEARCH_BYTES: usize = 256;
+
+/// Normalize text for substring matching: fold full-width ASCII
+/// (`U+FF01..=U+FF5E` -> `U+0021..=U+007E`) and ideographic space
+/// (`U+3000` -> `' '`), then lowercase Unicode via [`str::to_lowercase`].
+pub(crate) fn normalize_text(text: &str) -> String {
+    if !text
+        .chars()
+        .any(|ch| matches!(ch, '\u{FF01}'..='\u{FF5E}' | '\u{3000}'))
+    {
+        return text.to_lowercase();
+    }
+    let folded: String = text
+        .chars()
+        .map(|ch| match ch {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(ch as u32 - 0xFEE0).unwrap_or(ch),
+            '\u{3000}' => ' ',
+            other => other,
+        })
+        .collect();
+    folded.to_lowercase()
+}
+
+/// Validate a raw `search` query parameter and split it on whitespace into
+/// normalized AND-terms. Rejects inputs over [`MAX_SEARCH_BYTES`], control
+/// characters other than space/tab, and empty or whitespace-only queries
+/// with `code`.
+pub(crate) fn parse_search_terms(raw: &str, code: ErrorCode) -> Result<Vec<String>> {
+    ensure!(raw.len() <= MAX_SEARCH_BYTES, code);
+    ensure!(!raw.chars().any(|ch| ch.is_control() && ch != '\t'), code);
+    let normalized = normalize_text(raw);
+    let mut terms = Vec::new();
+    for term in normalized.split_whitespace() {
+        if !terms.iter().any(|existing: &String| existing == term) {
+            terms.push(term.to_owned());
+        }
+    }
+    ensure!(!terms.is_empty(), code);
+    Ok(terms)
+}
+
+/// True when `term` contains an XML-special character (`&`, `<`, `>`, `"`, `'`)
+/// whose serialized form in raw XML may be entity-escaped (`&amp;`, etc.).
+pub(crate) fn term_has_xml_special(term: &str) -> bool {
+    term.bytes()
+        .any(|b| matches!(b, b'&' | b'<' | b'>' | b'"' | b'\''))
+}
+
+/// Fast normalized raw-UTF8 pre-check over raw XML content before invoking
+/// `roxmltree`. Terms containing XML-special characters (or an `https://`
+/// prefix that article URL normalization may upgrade from `http://`) bypass the
+/// pre-check so no false negatives can occur.
+pub(crate) fn raw_xml_precheck_passes(raw_xml: &str, remaining_terms: &[&str]) -> bool {
+    let precheck: Vec<&str> = remaining_terms
+        .iter()
+        .copied()
+        .filter(|term| !term_has_xml_special(term) && !term.contains("https://"))
+        .collect();
+    if precheck.is_empty() {
+        return true;
+    }
+    let normalized = normalize_text(raw_xml);
+    precheck.iter().all(|term| normalized.contains(term))
+}
+
+/// Pre-resolved `contact.db` matches per search term, mapping each term index
+/// to the set of usernames whose username, display nickname, remark, alias,
+/// or pinyin (`quan_pin`, `pin_yin_initial`, `remark_quan_pin`,
+/// `remark_pin_yin_initial` with `pinyin` fallback) contains that term.
+pub(crate) struct ContactTermMatches {
+    by_term: Vec<HashSet<String>>,
+}
+
+impl ContactTermMatches {
+    /// Scan `contact.db` once for this search request and pre-compute which
+    /// usernames match each search term. Missing `contact.db` yields empty sets.
+    pub(crate) fn build(reader: &ProfileReader, terms: &[String]) -> Result<Self> {
+        let mut by_term: Vec<HashSet<String>> = (0..terms.len()).map(|_| HashSet::new()).collect();
+        let pinyin_rows = reader.contact_pinyin()?;
+        let aliases = reader.contact_aliases()?;
+        let mut keys = Vec::with_capacity(8);
+        for (username, row) in &pinyin_rows {
+            keys.clear();
+            keys.push(normalize_text(username));
+            if let Some(nick) = non_empty(row.nick_name.as_deref()) {
+                keys.push(normalize_text(nick));
+            }
+            if let Some(remark) = non_empty(row.remark.as_deref()) {
+                keys.push(normalize_text(remark));
+            }
+            if let Some(alias) = aliases.get(username).and_then(|v| non_empty(Some(v))) {
+                keys.push(normalize_text(alias));
+            }
+            for key in name_keys(
+                row.nick_name.as_deref(),
+                row.quan_pin.as_deref(),
+                row.pin_yin_initial.as_deref(),
+            ) {
+                keys.push(normalize_text(&key));
+            }
+            for key in name_keys(
+                row.remark.as_deref(),
+                row.remark_quan_pin.as_deref(),
+                row.remark_pin_yin_initial.as_deref(),
+            ) {
+                keys.push(normalize_text(&key));
+            }
+            record_matching_terms(username, &keys, terms, &mut by_term);
+        }
+        // Cover any alias row whose username was absent from `contact_pinyin`.
+        for (username, alias) in &aliases {
+            if pinyin_rows.contains_key(username) {
+                continue;
+            }
+            keys.clear();
+            keys.push(normalize_text(username));
+            if let Some(alias) = non_empty(Some(alias)) {
+                keys.push(normalize_text(alias));
+            }
+            record_matching_terms(username, &keys, terms, &mut by_term);
+        }
+        Ok(Self { by_term })
+    }
+
+    /// True when `username` matches term `term_idx` via its `contact.db`
+    /// profile/pinyin or directly via the normalized username itself.
+    pub(crate) fn matches_user(&self, term_idx: usize, term: &str, username: &str) -> bool {
+        if username.is_empty() {
+            return false;
+        }
+        self.by_term
+            .get(term_idx)
+            .is_some_and(|set| set.contains(username))
+            || normalize_text(username).contains(term)
+    }
+}
+
+fn record_matching_terms(
+    username: &str,
+    keys: &[String],
+    terms: &[String],
+    by_term: &mut [HashSet<String>],
+) {
+    for (idx, term) in terms.iter().enumerate() {
+        if keys.iter().any(|key| key.contains(term.as_str())) {
+            by_term[idx].insert(username.to_owned());
+        }
+    }
+}
+
+/// True when every term in `remaining` is a substring of at least one
+/// normalized field in `fields`.
+pub(crate) fn all_terms_match_fields(remaining: &[&str], fields: &[String]) -> bool {
+    remaining
+        .iter()
+        .all(|term| fields.iter().any(|field| field.contains(term)))
+}
+
+/// Append a normalized non-empty optional string to `fields`.
+pub(crate) fn push_opt_field(fields: &mut Vec<String>, value: Option<&str>) {
+    if let Some(value) = value {
+        if !value.is_empty() {
+            fields.push(normalize_text(value));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "search_text_tests.rs"]
+mod tests;

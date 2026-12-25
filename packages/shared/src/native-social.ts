@@ -85,7 +85,11 @@ export class NativeSocialMethods extends NativeImageMethods {
   deleteContactLabel(accountId: string, labelId: number): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/contact-labels/${labelPath(labelId)}`, { method: "DELETE" });
   }
-  /** List the Moments feed, or one person's album, newest first. The first page is read from WeChat and stored in the profile. */
+  /**
+   * List the Moments feed, or one person's album, newest first, or search saved posts locally in
+   * `sns.db` with `search` without contacting WeChat. Without `search`, the first page is read
+   * from WeChat and stored in the profile.
+   */
   moments(accountId: string, query: MomentsQuery = {}, signal?: AbortSignal): Promise<MomentPage> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));

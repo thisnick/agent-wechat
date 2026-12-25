@@ -273,6 +273,24 @@ pub struct MomentPage {
     /// The server's footer text for an album that ends on this page, such as
     /// a limit on what the author shows; null otherwise.
     pub notice: Option<String>,
+    /// Set on `search` responses: `true` when the scan exhausted stored posts or
+    /// filled the page with an exact `next` cursor, `false` when it hit the per-page
+    /// row scan budget so `next` continues scanning older stored posts. Omitted on
+    /// unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_complete: Option<bool>,
+    /// Set on `search` responses: how many visible posts are saved locally in
+    /// `sns.db` within the requested scope. Omitted on unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub saved_count: Option<u64>,
+    /// Set on `search` responses: `true` when local Moments storage may be
+    /// incomplete (`sns.db` is missing, has break-flag gaps, or has not reached
+    /// the end of the feed or album). Omitted on unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partial: Option<bool>,
 }
 
 /// A like, comment, reply or mention on this account's posts or comments, as
