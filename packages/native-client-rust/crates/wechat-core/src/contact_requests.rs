@@ -7,6 +7,9 @@ use std::collections::BTreeSet;
 use wechat_profile::{ContactRequestMessage, ContactRequestProjection, StagedContactRequest};
 use wechat_protocol::{AcceptContactRequest, ContactRequestTarget, ContactRpc, SendContactRequest};
 
+#[cfg(test)]
+#[path = "contact_mutation_tests.rs"]
+mod contact_mutation_tests;
 #[path = "contact_mutation_finish.rs"]
 mod finish;
 #[path = "contact_label_edits.rs"]
