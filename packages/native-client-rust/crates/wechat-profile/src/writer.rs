@@ -563,16 +563,17 @@ pub fn apply_incoming_text(
     let packed = packed(sender, recipient)?;
     let source = crate::compression::compress(input.source_xml.as_bytes())?;
     let q = quote_identifier(&table);
-    let legacy = check_legacy_incoming_text(location, keys, input, &table, signed, sort, options)?;
+    let primary_has_sid: i64 = messages.query_row(
+        &format!("SELECT count(*) FROM {q} WHERE server_id=?1"),
+        [signed],
+        |r| r.get(0),
+    )?;
+    let legacy = if primary_has_sid == 0 {
+        check_legacy_incoming_text(location, keys, input, &table, signed, sort, options)?
+    } else {
+        None
+    };
     let (result_db, local, inserted) = if let Some((legacy_db, legacy_local)) = legacy {
-        let duplicate: i64 = messages.query_row(
-            &format!("SELECT count(*) FROM {q} WHERE server_id=?1"),
-            [signed],
-            |r| r.get(0),
-        )?;
-        if duplicate != 0 {
-            return Err(ProfileError::InvalidMetadata);
-        }
         (legacy_db, legacy_local, false)
     } else {
         let tx = messages.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;

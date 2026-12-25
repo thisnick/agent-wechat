@@ -571,29 +571,30 @@ pub fn apply_message_projection(
         }
     }
     let db = crate::writer::require_writable_message_shard(location, &input.peer)?;
-    let legacy_replay =
-        shards::check_legacy_business_replay(location, keys, input, &table, sid as i64, options)?;
     let mut c = open_write(location, &db, keys, options.allow_plaintext)?;
-    if let Some(applied) = legacy_replay {
-        let present: i64 = c.query_row(
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
-            [&table],
-            |r| r.get(0),
-        )?;
-        if present != 0 {
-            let duplicate: i64 = c.query_row(
-                &format!(
-                    "SELECT count(*) FROM {} WHERE server_id=?1",
-                    quote_identifier(&table)
-                ),
-                [sid as i64],
-                |r| r.get(0),
-            )?;
-            if duplicate != 0 {
-                return Err(ProfileError::InvalidMetadata);
-            }
+    let present: i64 = c.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [&table],
+        |r| r.get(0),
+    )?;
+    let primary_has_sid = if present != 0 {
+        c.query_row(
+            &format!(
+                "SELECT count(*) FROM {} WHERE server_id=?1",
+                quote_identifier(&table)
+            ),
+            [sid as i64],
+            |r| r.get::<_, i64>(0),
+        )? != 0
+    } else {
+        false
+    };
+    if !primary_has_sid {
+        if let Some(applied) = shards::check_legacy_business_replay(
+            location, keys, input, &table, sid as i64, options,
+        )? {
+            return Ok(applied);
         }
-        return Ok(applied);
     }
     let tx = c.transaction()?;
     let sender = crate::pats::sender_id(&tx, &input.sender)?;

@@ -117,18 +117,17 @@ fn search_database(location: &ProfileLocation) -> Result<Option<String>> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(ProfileError::UnsupportedFile)?;
-        if (name.starts_with("message_")
+        if name.starts_with("message_")
             && name.ends_with(".db")
             && !matches!(
                 name,
                 "message_0.db" | "message_fts.db" | "message_resource.db"
-            ))
-            || (name.starts_with(crate::message_routing::BIZ_SHARD_PREFIX)
-                && name.ends_with(".db")
-                && name != crate::message_routing::BIZ_SHARD_BASENAME)
+            )
         {
             // The index omits the server and source-database identity. Refuse
-            // rotated or unknown shards instead of deleting a colliding tuple.
+            // rotated or unknown ordinary shards instead of deleting a
+            // colliding tuple; business peers are guarded separately in
+            // `message_lookup_databases`.
             return Err(ProfileError::WritesUnsupported);
         }
     }

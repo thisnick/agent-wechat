@@ -132,9 +132,12 @@ pub(crate) fn legacy_sort_seq_exists(
 }
 
 /// Find one exact server identity in the peer's supported message shard(s).
-/// Business peers search `biz_message_0.db` and, when present, legacy rows in
-/// `message_0.db`; duplicate server IDs within or across shards fail. This
-/// never adopts a first match from a rotated shard family.
+/// Business peers search `biz_message_0.db` first and then legacy rows in
+/// `message_0.db`. Duplicate server IDs within any single shard fail; if a
+/// taken-over profile holds one copy in each file (e.g. an official-client row
+/// in `biz_message_0.db` alongside an older daemon row in `message_0.db`), the
+/// canonical `biz_message_0.db` row is preferred. This never adopts a first
+/// match from a rotated shard family.
 pub fn find_projected_message(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -152,7 +155,7 @@ pub fn find_projected_message(
     }
     let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
     let databases = crate::writer::message_lookup_databases(location, peer)?;
-    let mut found = Vec::new();
+    let mut found = None;
     for db in databases {
         let c = open_read(location, &db, keys, options.allow_plaintext)?;
         let present = c.query_row(
@@ -171,18 +174,20 @@ pub fn find_projected_message(
             ))?
             .query_map([sid as i64], |r| r.get::<_, i64>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        for id in ids {
-            found.push(SourceMessageId {
-                database: db.clone(),
-                table: table.clone(),
-                local_id: id.to_string(),
-            });
-            if found.len() > 1 {
-                return Err(ProfileError::InvalidMetadata);
+        if ids.len() > 1 {
+            return Err(ProfileError::InvalidMetadata);
+        }
+        if found.is_none() {
+            if let Some(id) = ids.into_iter().next() {
+                found = Some(SourceMessageId {
+                    database: db,
+                    table: table.clone(),
+                    local_id: id.to_string(),
+                });
             }
         }
     }
-    Ok(found.pop())
+    Ok(found)
 }
 
 /// Choose the first unused millisecond slot in this message's second, or retain

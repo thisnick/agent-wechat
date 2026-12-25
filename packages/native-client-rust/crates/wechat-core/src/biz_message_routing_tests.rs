@@ -352,3 +352,29 @@ fn split_chat_pages_searches_recalls_and_repairs_across_both_databases() {
         .iter()
         .all(|item| item["type"].as_i64() == Some(10000) && item["recall"].is_object()));
 }
+
+#[test]
+fn redelivered_business_message_present_in_both_shards_reconciles_without_holding() {
+    let (_dir, core) = fixture();
+    let peer = "gh_dup_redelivery";
+    let t0 = 1_700_020_000i64;
+
+    // Official-client copy in biz_message_0.db created via normal sync projection.
+    let cmd = add(
+        1,
+        peer,
+        "synthetic_self",
+        b"duplicate-body",
+        4001,
+        t0 as u32,
+    );
+    core.apply_sync_command("one", &cmd, "r-biz-orig", "live")
+        .unwrap();
+
+    // Older-daemon duplicate copy of the exact same server_id in message_0.db.
+    insert_legacy_biz_row_in_message_0(&core, peer, 4001, t0, t0 * 1000, "duplicate-body");
+
+    // Server redelivery after upgrade must succeed without holding the batch.
+    core.apply_sync_command("one", &cmd, "r-biz-redeliver", "live")
+        .unwrap();
+}

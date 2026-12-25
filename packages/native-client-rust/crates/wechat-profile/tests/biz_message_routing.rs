@@ -733,6 +733,17 @@ fn initialize_missing_biz_message_db_and_refuse_rotated_biz_shard() {
     )
     .unwrap();
     assert_eq!(ordinary.source_id.database, "message/message_0.db");
+    // Ordinary-chat recall also succeeds while biz_message_1.db is present (even without message_fts.db).
+    let recalled_ordinary = apply_recall_projection(
+        &location,
+        &keys,
+        "wxid_still_works",
+        "801",
+        Some(1_700_004_005),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(recalled_ordinary, Some(ordinary.source_id));
 
     // Refuses initializing biz_message_0.db on a rotated ordinary shard family too.
     std::fs::remove_file(&biz_path).unwrap();
@@ -1163,4 +1174,75 @@ fn apply_incoming_text_reconciles_legacy_and_writes_new_to_biz_shard() {
     .unwrap();
     assert!(fresh.message_inserted);
     assert_eq!(fresh.source_id.database, "message/biz_message_0.db");
+}
+
+#[test]
+fn cross_shard_duplicate_server_id_prefers_biz_shard_while_intra_shard_duplicate_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let (location, keys, _) = initialize_profile(dir.path().join("synthetic"), &[19; 32]).unwrap();
+    let peer = "gh_cross_dup";
+    let t = 1_700_009_000i64;
+    let options = write_options("intent-cross-dup");
+
+    // Pre-existing taken-over profile state: same server_id 940 exists once in biz_message_0.db
+    // (written by official client) and once in message_0.db (written by older daemon).
+    let biz_row = apply_message_projection(
+        &location,
+        &keys,
+        &incoming_text_projection(peer, "940", t, t * 1000, "same body"),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(biz_row.source_id.database, "message/biz_message_0.db");
+    let _legacy_dup = insert_legacy_row_in_message_0(
+        &location,
+        &keys,
+        &LegacyRow {
+            peer,
+            server_id: 940,
+            local_type: 1,
+            time: t,
+            sort_seq: t * 1000,
+            content: "same body",
+            compressed: false,
+        },
+    );
+
+    // Lookup, sort-sequence choice, and replay all prefer the canonical biz_message_0.db row.
+    assert_eq!(
+        find_projected_message(&location, &keys, peer, "940", &options).unwrap(),
+        Some(biz_row.source_id.clone())
+    );
+    assert_eq!(
+        choose_message_sort_sequence(&location, &keys, peer, "940", t, &options).unwrap(),
+        t * 1000
+    );
+    let replayed = apply_message_projection(
+        &location,
+        &keys,
+        &incoming_text_projection(peer, "940", t, t * 1000, "same body"),
+        &options,
+    )
+    .unwrap();
+    assert!(!replayed.inserted);
+    assert_eq!(replayed.source_id, biz_row.source_id);
+
+    // A second copy within the SAME file (message_0.db) still fails with InvalidMetadata.
+    let _second_in_legacy = insert_legacy_row_in_message_0(
+        &location,
+        &keys,
+        &LegacyRow {
+            peer,
+            server_id: 940,
+            local_type: 1,
+            time: t,
+            sort_seq: t * 1000 + 1,
+            content: "same body",
+            compressed: false,
+        },
+    );
+    assert!(matches!(
+        find_projected_message(&location, &keys, peer, "940", &options),
+        Err(ProfileError::InvalidMetadata)
+    ));
 }
