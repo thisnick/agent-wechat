@@ -1,0 +1,22 @@
+[
+  {
+    "name": "send-location",
+    "description": "Open Send location from the composer, enter a place name and coordinates, and send the location card.",
+    "viewport": "desktop",
+    "seconds": 12.2,
+    "chapters": [
+      {
+        "title": "Send a location",
+        "at": 0.721
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "send-location.gif",
+      "mp4": "send-location.mp4",
+      "frames": "send-location-frames.png"
+    },
+    "commit": "d798742bc85212d790495862403ba3bf77d5226f",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51842822203"
+  }
+]
