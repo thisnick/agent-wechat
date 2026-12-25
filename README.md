@@ -64,7 +64,7 @@ Connect an AI agent to WeChat with the official plugin:
 openclaw plugins install @agent-wechat/agent-wechat
 ```
 
-Follow [OpenClaw setup](https://thisnick.github.io/agent-wechat/start/openclaw/) to pick an account and configure DM/group allowlists (disabled by default). Agents get multimodal text, vision images, transcribed & native voice notes, video/file attachments, stickers, voice calls, `@mention` gating, and 19 structured tools (`wechat_history`, `wechat_search`, `wechat_media`, `wechat_forward`, `wechat_contacts`, `wechat_stickers`, `wechat_call`, optional `wechat_archive_*`, and more). See [agent tools](https://thisnick.github.io/agent-wechat/openclaw/tools/) and [access policies](https://thisnick.github.io/agent-wechat/openclaw/access/).
+Follow [OpenClaw setup](https://thisnick.github.io/agent-wechat/start/openclaw/) to pick an account and configure DM/group allowlists (disabled by default). Agents get multimodal text, vision images, transcribed & native voice notes, video/file attachments, stickers, voice calls, `@mention` gating, and 21 structured tools (`wechat_history`, `wechat_search`, `wechat_media`, `wechat_forward`, `wechat_contacts`, `wechat_official_accounts`, `wechat_stickers`, `wechat_call`, optional `wechat_archive_*`, and more). See [agent tools](https://thisnick.github.io/agent-wechat/openclaw/tools/) and [access policies](https://thisnick.github.io/agent-wechat/openclaw/access/).
 
 ## What's supported
 

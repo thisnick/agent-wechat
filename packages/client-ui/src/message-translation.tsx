@@ -70,6 +70,13 @@ function focusElement(el: HTMLElement | null | undefined): void {
   if (el && typeof el.focus === "function") el.focus();
 }
 
+function canRestorePickerFocus(originTrigger: HTMLButtonElement | null): boolean {
+  if (typeof document === "undefined") return false;
+  const active = document.activeElement;
+  if (active == null || active === document.body || active === document.documentElement) return true;
+  return originTrigger != null && active === originTrigger;
+}
+
 function TranslationLanguagePicker({
   activeCode,
   label,
@@ -229,7 +236,7 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
   );
   const footerPickerRef = useRef<HTMLButtonElement>(null);
   const noticePickerRef = useRef<HTMLButtonElement>(null);
-  const restorePickerFocusRef = useRef(false);
+  const restorePickerOriginRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     store?.reconcileMessage(message);
   }, [store, message]);
@@ -242,8 +249,23 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
   const translationNotice = entry.translationNotice;
 
   useEffect(() => {
-    if (!eligible || entry.translatingTo || !restorePickerFocusRef.current) return;
-    restorePickerFocusRef.current = false;
+    if (!entry.translatingTo || !restorePickerOriginRef.current || typeof document === "undefined") return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (target !== restorePickerOriginRef.current && target !== footerPickerRef.current && target !== noticePickerRef.current) {
+        restorePickerOriginRef.current = null;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [entry.translatingTo]);
+
+  useEffect(() => {
+    if (entry.translatingTo) return;
+    const origin = restorePickerOriginRef.current;
+    if (!origin) return;
+    restorePickerOriginRef.current = null;
+    if (!eligible || !canRestorePickerFocus(origin)) return;
     if (hasTranslation) {
       focusElement(footerPickerRef.current);
     } else if (translationNotice?.kind === "not_needed") {
@@ -300,7 +322,7 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
                 label={translationLanguageLabel(translationNotice.targetLang)}
                 triggerRef={noticePickerRef}
                 onSelect={(code) => {
-                  restorePickerFocusRef.current = true;
+                  restorePickerOriginRef.current = noticePickerRef.current;
                   void store.translate(message, code, true);
                 }}
               />

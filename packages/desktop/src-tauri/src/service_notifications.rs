@@ -48,19 +48,18 @@ fn template_notification_body(summary: &Value) -> Option<String> {
     }
     if let Some(fields) = summary["fields"].as_array() {
         for field in fields {
-            let Some(value) = field["value"]
-                .as_str()
-                .and_then(|raw| clean_notification_text(raw, 180))
-            else {
-                continue;
-            };
             let label = field["label"]
                 .as_str()
                 .and_then(|raw| clean_notification_text(raw, 60));
-            parts.push(match label {
-                Some(label) => format!("{label}: {value}"),
-                None => value,
-            });
+            let value = field["value"]
+                .as_str()
+                .and_then(|raw| clean_notification_text(raw, 180));
+            match (label, value) {
+                (Some(label), Some(value)) => parts.push(format!("{label}: {value}")),
+                (None, Some(value)) => parts.push(value),
+                (Some(label), None) => parts.push(label),
+                (None, None) => {}
+            }
         }
     }
     (!parts.is_empty())

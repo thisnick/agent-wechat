@@ -28,12 +28,12 @@ pub(super) struct FlagWords {
     pub(super) group: bool,
     /// Primary flags, field 8.
     pub(super) flag: u32,
-    /// Secondary flags, field 83.
-    pub(super) secondary: u32,
+    /// Secondary flags, field 83, when carried in the snapshot.
+    pub(super) secondary: Option<u32>,
 }
 
 impl FlagWords {
-    pub(super) fn read(record: &ContactRecord) -> Result<Self> {
+    pub(super) fn read(record: &ContactRecord, require_secondary: bool) -> Result<Self> {
         ordinary_identity(&record.username)?;
         let group = record.username.ends_with("@chatroom");
         ensure!(
@@ -53,9 +53,7 @@ impl FlagWords {
         }
         let controlled = controlled_contact_fields(&record.raw)?;
         ensure!(
-            p::scalar(&fields, 7)? == u64::from(u32::MAX)
-                && !controlled.contains(&8)
-                && !controlled.contains(&83),
+            p::scalar(&fields, 7)? == u64::from(u32::MAX) && !controlled.contains(&8),
             "contact_flags_unresolved"
         );
         let flag = u32::try_from(p::scalar(&fields, 8)?)?;
@@ -63,12 +61,19 @@ impl FlagWords {
             flag & if group { 2 } else { 1 } != 0,
             "ordinary_contact_required"
         );
-        let secondary_mask = p::scalar(&fields, 82)?;
-        ensure!(
-            secondary_mask == u64::MAX || secondary_mask == u64::from(u32::MAX),
-            "contact_flags_unresolved"
-        );
-        let secondary = u32::try_from(p::scalar(&fields, 83)?)?;
+        let has_secondary =
+            p::optional(&fields, 82)?.is_some() || p::optional(&fields, 83)?.is_some();
+        let secondary = if require_secondary || has_secondary {
+            ensure!(!controlled.contains(&83), "contact_flags_unresolved");
+            let secondary_mask = p::scalar(&fields, 82)?;
+            ensure!(
+                secondary_mask == u64::MAX || secondary_mask == u64::from(u32::MAX),
+                "contact_flags_unresolved"
+            );
+            Some(u32::try_from(p::scalar(&fields, 83)?)?)
+        } else {
+            None
+        };
         Ok(Self {
             group,
             flag,
@@ -82,24 +87,24 @@ impl FlagWords {
         if self.group {
             self.flag & GROUP_FOLDED != 0
         } else {
-            self.secondary & DIRECT_FOLDED != 0
+            self.secondary.is_some_and(|s| s & DIRECT_FOLDED != 0)
         }
     }
 }
 
 /// The full-contact write (oplog opcode 2) of `record` with these flag
-/// words: field 7 all ones in 32 bits, field 82 all ones in 64, and every
-/// other field copied byte for byte.
+/// words: field 7 all ones in 32 bits, field 82 all ones in 64 when `secondary`
+/// is present, and every other field copied byte for byte.
 pub(super) fn full_contact_write(
     record: &ContactRecord,
     flag: u32,
-    secondary: u32,
+    secondary: Option<u32>,
 ) -> Result<GroupRpc> {
-    let payload = p::rewrite_fields(&record.raw, |number| match number {
-        7 => Some(p::uint(7, u64::from(u32::MAX))),
-        8 => Some(p::uint(8, flag.into())),
-        82 => Some(p::uint(82, u64::MAX)),
-        83 => Some(p::uint(83, secondary.into())),
+    let payload = p::rewrite_fields(&record.raw, |number| match (number, secondary) {
+        (7, _) => Some(p::uint(7, u64::from(u32::MAX))),
+        (8, _) => Some(p::uint(8, flag.into())),
+        (82, Some(_)) => Some(p::uint(82, u64::MAX)),
+        (83, Some(value)) => Some(p::uint(83, value.into())),
         _ => None,
     })?;
     oplog(2, payload)
@@ -122,7 +127,7 @@ pub(super) fn chat_room_msg_box(room: &str, folded: bool) -> Result<GroupRpc> {
 /// unpins it. [`group_mutation_requests`] builds a group's opcode 74 alone,
 /// without a record.
 pub fn contact_folding_requests(record: &ContactRecord, folded: bool) -> Result<Vec<GroupRpc>> {
-    let words = FlagWords::read(record)?;
+    let words = FlagWords::read(record, true)?;
     if words.group {
         let mut requests = vec![chat_room_msg_box(&record.username, folded)?];
         if folded && words.flag & PINNED != 0 {
@@ -131,12 +136,19 @@ pub fn contact_folding_requests(record: &ContactRecord, folded: bool) -> Result<
         }
         return Ok(requests);
     }
-    let (flag, secondary) = if folded {
-        (words.flag & !PINNED, words.secondary | DIRECT_FOLDED)
+    let secondary = words
+        .secondary
+        .ok_or_else(|| anyhow::anyhow!("contact_flags_unresolved"))?;
+    let (flag, next_secondary) = if folded {
+        (words.flag & !PINNED, secondary | DIRECT_FOLDED)
     } else {
-        (words.flag & !GROUP_FOLDED, words.secondary & !DIRECT_FOLDED)
+        (words.flag & !GROUP_FOLDED, secondary & !DIRECT_FOLDED)
     };
-    Ok(vec![full_contact_write(record, flag, secondary)?])
+    Ok(vec![full_contact_write(
+        record,
+        flag,
+        Some(next_secondary),
+    )?])
 }
 
 #[cfg(test)]
@@ -288,8 +300,19 @@ mod tests {
         let folded = |flag, secondary| FlagWords {
             group: false,
             flag,
-            secondary,
+            secondary: Some(secondary),
         };
         assert!(folded(0, 0x80).folded() && !folded(0x1000_0000, 0).folded());
+
+        // Pinning still succeeds on a direct/Official Account ModContact that omits fields 82/83.
+        let no_secondary_raw = hex::decode(
+            "0a090a0767685f64656d6f12020a001a020a0022020a00280032040800120038ffffffff0f4003\
+             480052020a005a020a0062020a0068007000",
+        )
+        .unwrap();
+        let oa = wire::decode_contact_record(&no_secondary_raw).unwrap();
+        let pin = contact_pinning_requests(&oa, true).unwrap();
+        assert_eq!(pin.len(), 1);
+        assert_eq!((pin[0].cgi, pin[0].opcode), (681, Some(2)));
     }
 }

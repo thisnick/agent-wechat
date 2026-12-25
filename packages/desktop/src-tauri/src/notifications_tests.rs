@@ -423,7 +423,8 @@ fn service_notification_cards_use_structured_card_title_and_text_never_raw_xml()
             "subtitle": "Reminder due",
             "fields": [
                 { "label": "Message", "value": "Submit Q4 travel receipts" },
-                { "label": "", "value": "Mei Chen" }
+                { "label": "", "value": "Mei Chen" },
+                { "label": "Due now", "value": "" }
             ]
         }
     });
@@ -433,7 +434,7 @@ fn service_notification_cards_use_structured_card_title_and_text_never_raw_xml()
     );
     assert_eq!(
         preview(&template_card),
-        Some("Reminder due · Message: Submit Q4 travel receipts · Mei Chen".into())
+        Some("Reminder due · Message: Submit Q4 travel receipts · Mei Chen · Due now".into())
     );
     assert!(notification_reply_server_id(&template_card).is_none());
 
@@ -479,7 +480,7 @@ fn service_notification_cards_use_structured_card_title_and_text_never_raw_xml()
         "direction": "incoming",
         "type": 49,
         "appMessageType": 5,
-        "summary": { "kind": "template_notification", "title": "WeChat Reminders", "fields": [] }
+        "summary": { "kind": "template_notification", "title": "WeChat Reminders" }
     });
     assert_eq!(preview(&template_empty), Some("New notification".into()));
 

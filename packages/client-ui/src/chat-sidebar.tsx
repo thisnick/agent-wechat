@@ -47,7 +47,7 @@ export function ChatsRail({
   state: SessionState;
   account: Account | undefined;
   here: { server: string; account: string };
-  section: "chats" | "contacts" | "favorites" | "moments" | "me";
+  section: "chats" | "contacts" | "favorites" | "official-accounts" | "moments" | "me";
   listRoute: Route;
   onOpenChats?: () => void;
   onOpenMoments?: () => void;
@@ -96,6 +96,15 @@ export function ChatsRail({
         onClick={() => router.push({ name: "favorites", ...here })}
       >
         <Icon name="bookmark" />
+      </button>
+      <button
+        type="button"
+        className={`nav-btn ${section === "official-accounts" ? "active" : ""}`}
+        aria-label={t("officialAccounts.title")}
+        title={t("main.officialAccounts")}
+        onClick={() => router.push({ name: "official-accounts", ...here })}
+      >
+        <Icon name="official-accounts" />
       </button>
       <button
         type="button"

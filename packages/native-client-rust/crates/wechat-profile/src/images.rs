@@ -94,6 +94,17 @@ fn stem(s: &str) -> Option<String> {
         None
     }
 }
+fn cache_variant_suffix(file_name: &str) -> Option<&'static str> {
+    let base = file_name.strip_suffix(".dat")?;
+    let (base, suffix) = if let Some(s) = base.strip_suffix("_h") {
+        (s, "_h")
+    } else if let Some(s) = base.strip_suffix("_t") {
+        (s, "_t")
+    } else {
+        (base, "unsuffixed")
+    };
+    (base.len() == 32 && base.bytes().all(|c| c.is_ascii_hexdigit())).then_some(suffix)
+}
 pub(crate) fn image_md5(xml: &str) -> Result<Option<String>> {
     if xml.len() > 16 * 1024 * 1024 {
         return Err(ProfileError::ResourceLimit);
@@ -140,6 +151,13 @@ struct ImageResources {
     base: String,
     peer_directory: String,
     details: BTreeMap<String, u64>,
+}
+struct DecodedDatImage {
+    encoded_len: usize,
+    plain: Vec<u8>,
+    mime: String,
+    width: u32,
+    height: u32,
 }
 impl ProfileReader {
     fn image_resources(
@@ -226,7 +244,14 @@ impl ProfileReader {
     /// exact resource join (type 65537, including server-transcoded JPEG
     /// copies) or the XML content MD5. A filename suffix alone is not a quality
     /// proof.
-    #[expect(clippy::too_many_lines)]
+    ///
+    /// Ambiguity rejection applies to the message's own message-resource group
+    /// when no original copy verifies by MD5. For `Original` and `Best`, when
+    /// the message's own copy is missing or its resource lookup fails for a
+    /// non-I/O reason, lookup falls back to the XML content MD5 across
+    /// `image_hardlink_info_v4` and returns the first verified copy (otherwise
+    /// returning the first error; `Best` falls back to the message's own
+    /// verified copy if MD5 lookup fails for any non-I/O reason).
     pub fn cached_image(&self, id: &SourceMessageId, quality: ImageQuality) -> Result<CachedImage> {
         if !crate::schema::message_table(&id.table) {
             return Err(ProfileError::InvalidQuery);
@@ -277,52 +302,50 @@ impl ProfileReader {
         if hard.len() != 1 {
             return Err(ProfileError::NotCached);
         }
-        let c = self.snapshot.open(&hard[0].relative_path)?;
-        let query = if resource.is_some() {
-            "SELECT a.username,b.username,h.file_name FROM image_hardlink_info_v4 h JOIN dir2id a ON a.rowid=h.dir1 JOIN dir2id b ON b.rowid=h.dir2 WHERE a.username=?1 AND h.file_name IN(?2,?3,?4) LIMIT 201"
-        } else {
-            "SELECT a.username,b.username,h.file_name FROM image_hardlink_info_v4 h JOIN dir2id a ON a.rowid=h.dir1 JOIN dir2id b ON b.rowid=h.dir2 WHERE lower(h.md5)=?1 LIMIT 201"
-        };
-        let mut s = c.prepare(query)?;
-        let args = if let Some(r) = &resource {
-            vec![
-                r.peer_directory.clone(),
-                format!("{}.dat", r.base),
-                format!("{}_h.dat", r.base),
-                format!("{}_t.dat", r.base),
-            ]
-        } else {
-            vec![hash.clone().ok_or(ProfileError::NotCached)?]
-        };
-        let rows = s
-            .query_map(rusqlite::params_from_iter(args), |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        if rows.len() > 200 {
-            return Err(ProfileError::ResourceLimit);
-        }
-        let mut groups = BTreeSet::new();
-        for (d1, d2, file) in rows {
-            if !component(&d1) || !component(&d2) || !component(&file) {
-                return Err(ProfileError::InvalidMetadata);
+        let hardlink = self.snapshot.open(&hard[0].relative_path)?;
+        let by_resource = resource
+            .as_ref()
+            .map(|r| self.cached_image_by_resource(id, &hardlink, r, hash.as_deref(), quality));
+        let fallback_original_by_md5 = |first_err: ProfileError| -> Result<CachedImage> {
+            if matches!(first_err, ProfileError::Io(_)) {
+                return Err(first_err);
             }
-            if let Some(base) = stem(&file) {
-                groups.insert((d1, d2, base));
+            let Some(expected) = hash.as_deref() else {
+                return Err(first_err);
+            };
+            match self.cached_original_by_md5(id, &hardlink, expected) {
+                Ok(orig) => Ok(orig),
+                Err(err @ ProfileError::Io(_)) => Err(err),
+                Err(err) if matches!(first_err, ProfileError::NotCached) => Err(err),
+                Err(_) => Err(first_err),
             }
+        };
+        match quality {
+            ImageQuality::Standard | ImageQuality::Thumbnail => {
+                by_resource.unwrap_or(Err(ProfileError::ImageQualityUnavailable))
+            }
+            ImageQuality::Original => match by_resource {
+                Some(Ok(img)) => Ok(img),
+                Some(Err(err)) => fallback_original_by_md5(err),
+                None => fallback_original_by_md5(ProfileError::NotCached),
+            },
+            ImageQuality::Best => match by_resource {
+                Some(Ok(img)) if img.quality == VerifiedImageQuality::Original => Ok(img),
+                Some(Ok(fallback)) => match hash.as_deref() {
+                    Some(expected) => match self.cached_original_by_md5(id, &hardlink, expected) {
+                        Ok(orig) => Ok(orig),
+                        Err(err @ ProfileError::Io(_)) => Err(err),
+                        Err(_) => Ok(fallback),
+                    },
+                    None => Ok(fallback),
+                },
+                Some(Err(err)) => fallback_original_by_md5(err),
+                None => fallback_original_by_md5(ProfileError::NotCached),
+            },
         }
-        if groups.len() != 1 {
-            return Err(if groups.is_empty() {
-                ProfileError::NotCached
-            } else {
-                ProfileError::InvalidMetadata
-            });
-        }
-        let (d1, d2, base) = groups.into_iter().next().unwrap();
+    }
+
+    fn open_attach_img_dir(&self, d1: &str, d2: &str) -> Result<Option<std::path::PathBuf>> {
         let directory = self
             .snapshot
             .location
@@ -340,54 +363,133 @@ impl ProfileReader {
             .collect::<Vec<_>>();
         for part in parts {
             current.push(part);
-            let m = fs::symlink_metadata(&current).map_err(|_| ProfileError::NotCached)?;
+            let m = match fs::symlink_metadata(&current) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(e.into()),
+            };
             if !m.is_dir() || wechat_platform::is_link(&m) {
                 return Err(ProfileError::UnsupportedFile);
             }
         }
+        Ok(Some(directory))
+    }
+
+    fn read_cached_dat_image(&self, p: &Path) -> Result<Option<DecodedDatImage>> {
+        let m = match fs::symlink_metadata(p) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if !m.is_file() || wechat_platform::is_link(&m) {
+            return Err(ProfileError::UnsupportedFile);
+        }
+        if m.len() > crate::MAX_DAT_PLAINTEXT_BYTES as u64 + 31 {
+            return Err(ProfileError::ResourceLimit);
+        }
+        let before = m.modified()?;
+        let mut data = Vec::with_capacity(m.len() as usize);
+        fs::File::open(p)?
+            .take(crate::MAX_DAT_PLAINTEXT_BYTES as u64 + 32)
+            .read_to_end(&mut data)?;
+        if data.len() > crate::MAX_DAT_PLAINTEXT_BYTES + 31 {
+            return Err(ProfileError::ResourceLimit);
+        }
+        let after = fs::metadata(p)?;
+        if before != after.modified()? || m.len() != after.len() {
+            return Err(ProfileError::SourceChanged);
+        }
+        let (plain, _) = self.decode_dat(&data)?;
+        let (mime, width, height) = validate_image(&plain)?;
+        Ok(Some(DecodedDatImage {
+            encoded_len: data.len(),
+            plain,
+            mime,
+            width,
+            height,
+        }))
+    }
+
+    fn cached_image_by_resource(
+        &self,
+        id: &SourceMessageId,
+        hardlink: &rusqlite::Connection,
+        r: &ImageResources,
+        hash: Option<&str>,
+        quality: ImageQuality,
+    ) -> Result<CachedImage> {
+        let query = "SELECT a.username,b.username,h.file_name \
+                     FROM image_hardlink_info_v4 h \
+                     JOIN dir2id a ON a.rowid=h.dir1 \
+                     JOIN dir2id b ON b.rowid=h.dir2 \
+                     WHERE a.username=?1 AND h.file_name IN(?2,?3,?4) LIMIT 201";
+        let mut s = hardlink.prepare(query)?;
+        let args = [
+            r.peer_directory.as_str(),
+            &format!("{}.dat", r.base),
+            &format!("{}_h.dat", r.base),
+            &format!("{}_t.dat", r.base),
+        ];
+        let rows = s
+            .query_map(rusqlite::params_from_iter(args), |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if rows.len() > 200 {
+            return Err(ProfileError::ResourceLimit);
+        }
+        let mut groups = BTreeSet::new();
+        for (d1, d2, file) in rows {
+            let (Some(d1), Some(d2), Some(file)) = (d1, d2, file) else {
+                return Err(ProfileError::InvalidMetadata);
+            };
+            if !component(&d1) || !component(&d2) || !component(&file) {
+                return Err(ProfileError::InvalidMetadata);
+            }
+            if let Some(base) = stem(&file) {
+                groups.insert((d1, d2, base));
+            }
+        }
+        if groups.len() != 1 {
+            return Err(if groups.is_empty() {
+                ProfileError::NotCached
+            } else {
+                ProfileError::InvalidMetadata
+            });
+        }
+        let (d1, d2, base) = groups.into_iter().next().unwrap();
+        let Some(directory) = self.open_attach_img_dir(&d1, &d2)? else {
+            return Err(ProfileError::NotCached);
+        };
         let mut variants = Vec::new();
         for suffix in ["", "_h", "_t"] {
-            let p = directory.join(format!("{base}{suffix}.dat"));
-            let m = match fs::symlink_metadata(&p) {
-                Ok(m) => m,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
+            let Some(DecodedDatImage {
+                encoded_len,
+                plain,
+                mime,
+                width,
+                height,
+            }) = self.read_cached_dat_image(&directory.join(format!("{base}{suffix}.dat")))?
+            else {
+                continue;
             };
-            if !m.is_file() || wechat_platform::is_link(&m) {
-                return Err(ProfileError::UnsupportedFile);
-            }
-            if m.len() > crate::MAX_DAT_PLAINTEXT_BYTES as u64 + 31 {
-                return Err(ProfileError::ResourceLimit);
-            }
-            let before = m.modified()?;
-            let mut data = Vec::with_capacity(m.len() as usize);
-            fs::File::open(&p)?
-                .take(crate::MAX_DAT_PLAINTEXT_BYTES as u64 + 32)
-                .read_to_end(&mut data)?;
-            if data.len() > crate::MAX_DAT_PLAINTEXT_BYTES + 31 {
-                return Err(ProfileError::ResourceLimit);
-            }
-            let after = fs::metadata(&p)?;
-            if before != after.modified()? || m.len() != after.len() {
-                return Err(ProfileError::SourceChanged);
-            }
-            let (plain, _) = self.decode_dat(&data)?;
-            let (mime, width, height) = validate_image(&plain)?;
-            let original = hash
-                .as_deref()
-                .is_some_and(|expected| format!("{:x}", Md5::digest(&plain)) == expected);
-            let role = if resource.as_ref().is_some_and(|r| {
-                r.base == base && r.details.get(suffix).copied() == Some(data.len() as u64)
-            }) {
-                match suffix {
-                    "_h" => VerifiedImageQuality::Original,
-                    "" => VerifiedImageQuality::Standard,
-                    "_t" => VerifiedImageQuality::Thumbnail,
-                    _ => VerifiedImageQuality::Unknown,
-                }
-            } else {
-                VerifiedImageQuality::Unknown
-            };
+            let original =
+                hash.is_some_and(|expected| format!("{:x}", Md5::digest(&plain)) == expected);
+            let role =
+                if r.base == base && r.details.get(suffix).copied() == Some(encoded_len as u64) {
+                    match suffix {
+                        "_h" => VerifiedImageQuality::Original,
+                        "" => VerifiedImageQuality::Standard,
+                        "_t" => VerifiedImageQuality::Thumbnail,
+                        _ => VerifiedImageQuality::Unknown,
+                    }
+                } else {
+                    VerifiedImageQuality::Unknown
+                };
             // Equal bytes can legitimately occupy multiple advertised roles. Honor
             // an explicit resource-bound role before comparing original content.
             let verified = match quality {
@@ -436,6 +538,104 @@ impl ProfileReader {
             )
         });
         variants.pop().ok_or(ProfileError::NotCached)
+    }
+
+    /// Resolve a message's advertised original by content MD5 across `image_hardlink_info_v4`.
+    /// Missing, malformed, or mismatched candidates are skipped so the first verified copy is
+    /// returned without reading further files; if no copy verifies, the remembered error
+    /// (preferring local I/O errors) is returned, or `NotCached` when none exist on disk.
+    fn cached_original_by_md5(
+        &self,
+        id: &SourceMessageId,
+        hardlink: &rusqlite::Connection,
+        expected: &str,
+    ) -> Result<CachedImage> {
+        let query = "SELECT a.username,b.username,h.file_name \
+                     FROM image_hardlink_info_v4 h \
+                     JOIN dir2id a ON a.rowid=h.dir1 \
+                     JOIN dir2id b ON b.rowid=h.dir2 \
+                     WHERE lower(h.md5)=?1 LIMIT 201";
+        let mut s = hardlink.prepare(query)?;
+        let rows = s
+            .query_map([expected], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if rows.len() > 200 {
+            return Err(ProfileError::ResourceLimit);
+        }
+        let mut first_error: Option<ProfileError> = None;
+        let mut record_error = |err: ProfileError| {
+            let keep_existing_io = matches!(first_error, Some(ProfileError::Io(_)));
+            if !keep_existing_io && (first_error.is_none() || matches!(err, ProfileError::Io(_))) {
+                first_error = Some(err);
+            }
+        };
+        let mut candidates = BTreeSet::new();
+        for (d1, d2, file) in rows {
+            let (Some(d1), Some(d2), Some(file)) = (d1, d2, file) else {
+                record_error(ProfileError::InvalidMetadata);
+                continue;
+            };
+            if !component(&d1) || !component(&d2) || !component(&file) {
+                record_error(ProfileError::InvalidMetadata);
+                continue;
+            }
+            if let Some(suffix) = cache_variant_suffix(&file) {
+                // Check `_h.dat` copies before other suffixes so the reported
+                // cache_variant reflects an original-slot file when one verifies.
+                candidates.insert((suffix != "_h", d1, d2, file));
+            }
+        }
+        for (_, d1, d2, file) in candidates {
+            let Some(suffix) = cache_variant_suffix(&file) else {
+                continue;
+            };
+            let directory = match self.open_attach_img_dir(&d1, &d2) {
+                Ok(Some(directory)) => directory,
+                Ok(None) => continue,
+                Err(err) => {
+                    record_error(err);
+                    continue;
+                }
+            };
+            let DecodedDatImage {
+                plain,
+                mime,
+                width,
+                height,
+                ..
+            } = match self.read_cached_dat_image(&directory.join(&file)) {
+                Ok(Some(decoded)) => decoded,
+                Ok(None) => continue,
+                Err(err) => {
+                    record_error(err);
+                    continue;
+                }
+            };
+            if format!("{:x}", Md5::digest(&plain)) != expected {
+                record_error(ProfileError::InvalidMetadata);
+                continue;
+            }
+            return Ok(CachedImage {
+                media: CachedBytes {
+                    media_type: mime,
+                    sha256: hex::encode(Sha256::digest(&plain)),
+                    bytes: plain,
+                    source_database: id.database.clone(),
+                    source_table: id.table.clone(),
+                },
+                quality: VerifiedImageQuality::Original,
+                width,
+                height,
+                cache_variant: suffix.into(),
+            });
+        }
+        Err(first_error.unwrap_or(ProfileError::NotCached))
     }
 }
 

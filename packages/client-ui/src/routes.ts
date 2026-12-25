@@ -25,6 +25,8 @@ export type RouteName =
   | "moment-album"
   | "moment-notices"
   | "moment-detail"
+  | "official-accounts"
+  | "official-account"
   | "me"
   | "new-chat"
   | "settings";
@@ -49,6 +51,8 @@ export type Route =
   | { name: "moment-album"; server: string; account: string; username: string }
   | { name: "moment-notices"; server: string; account: string }
   | { name: "moment-detail"; server: string; account: string; postId: string }
+  | { name: "official-accounts"; server: string; account: string }
+  | { name: "official-account"; server: string; account: string; officialAccount: string }
   | { name: "me"; server: string; account: string }
   | { name: "new-chat"; server: string; account: string }
   | { name: "settings"; server: string; account: string };
@@ -162,6 +166,16 @@ export const routeTable: readonly RouteEntry[] = [
     pattern: "/{server}/{account}/moments/{postId}",
     name: "moment-detail",
     description: "One Moments post with its media, likes and comments.",
+  },
+  {
+    pattern: "/{server}/{account}/official-accounts",
+    name: "official-accounts",
+    description: "Followed Official Accounts and their combined article feed for one account.",
+  },
+  {
+    pattern: "/{server}/{account}/official-accounts/{officialAccount}",
+    name: "official-account",
+    description: "One followed Official Account with its profile summary and saved articles.",
   },
   {
     pattern: "/{server}/{account}/me",

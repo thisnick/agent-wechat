@@ -100,10 +100,11 @@ Select **Read** under the article's card. The article opens in the app with its 
 </TabItem>
 <TabItem label="CLI">
 
-Use the message ID from `wx messages list --json`.
+Use the message ID from `wx messages list --json`. For a multi-article Official Account push, pass `--item N` (`0` is the cover article, `1` is the second article, and so on).
 
 ```bash
 wx messages article MESSAGE_ID
+wx messages article MESSAGE_ID --item 1
 ```
 
 ```text
@@ -123,6 +124,7 @@ Add `--json` for the title, author, account name, publish time, Markdown and opt
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_ID/article?item=1"
 ```
 
 The response has `url` (the link as the message carries it), `title`, `markdown`, and `author`, `accountName`, `publishedAt` and `media` when the page gives them. The token needs `read` scope.
@@ -133,11 +135,72 @@ The response has `url` (the link as the message carries it), `title`, `markdown`
 The daemon opens the page the way WeChat does, signed in as your account, and reads it without running any scripts. Text, headings, lists, quotes, code, simple tables and links are kept in `markdown` (which may be empty on a media-only page), and visible images, video/audio links, embedded players and ID-only media references appear in document order in `media`. Mini Program cards are left out, and nothing is saved, so each request fetches the page again.
 
 <Aside title="Good to know">
-- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409).
+- **Only article links are read.** A message with no link, or a link to another site, answers `article_link_required` (HTTP 409). An out-of-range `--item` / `item=` index answers `article_item_not_found` (HTTP 404).
 - **A page with no article answers `article_unavailable` (HTTP 502)** with a factual `reason` (such as `timeout`, `destination_not_allowed`, `redirect_not_allowed`, `too_many_redirects`, `http_status` with integer `upstreamStatus`, `body_missing` or `body_empty`). `article_upstream_rejected` means WeChat refused to open the page for this account. `article_blocked` means WeChat sent the read to its blocked-page notice instead of the article; this case hasn't been confirmed with a real article yet.
 - **Each read asks WeChat once per page**, the same request the app makes when you tap the link.
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
 </Aside>
+
+## Read and manage Official Accounts
+
+Browse followed Official Accounts, search by exact public WeChat ID, follow or unfollow accounts, star them, inspect or click custom menu buttons, read subscribe-message notification settings, refresh public profile metadata from WeChat, and read saved multi-article pushes in one feed. Followed Official Accounts also support `wx chats pin` and `wx chats mute`.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Open the **Official** tab in the navigation rail to see the combined feed of saved articles across followed accounts. Filter by Subscriptions, Service or Starred in the sidebar, select **+** to look up an Official Account by exact WeChat ID (or enter a `gh_` ID directly) and follow it, select one account to view its profile, star or unstar it, refresh its profile from WeChat, unfollow it, or open its chat. Multi-article pushes and template notification cards render all items and fields directly in chat, and every readable article opens in the built-in reader.
+
+</TabItem>
+<TabItem label="CLI">
+
+```bash
+wx official-accounts list
+wx official-accounts list --kind subscription --starred
+wx official-accounts get gh_example
+wx official-accounts refresh gh_example
+wx official-accounts feed --limit 20
+wx official-accounts feed --account-id gh_example
+wx official-accounts search exact_wechat_id
+wx official-accounts follow --target-ref TARGET_REF
+wx official-accounts follow gh_example
+wx official-accounts star gh_example
+wx official-accounts unstar gh_example
+wx official-accounts unfollow gh_example
+wx official-accounts menu gh_example
+wx official-accounts menu click gh_example --button-id 10 --key k_help
+wx official-accounts notices gh_example
+wx chats pin gh_example
+wx chats mute gh_example
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
+curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/refresh"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?limit=20"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"query":"exact_wechat_id"}' "$WX/accounts/$ACCOUNT/official-accounts/search"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: follow-1" \
+  -H "Content-Type: application/json" -d '{"targetRef":"TARGET_REF"}' \
+  "$WX/accounts/$ACCOUNT/official-accounts"
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"starred":true}' "$WX/accounts/$ACCOUNT/official-accounts/gh_example/star"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/menu"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: click-1" \
+  -H "Content-Type: application/json" -d '{"buttonId":10,"key":"k_help"}' \
+  "$WX/accounts/$ACCOUNT/official-accounts/gh_example/menu-clicks"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/notices"
+```
+
+Read, search, menu and notices routes need `read` scope; clicking a menu button needs `send` scope and an `Idempotency-Key`; follow, unfollow and star need `admin` scope. Following requires an `Idempotency-Key` header and accepts either an opaque `targetRef` returned by `search` or a direct `gh_` `id`. Notification settings (`notices`) are read-only. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
+
+</TabItem>
+</Tabs>
 
 ## Look up a Mini Program
 

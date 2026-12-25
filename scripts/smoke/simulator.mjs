@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { zstdDecompressSync } from "node:zlib";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
+import { checkForwardAndPalettePng } from "./forward-image.mjs";
 import { assertSameUnavailableMedia } from "./media-assertions.mjs";
 import { checkPinAndStar } from "./pin-star.mjs";
 import { countOf, readCounts } from "./soak-counts.mjs";
@@ -810,6 +811,15 @@ try {
     (await cli("messages", "send", "sim_mei", "--image", photoPath, "--image-quality", "original", "--idempotency-key", "large-photo-original", "--detach")).id,
     photoOriginalDone.id,
   );
+  await checkForwardAndPalettePng({
+    cli,
+    client: a,
+    waitFor,
+    repository,
+    standardJpegMessageId: photoDone.result.messageIds[0],
+    originalJpegMessageId: photoOriginalDone.result.messageIds[0],
+    originalJpegBytes: photo,
+  });
 
   const moviePath = join(repository, "packages/native-client-rust/crates/wechat-core/tests/fixtures/send-videos/legacy-mjpeg.mov");
   const movie = await readFile(moviePath);
@@ -951,6 +961,7 @@ try {
         "fault-injected echo deduplication",
         "synthetic phone self-send and File Transfer",
         "50 MP image preparation, cached copies and idempotent replay",
+        "palette PNG standard-copy preservation and separate-mode photo forwarding quality",
         "legacy MOV normal/original CLI/API sends, exact original download and idempotent replay",
         "incoming/live and catchup origins",
         "inbound push",

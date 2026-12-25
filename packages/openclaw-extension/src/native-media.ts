@@ -76,19 +76,21 @@ export type NativePrepareMediaParams = {
    * does: it reports the earlier failure instead of fetching again on every delivery. */
   renewFailed?: boolean;
 };
-async function prepareNativeLink(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
+async function prepareNativeLink(params: NativePrepareMediaParams, summaryBody?: string): Promise<NativePreparedMedia> {
   const { message } = params;
   const link = message.link!;
   // A Channels card's own title and address are WeChat's upgrade notice; the daemon's body
   // describes the post instead. Its video is fetched only when the agent asks for it.
   const channels = message.appMessageType === 51;
   const body = (
-    channels
-      ? [
-          message.body?.trim() || "[Channels]",
-          message.body?.startsWith("[Channels video]") ? "[Video not downloaded: call wechat_media with this message's ID to retrieve it]" : undefined,
-        ]
-      : [`[Link]${link.title ? ` ${link.title}` : ""}`, link.description, link.url]
+    summaryBody
+      ? [summaryBody]
+      : channels
+        ? [
+            message.body?.trim() || "[Channels]",
+            message.body?.startsWith("[Channels video]") ? "[Video not downloaded: call wechat_media with this message's ID to retrieve it]" : undefined,
+          ]
+        : [`[Link]${link.title ? ` ${link.title}` : ""}`, link.description, link.url]
   )
     .filter(Boolean)
     .join("\n")
@@ -108,7 +110,7 @@ async function prepareNativeLink(params: NativePrepareMediaParams): Promise<Nati
     prepared = await prepareNativeAttachment({
       ...params,
       quality: "thumbnail",
-      message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined },
+      message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined, summary: undefined },
     });
   } catch (error) {
     params.signal?.throwIfAborted();
@@ -133,7 +135,7 @@ async function prepareNativeLink(params: NativePrepareMediaParams): Promise<Nati
  * sticker the daemon can't plan is an unavailable image rather than a failed turn.
  */
 async function prepareNativeSharedSticker(params: NativePrepareMediaParams): Promise<NativePreparedMedia> {
-  const sticker = { ...params.message, type: WECHAT_MESSAGE_TYPE.STICKER, appMessageType: undefined, quote: undefined, link: undefined };
+  const sticker = { ...params.message, type: WECHAT_MESSAGE_TYPE.STICKER, appMessageType: undefined, quote: undefined, link: undefined, summary: undefined };
   try {
     return await prepareNativeAttachment({ ...params, message: sticker });
   } catch (error) {
@@ -172,7 +174,7 @@ async function prepareNativeQuote(params: NativePrepareMediaParams): Promise<Nat
   // The received parent owns the descriptor, cache identity and transfer plan.
   const prepared = await prepareNativeAttachment({
     ...params,
-    message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined },
+    message: { ...message, type: 3, appMessageType: undefined, quote: undefined, link: undefined, summary: undefined },
     beforeMediaAccess,
   });
   if (prepared.reason === "message_recalled" || terminalIdentityErrors.has(prepared.reason ?? "")) return prepared;
@@ -219,7 +221,18 @@ async function prepareNativeAttachmentInput(params: NativePrepareMediaParams): P
   };
   if (message.type === 49 && message.appMessageType === 57) return prepareNativeQuote(params);
   if (message.type === 48) return { body: message.location && message.body ? message.body.slice(0, 32768) : "[Location unavailable]", pending: false };
-  if (message.summary) return { body: formatNativeSummary(message.summary, message.body).slice(0, 32768), pending: false };
+  if (message.summary) {
+    const formatted = formatNativeSummary(message.summary, message.body);
+    if (
+      (message.summary.kind === "official_account_articles" || message.summary.kind === "template_notification") &&
+      message.type === 49 &&
+      [3, 4, 5, 51].includes(message.appMessageType ?? 0) &&
+      message.link
+    ) {
+      return prepareNativeLink(params, formatted);
+    }
+    return { body: formatted.slice(0, 32768), pending: false };
+  }
   if (message.type === 49 && [1, 17, 74, 87].includes(message.appMessageType ?? 0))
     return { body: message.body?.slice(0, 32768) || "[Shared text unavailable]", pending: false };
   if (message.type === 49 && (message.appMessageType === 19 || (message.appMessageType === 40 && message.body?.trim())))

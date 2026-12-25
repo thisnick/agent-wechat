@@ -68,7 +68,7 @@ export function articleProblem(error: unknown): ArticleProblem {
 
 /** The saved message, favorite, or Moments post whose article is read. */
 export type ArticleSource =
-  | { kind?: "message"; accountId: string; messageId: string }
+  | { kind?: "message"; accountId: string; messageId: string; itemIndex?: number }
   | { kind: "favorite"; accountId: string; favoriteId: number }
   | { kind: "moment"; accountId: string; momentId: string };
 
@@ -146,6 +146,9 @@ export class ArticleReader {
         );
       }
       return Promise.reject(new NativeApiError(404, "not_found"));
+    }
+    if (source.itemIndex != null) {
+      return this.client.messageArticle(source.accountId, source.messageId, { item: source.itemIndex, signal });
     }
     return this.client.messageArticle(source.accountId, source.messageId, signal);
   }

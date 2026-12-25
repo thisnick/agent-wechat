@@ -167,7 +167,7 @@ async fn remove(
 /// leaves the same state when repeated and shows nothing to anyone else, so
 /// these routes take no Idempotency-Key: each request is its own attempt and
 /// any key sent is ignored. The operation store still names each attempt.
-fn attempt_key() -> String {
+pub(super) fn attempt_key() -> String {
     format!("generated:{:032x}", rand::random::<u128>())
 }
 async fn by_key(

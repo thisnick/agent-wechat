@@ -24,7 +24,7 @@ const DIRECT_FOLDED: u32 = 0x80;
 impl Core {
     /// Check the chat or group an action targets before admitting it. Returns
     /// whether a group is folded ("minimized"), which unmuting it also undoes.
-    pub(super) fn check_group_target(&self, account: &str, action: &GroupMutation) -> Result<bool> {
+    pub(crate) fn check_group_target(&self, account: &str, action: &GroupMutation) -> Result<bool> {
         let Some(target) = action.target() else {
             return Ok(false);
         };
@@ -35,9 +35,21 @@ impl Core {
         );
         let mut minimized = false;
         if thread_setting && !target.ends_with("@chatroom") {
+            let is_official_account = !target.contains('@')
+                && matches!(contact.local_type, None | Some(0..=4))
+                && integer(&contact.raw_fields, "verify_flag")
+                    .and_then(|v| u32::try_from(v).ok())
+                    .is_some_and(|v| v & 8 != 0);
+            let allowed_for_action = match action {
+                GroupMutation::Fold { .. } => contact.local_type == Some(1) && !is_official_account,
+                GroupMutation::Pin { .. } | GroupMutation::Mute { .. } => {
+                    contact.local_type == Some(1) || is_official_account
+                }
+                _ => false,
+            };
             ensure!(
                 !contact.is_group
-                    && contact.local_type == Some(1)
+                    && allowed_for_action
                     && contact_not_deleted(&contact.raw_fields)
                     && integer(&contact.raw_fields, "flag")
                         .is_some_and(|flag| u32::try_from(flag).is_ok() && flag & 1 != 0),
