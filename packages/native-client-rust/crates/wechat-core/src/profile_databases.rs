@@ -15,6 +15,46 @@ pub(crate) type CreateDatabase = fn(
 ) -> wechat_profile::Result<wechat_profile::DatabaseKey>;
 
 impl Core {
+    /// Verify ownership, ensure `message/biz_message_0.db` exists and is keyed
+    /// when `peer` routes to the business message shard, and load the profile
+    /// location and key manifest.
+    pub(crate) fn message_write_profile(
+        &self,
+        account: &str,
+        intent: &str,
+        peer: Option<&str>,
+    ) -> Result<(
+        wechat_profile::WriteOptions,
+        wechat_profile::ProfileLocation,
+        wechat_profile::KeyFile,
+    )> {
+        let options = self.write_options(account, intent)?;
+        if let Some(peer) = peer {
+            self.ensure_biz_message_database_for_peer(account, intent, peer)?;
+        }
+        let (location, keys) = self.profile_location_keys(account)?;
+        Ok((options, location, keys))
+    }
+
+    /// Make sure `message/biz_message_0.db` exists and is keyed when `peer`
+    /// routes to the business message shard. No-op for ordinary peers.
+    pub(crate) fn ensure_biz_message_database_for_peer(
+        &self,
+        account: &str,
+        intent: &str,
+        peer: &str,
+    ) -> Result<()> {
+        if !wechat_profile::is_business_message_peer(peer) {
+            return Ok(());
+        }
+        self.ensure_profile_database(
+            account,
+            intent,
+            wechat_profile::BIZ_MESSAGE_DATABASE,
+            wechat_profile::apply_initialize_biz_messages,
+        )
+    }
+
     /// Make sure the profile has the database at `relative` (under
     /// `db_storage`) and that the key manifest holds its key. A missing file is
     /// created with `create` and its key published; a file published before its
@@ -70,3 +110,7 @@ impl Core {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "biz_message_routing_tests.rs"]
+mod biz_message_routing_tests;

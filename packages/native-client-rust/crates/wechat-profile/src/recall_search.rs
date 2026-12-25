@@ -117,12 +117,15 @@ fn search_database(location: &ProfileLocation) -> Result<Option<String>> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(ProfileError::UnsupportedFile)?;
-        if name.starts_with("message_")
+        if (name.starts_with("message_")
             && name.ends_with(".db")
             && !matches!(
                 name,
                 "message_0.db" | "message_fts.db" | "message_resource.db"
-            )
+            ))
+            || (name.starts_with(crate::message_routing::BIZ_SHARD_PREFIX)
+                && name.ends_with(".db")
+                && name != crate::message_routing::BIZ_SHARD_BASENAME)
         {
             // The index omits the server and source-database identity. Refuse
             // rotated or unknown shards instead of deleting a colliding tuple.
@@ -224,6 +227,50 @@ fn frozen_tokens(connection: &Connection, table: &str, rowid: i64) -> Result<Vec
     Ok(tokens)
 }
 
+fn ensure_no_paired_shard_fts_collision(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    peer: &str,
+    source: &SourceMessageId,
+    local: i64,
+    sort: i64,
+    options: &WriteOptions,
+) -> Result<()> {
+    if !crate::message_routing::is_business_message_peer(peer) {
+        return Ok(());
+    }
+    let other_basename =
+        if source.database.rsplit('/').next() == Some(crate::message_routing::BIZ_SHARD_BASENAME) {
+            crate::message_routing::ORDINARY_SHARD_BASENAME
+        } else {
+            crate::message_routing::BIZ_SHARD_BASENAME
+        };
+    let Some(other_db) = crate::writer::find_database_if_present(location, other_basename)? else {
+        return Ok(());
+    };
+    let other = crate::writer::open_read(location, &other_db, keys, options.allow_plaintext)?;
+    let present: i64 = other.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [&source.table],
+        |r| r.get(0),
+    )?;
+    if present != 0 {
+        let colliding: i64 = other.query_row(
+            &format!(
+                "SELECT count(*) FROM {} WHERE local_id=?1 AND sort_seq=?2",
+                quote_identifier(&source.table)
+            ),
+            params![local, sort],
+            |r| r.get(0),
+        )?;
+        if colliding != 0 {
+            // The FTS tuple (session_id, local_id, sort_seq) lacks database identity.
+            return Err(ProfileError::WritesUnsupported);
+        }
+    }
+    Ok(())
+}
+
 /// Remove only the supported ordinary index entries for this exact owned source.
 /// The caller retains its recall intent and retries local work after interruption.
 pub fn remove_recalled_search(
@@ -274,6 +321,7 @@ pub fn remove_recalled_search(
         return Err(ProfileError::InvalidMetadata);
     }
     drop(main);
+    ensure_no_paired_shard_fts_collision(location, keys, peer, source, local, sort, options)?;
     let mut connection = open_write(location, &database, keys, options.allow_plaintext)?;
     let start = Instant::now();
     connection.progress_handler(1000, Some(move || start.elapsed().as_secs() >= 10));

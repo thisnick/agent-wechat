@@ -125,10 +125,10 @@ pub fn apply_recall_projection_with_notice(
         check_known_table(&resources, table)?;
     }
     let table = quote_identifier(&source.table);
-    let created: i64 = messages.query_row(
-        &format!("SELECT create_time FROM {table} WHERE local_id=?1 AND server_id=?2"),
+    let (created, sort): (i64, i64) = messages.query_row(
+        &format!("SELECT create_time,sort_seq FROM {table} WHERE local_id=?1 AND server_id=?2"),
         params![local, sid as i64],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     // The caller retains the operation receipt for recovery. Clean search in
     // its own transaction before clearing this row; either phase can be replayed.
@@ -169,9 +169,13 @@ pub fn apply_recall_projection_with_notice(
     tx.execute("DELETE FROM MessageResourceDetail WHERE message_id IN (SELECT message_id FROM MessageResourceInfo WHERE chat_id=(SELECT rowid FROM ChatName2Id WHERE user_name=?1) AND message_svr_id=?2 AND message_local_id=?3 AND message_create_time=?4)",params![peer,sid as i64,local,created])?;
     tx.execute("DELETE FROM MessageResourceInfo WHERE chat_id=(SELECT rowid FROM ChatName2Id WHERE user_name=?1) AND message_svr_id=?2 AND message_local_id=?3 AND message_create_time=?4",params![peer,sid as i64,local,created])?;
     tx.commit()?;
-    let tx = sessions.transaction()?;
-    tx.execute("UPDATE SessionTable SET summary=?4,last_msg_type=10000,last_msg_sub_type=0,last_msg_sender='',last_sender_display_name='' WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3",params![peer,local,created,notice])?;
-    tx.commit()?;
+    if !crate::projection::shards::paired_shard_has_newer_row(
+        location, keys, peer, &source, local, created, sort, options,
+    )? {
+        let tx = sessions.transaction()?;
+        tx.execute("UPDATE SessionTable SET summary=?4,last_msg_type=10000,last_msg_sub_type=0,last_msg_sender='',last_sender_display_name='' WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3",params![peer,local,created,notice])?;
+        tx.commit()?;
+    }
     Ok(Some(source))
 }
 

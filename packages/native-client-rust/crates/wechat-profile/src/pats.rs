@@ -8,7 +8,7 @@
 use crate::{
     projection::{check_known_table, ownership},
     schema::quote_identifier,
-    writer::{find_database, open_write},
+    writer::{find_database, open_read, open_write},
     *,
 };
 use md5::{Digest, Md5};
@@ -104,68 +104,205 @@ pub fn delete_projected_message(
     let session_db = find_database(location, "session.db")?;
     let mut sessions = open_write(location, &session_db, keys, options.allow_plaintext)?;
     check_known_table(&sessions, "SessionTable")?;
+    let peers = matching_session_peers(&sessions, &source.table, local)?;
+    let paired = match peers
+        .iter()
+        .map(|p| p.username.as_str())
+        .find(|p| crate::message_routing::is_business_message_peer(p))
+    {
+        Some(peer) => inspect_paired_shard(location, keys, peer, source, &table, local, options)?,
+        None => PairedShardInfo::default(),
+    };
     let tx = messages.transaction()?;
     let row = tx
         .query_row(
-            &format!("SELECT local_type FROM {table} WHERE local_id=?1"),
+            &format!("SELECT local_type,create_time,sort_seq FROM {table} WHERE local_id=?1"),
             [local],
-            |r| r.get::<_, i64>(0),
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                ))
+            },
         )
         .optional()?;
-    let deleted = match row {
-        Some(kind) if kind != expected => return Err(ProfileError::InvalidMetadata),
-        Some(_) => {
+    let (deleted, deleted_time, deleted_sort) = match row {
+        Some((kind, _, _)) if kind != expected => return Err(ProfileError::InvalidMetadata),
+        Some((_, time, sort)) => (
             tx.execute(
                 &format!("DELETE FROM {table} WHERE local_id=?1 AND local_type=?2"),
                 params![local, expected],
-            )? == 1
-        }
-        None => false,
+            )? == 1,
+            time,
+            sort,
+        ),
+        None => (false, None, None),
     };
-    let previous = tx
-        .query_row(
-            &format!(
-                "SELECT local_id,create_time,local_type FROM {table} ORDER BY sort_seq DESC,local_id DESC LIMIT 1"
-            ),
-            [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
-        )
-        .optional()?;
+    let mut previous = latest_row_in_table(&tx, &table)?;
     tx.commit()?;
+    if let Some(candidate) = paired.latest {
+        if previous.is_none_or(|cur| (candidate.0, candidate.1) > (cur.0, cur.1)) {
+            previous = Some(candidate);
+        }
+    }
+    let previous = previous.map(|(_, id, time, kind)| (id, time, kind));
+    let expected_type = expected & 0x7fff_ffff;
+    let expected_sub = expected >> 32;
     let tx = sessions.transaction()?;
-    let peers = {
-        let mut statement = tx.prepare(
-            "SELECT username FROM SessionTable WHERE last_msg_locald_id=?1 OR unread_first_pat_msg_local_id=?1",
-        )?;
-        let names = statement
-            .query_map([local], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        names
-            .into_iter()
-            .filter(|name| format!("Msg_{:x}", Md5::digest(name.as_bytes())) == source.table)
-            .collect::<Vec<_>>()
-    };
     for peer in peers {
-        tx.execute(
-            "UPDATE SessionTable SET unread_first_pat_msg_local_id=0,unread_first_pat_msg_sort_seq=0 \
-             WHERE username=?1 AND unread_first_pat_msg_local_id=?2",
-            params![peer, local],
-        )?;
+        let clear_pat = peer.unread_pat_local == Some(local)
+            && match deleted_sort {
+                Some(sort) => peer.unread_pat_sort == Some(sort),
+                None => !paired.matching_local.is_some_and(|(other_sort, _, kind)| {
+                    kind == expected && peer.unread_pat_sort == Some(other_sort)
+                }),
+            };
+        if clear_pat {
+            tx.execute(
+                "UPDATE SessionTable SET unread_first_pat_msg_local_id=0,unread_first_pat_msg_sort_seq=0 \
+                 WHERE username=?1 AND unread_first_pat_msg_local_id=?2",
+                params![peer.username, local],
+            )?;
+        }
+        // In a split chat, another shard can hold a newer live row with the
+        // same local_id; leave SessionTable alone when it points there.
+        let paired_owns_session =
+            paired
+                .matching_local
+                .is_some_and(|(other_sort, other_time, other_kind)| {
+                    peer.last_time == Some(other_time)
+                        && (other_kind & 0x7fff_ffff, other_kind >> 32)
+                            == (expected_type, expected_sub)
+                        && deleted_sort.is_none_or(|sort| other_sort > sort)
+                });
+        let session_matches_deleted = peer.last_local == Some(local)
+            && peer.last_type == Some(expected_type)
+            && peer.last_sub == Some(expected_sub)
+            && deleted_time.is_none_or(|t| peer.last_time == Some(t))
+            && !paired_owns_session;
+        if !session_matches_deleted {
+            continue;
+        }
         match previous {
             Some((id, time, kind)) => tx.execute(
                 "UPDATE SessionTable SET summary='',last_timestamp=?3,sort_timestamp=?3,last_msg_locald_id=?4,\
                  last_msg_type=?5,last_msg_sub_type=?6,last_msg_sender='',last_sender_display_name='',last_msg_ext_type=0 \
                  WHERE username=?1 AND last_msg_locald_id=?2",
-                params![peer, local, time, id, kind & 0x7fff_ffff, kind >> 32],
+                params![peer.username, local, time, id, kind & 0x7fff_ffff, kind >> 32],
             )?,
             None => tx.execute(
                 "UPDATE SessionTable SET summary='',last_msg_locald_id=0,last_msg_type=0,last_msg_sub_type=0,\
                  last_msg_sender='',last_sender_display_name='',last_msg_ext_type=0 \
                  WHERE username=?1 AND last_msg_locald_id=?2",
-                params![peer, local],
+                params![peer.username, local],
             )?,
         };
     }
     tx.commit()?;
     Ok(deleted)
+}
+
+type PreviousRow = (i64, i64, i64, i64);
+
+struct MatchedSession {
+    username: String,
+    last_local: Option<i64>,
+    last_time: Option<i64>,
+    last_type: Option<i64>,
+    last_sub: Option<i64>,
+    unread_pat_local: Option<i64>,
+    unread_pat_sort: Option<i64>,
+}
+
+#[derive(Default)]
+struct PairedShardInfo {
+    latest: Option<PreviousRow>,
+    matching_local: Option<(i64, i64, i64)>,
+}
+
+fn matching_session_peers(
+    sessions: &rusqlite::Connection,
+    expected_table: &str,
+    local: i64,
+) -> Result<Vec<MatchedSession>> {
+    let mut statement = sessions.prepare(
+        "SELECT username,last_msg_locald_id,last_timestamp,last_msg_type,last_msg_sub_type,\
+         unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq \
+         FROM SessionTable WHERE last_msg_locald_id=?1 OR unread_first_pat_msg_local_id=?1",
+    )?;
+    let rows = statement
+        .query_map([local], |r| {
+            Ok(MatchedSession {
+                username: r.get(0)?,
+                last_local: r.get(1)?,
+                last_time: r.get(2)?,
+                last_type: r.get(3)?,
+                last_sub: r.get(4)?,
+                unread_pat_local: r.get(5)?,
+                unread_pat_sort: r.get(6)?,
+            })
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| format!("Msg_{:x}", Md5::digest(row.username.as_bytes())) == expected_table)
+        .collect())
+}
+
+fn latest_row_in_table(c: &rusqlite::Connection, table: &str) -> Result<Option<PreviousRow>> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT sort_seq,local_id,create_time,local_type FROM {table} \
+             WHERE sort_seq IS NOT NULL AND create_time IS NOT NULL AND local_type IS NOT NULL \
+             ORDER BY sort_seq DESC,local_id DESC LIMIT 1"
+        ),
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+    )
+    .optional()?)
+}
+
+fn inspect_paired_shard(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    peer: &str,
+    source: &SourceMessageId,
+    table: &str,
+    local: i64,
+    options: &WriteOptions,
+) -> Result<PairedShardInfo> {
+    let Some(other_db) =
+        crate::projection::shards::paired_message_database(location, peer, &source.database)?
+    else {
+        return Ok(PairedShardInfo::default());
+    };
+    let other = open_read(location, &other_db, keys, options.allow_plaintext)?;
+    let has_table: i64 = other.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [&source.table],
+        |r| r.get(0),
+    )?;
+    if has_table == 0 {
+        return Ok(PairedShardInfo::default());
+    }
+    crate::writer::exact_columns(
+        &other,
+        &other_db,
+        &source.table,
+        crate::writer::MESSAGE_COLUMNS,
+    )?;
+    let latest = latest_row_in_table(&other, table)?;
+    let matching_local: Option<(Option<i64>, Option<i64>, Option<i64>)> = other
+        .query_row(
+            &format!("SELECT sort_seq,create_time,local_type FROM {table} WHERE local_id=?1"),
+            [local],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let matching_local = matching_local.and_then(|(s, t, k)| Some((s?, t?, k?)));
+    Ok(PairedShardInfo {
+        latest,
+        matching_local,
+    })
 }

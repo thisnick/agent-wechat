@@ -27,6 +27,10 @@ pub(crate) const LAYOUTS: &[(&str, &str)] = &[
         "message/message_0.db",
         include_str!("layout/message_0.db.sql"),
     ),
+    (
+        "message/biz_message_0.db",
+        include_str!("layout/message_0.db.sql"),
+    ),
     ("message/media_0.db", include_str!("layout/media_0.db.sql")),
     (
         "message/message_resource.db",
@@ -146,6 +150,58 @@ pub fn initialize_profile(
             ],
         },
     ))
+}
+
+/// Create `message/biz_message_0.db` with the official layout in an existing
+/// profile that does not have it yet, keyed with the account database password,
+/// and return its key. New profiles get it from [`initialize_profile`].
+///
+/// Only a profile with the official directory layout (`contact/contact.db`)
+/// whose databases all open with `password` gets one, and no `biz_message_*.db`
+/// shard may already exist. An existing file is never replaced or migrated.
+/// The caller adds the returned key to its protected key manifest before using
+/// the database. A crash after the file is published leaves a readable empty
+/// database: admit it with a key derived from the password (for example with
+/// [`keys_from_password`]) instead of calling this again.
+///
+/// [`keys_from_password`]: crate::keys_from_password
+pub fn apply_initialize_biz_messages(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    password: &[u8],
+    options: &crate::WriteOptions,
+) -> Result<DatabaseKey> {
+    crate::projection::ownership(location, keys, options)?;
+    if crate::writer::find_database(location, "contact.db")? != "contact/contact.db" {
+        return Err(ProfileError::UnsupportedSchema("contact.db".into()));
+    }
+    if crate::writer::count_message_shards(location, crate::message_routing::ORDINARY_SHARD_PREFIX)?
+        > 1
+    {
+        return Err(ProfileError::WritesUnsupported);
+    }
+    let mut files = vec![];
+    crate::snapshot::walk(&location.storage, &mut files, 0, 4096)?;
+    if files.iter().any(|path| {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                crate::message_routing::is_numbered_shard(
+                    name,
+                    crate::message_routing::BIZ_SHARD_PREFIX,
+                )
+            })
+    }) {
+        return Err(ProfileError::UnsupportedFile);
+    }
+    create_missing_database(
+        location,
+        keys,
+        password,
+        options,
+        crate::message_routing::BIZ_MESSAGE_DATABASE,
+        include_str!("layout/message_0.db.sql"),
+    )
 }
 
 /// Create one missing database of an existing profile at `relative`
