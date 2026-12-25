@@ -9087,7 +9087,7 @@
             "description": "Whether this request uses the hub's owner token or a scoped API token."
           },
           "scopes": {
-            "description": "Permission scopes granted to this token (all scopes for the owner token).",
+            "description": "Permission scopes granted to this token (all standard scopes for the owner token,\nexcluding opt-in `unsafe-*` scopes).",
             "items": {
               "$ref": "#/components/schemas/TokenScope"
             },
@@ -15623,7 +15623,7 @@
             "type": "string"
           },
           "scopes": {
-            "description": "Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,\nor the opt-in unsafe scopes `unsafe-rpc` and `unsafe-save`. Only the owner token may mint\ntokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident\nguard rather than a security boundary against a holder of the owner token.",
+            "description": "Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,\nor the opt-in unsafe scope `unsafe-rpc`. Only the owner token may mint tokens (including\nunsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather\nthan a security boundary against a holder of the owner token.",
             "items": {
               "type": "string"
             },
@@ -15678,11 +15678,6 @@
           {
             "const": "unsafe-rpc",
             "description": "Opt-in unsafe scope for sending raw authenticated WeChat requests (`POST /unsafe/rpc`).\nNever implied by `send`, `admin`, or the default owner token (the owner token can mint\ntokens with this scope, so refusing it directly is an accident guard, not a boundary).",
-            "type": "string"
-          },
-          {
-            "const": "unsafe-save",
-            "description": "Opt-in unsafe scope for unsafe local save routes under `/unsafe/*` (paired with `unsafe-rpc`).\nNever implied by `admin` or the default owner token.",
             "type": "string"
           }
         ]

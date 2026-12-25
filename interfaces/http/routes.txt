@@ -532,7 +532,7 @@ request TokenRequest | object, rejects unknown fields | Request to issue a scope
 request TokenRequest.accounts | array of string, required | Account IDs the token can use, or `["*"]` for every account.
 request TokenRequest.expiresAt | integer, nullable, format int64 | Unix time in seconds when the token stops working. Omit it for no expiry.
 request TokenRequest.name | string, required | A label for the token (1 to 128 UTF-8 bytes, trimmed, no control characters).
-request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`, or the opt-in unsafe scopes `unsafe-rpc` and `unsafe-save`. Only the owner token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather than a security boundary against a holder of the owner token.
+request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`, or the opt-in unsafe scope `unsafe-rpc`. Only the owner token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather than a security boundary against a holder of the owner token.
 request TypingSendRequest | object, rejects unknown fields | Request body for setting or clearing a thread's typing indicator.
 request TypingSendRequest.active | boolean, required | True to start or refresh the indicator; false to clear it immediately.
 request TypingSendRequest.mode | string, nullable, values typing|recording | Indicator kind: `typing` (default) or `recording`.
@@ -1302,7 +1302,7 @@ response NativeAccessTokenList.items[].name | string, required | Human-readable 
 response NativeAccessTokenList.items[].revoked | boolean, required | True once the token has been revoked.
 response NativeAccessTokenList.items[].revokedAt | integer, nullable, format int64 | Unix time in seconds when the token was revoked, when recorded.
 response NativeAccessTokenList.items[].scopes | array of string, required | Permission scopes granted to this token.
-response NativeAccessTokenList.items[].scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-save | Permission scope granted to a scoped API token.
+response NativeAccessTokenList.items[].scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc | Permission scope granted to a scoped API token.
 response NativeAccessTokenList.items[].tokenPrefix | string, nullable | Non-secret leading characters of the token for identification, when recorded.
 response NativeAccountRemoval | object | Result of removing an account.
 response NativeAccountRemoval.accountId | string, required | ID of the account that was removed.
@@ -1743,7 +1743,7 @@ response NativeIssuedAccessToken.grant.name | string, required | Human-readable 
 response NativeIssuedAccessToken.grant.revoked | boolean, required | True once the token has been revoked.
 response NativeIssuedAccessToken.grant.revokedAt | integer, nullable, format int64 | Unix time in seconds when the token was revoked, when recorded.
 response NativeIssuedAccessToken.grant.scopes | array of string, required | Permission scopes granted to this token.
-response NativeIssuedAccessToken.grant.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-save | Permission scope granted to a scoped API token.
+response NativeIssuedAccessToken.grant.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc | Permission scope granted to a scoped API token.
 response NativeIssuedAccessToken.grant.tokenPrefix | string, nullable | Non-secret leading characters of the token for identification, when recorded.
 response NativeIssuedAccessToken.token | string, required | Secret bearer token value. Returned only in this response and never stored in plaintext.
 response NativeMediaAssets | object | The copies of one attachment, such as a forwarded chat-history item's image.
@@ -2439,8 +2439,8 @@ response NativeStatus.auth.accounts | array of string, required | Account IDs th
 response NativeStatus.auth.canManageTokens | boolean, required | True when this token may list, create and revoke API tokens (`/v1/tokens`).
 response NativeStatus.auth.expiresAt | integer, nullable, format int64 | Unix time in seconds when this token expires. Omitted when it does not expire.
 response NativeStatus.auth.kind | string, required, values owner|scoped | Whether this request uses the hub's owner token or a scoped API token.
-response NativeStatus.auth.scopes | array of string, required | Permission scopes granted to this token (all scopes for the owner token).
-response NativeStatus.auth.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-save | Permission scope granted to a scoped API token.
+response NativeStatus.auth.scopes | array of string, required | Permission scopes granted to this token (all standard scopes for the owner token, excluding opt-in `unsafe-*` scopes).
+response NativeStatus.auth.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc | Permission scope granted to a scoped API token.
 response NativeStatus.auth.tokenId | string, nullable | Stable ID of the scoped token. Omitted for the owner token.
 response NativeStatus.auth.tokenName | string, nullable | Human-readable label of the scoped token. Omitted for the owner token.
 response NativeStatus.dataDir | string, required | Path of the data directory on the daemon's host.

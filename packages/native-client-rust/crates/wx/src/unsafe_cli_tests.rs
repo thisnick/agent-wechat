@@ -255,11 +255,21 @@ async fn out_file_validation_and_body_file_errors_fail_before_sending_with_exit_
     let mut bad_targets = vec![dir.path().join("nope/reply.bin"), dir.path().to_path_buf()];
     #[cfg(unix)]
     {
+        use std::os::unix::fs::PermissionsExt;
+
         let target = dir.path().join("real.bin");
         std::fs::write(&target, b"old").unwrap();
         let link = dir.path().join("link.bin");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         bad_targets.push(link);
+
+        // Unwritable parent directory must fail pre-submit (before sending any RPC).
+        if unsafe { libc::geteuid() } != 0 {
+            let ro_dir = dir.path().join("readonly");
+            std::fs::create_dir(&ro_dir).unwrap();
+            std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            bad_targets.push(ro_dir.join("reply.bin"));
+        }
     }
 
     for dest in bad_targets {
@@ -380,4 +390,120 @@ async fn post_accept_drop_and_proxy_504_map_to_exit_8_while_connect_refused_stay
     let d = outcome::describe(&err);
     assert_eq!(d.exit, 3);
     assert!(d.retryable);
+}
+
+#[tokio::test]
+async fn malformed_2xx_bad_base64_and_post_submit_out_file_failure_exit_8_with_key() {
+    // 1. Malformed 2xx JSON reply -> exit 8, unsafe_rpc_uncertain, retryable: false, cites key.
+    let app = axum::Router::new().route(
+        "/v1/accounts/acct/unsafe/rpc",
+        axum::routing::post(|| async { (axum::http::StatusCode::OK, "not-json") }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let err = run(
+        &remote_for(addr),
+        sample_rpc_cmd("k-malformed-json"),
+        Output::new(true),
+    )
+    .await
+    .unwrap_err();
+    let d = outcome::describe(&err);
+    assert_eq!(d.exit, 8);
+    assert_eq!(d.code, "unsafe_rpc_uncertain");
+    assert!(!d.retryable);
+    assert!(d.message.contains("k-malformed-json"));
+    server.abort();
+
+    // 2. Valid 2xx JSON with bad replyBase64 -> exit 8, unsafe_rpc_uncertain, retryable: false.
+    let app = axum::Router::new().route(
+        "/v1/accounts/acct/unsafe/rpc",
+        axum::routing::post(|| async {
+            axum::Json(json!({
+                "transport": "short",
+                "cgi": 222,
+                "path": "/cgi-bin/micromsg-bin/sendappmsg",
+                "replyBase64": "!!!not-base64!!!",
+                "replyBytes": 4,
+                "cookieUpdated": false
+            }))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let err = run(
+        &remote_for(addr),
+        sample_rpc_cmd("k-bad-b64"),
+        Output::new(true),
+    )
+    .await
+    .unwrap_err();
+    let d = outcome::describe(&err);
+    assert_eq!(d.exit, 8);
+    assert_eq!(d.code, "unsafe_rpc_uncertain");
+    assert!(!d.retryable);
+    assert!(d.message.contains("k-bad-b64"));
+    server.abort();
+
+    // 3. Post-submit --out-file persist failure (destination replaced with a directory during
+    // the RPC) -> exit 8, distinct unsafe_rpc_output_write_failed, retryable: false, cites key.
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("reply.bin");
+    let dest_srv = dest.clone();
+    let app = axum::Router::new().route(
+        "/v1/accounts/acct/unsafe/rpc",
+        axum::routing::post(move || {
+            let dest_srv = dest_srv.clone();
+            async move {
+                // Simulate destination becoming unwritable/a directory while the RPC ran.
+                std::fs::create_dir(&dest_srv).unwrap();
+                axum::Json(json!({
+                    "transport": "short",
+                    "cgi": 222,
+                    "path": "/cgi-bin/micromsg-bin/sendappmsg",
+                    "replyBase64": base64::engine::general_purpose::STANDARD.encode(b"done"),
+                    "replyBytes": 4,
+                    "cookieUpdated": false
+                }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let err = run(
+        &remote_for(addr),
+        UnsafeCommand::Rpc {
+            cgi: 222,
+            path: "/cgi-bin/micromsg-bin/sendappmsg".into(),
+            body_file: None,
+            body_base64: Some("CAA=".into()),
+            body_hex: None,
+            prepend_base_request: false,
+            base_request_scene: None,
+            timeout: 5,
+            idempotency_key: Some("k-write-fail".into()),
+            out_file: Some(dest),
+            out_format: ReplyOutputFormat::Base64,
+            yes: true,
+        },
+        Output::new(true),
+    )
+    .await
+    .unwrap_err();
+    let d = outcome::describe(&err);
+    assert_eq!(d.exit, 8);
+    assert_eq!(d.code, "unsafe_rpc_output_write_failed");
+    assert!(!d.retryable);
+    assert!(d.message.contains("k-write-fail"));
+    assert!(d.message.contains("completed"));
+    server.abort();
 }

@@ -166,8 +166,8 @@ impl Options {
     }
 
     /// Enable the opt-in `/v1/accounts/{account}/unsafe/*` routes. Off by default; even when
-    /// enabled, those routes refuse the owner token and require a dedicated scoped token
-    /// (`unsafe-rpc` or `unsafe-save`).
+    /// enabled, those routes refuse the owner token and require a dedicated unsafe-scoped token
+    /// (such as `unsafe-rpc`).
     pub fn allow_unsafe_protocol(mut self, allow: bool) -> Self {
         self.allow_unsafe_protocol = allow;
         self

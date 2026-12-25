@@ -112,9 +112,10 @@ pub(crate) async fn run(
                     "Refusing to run unsafe raw RPC without --yes. Run `wx unsafe rpc --help` to read the warnings first.",
                 ));
             }
-            if let Some(dest) = out_file.as_deref() {
-                validate_out_file_path(dest)?;
-            }
+            let prepared_out = match out_file.as_deref() {
+                Some(dest) => Some((dest, prepare_private_reply(dest)?)),
+                None => None,
+            };
             let raw_body = read_body_input(
                 body_file.as_deref(),
                 body_base64.as_deref(),
@@ -125,9 +126,8 @@ pub(crate) async fn run(
             );
             let key = idempotency_key
                 .unwrap_or_else(|| format!("wx-unsafe-rpc-{}", uuid::Uuid::new_v4()));
-            if !output.is_json() {
-                eprintln!("Idempotency key: {key}");
-            }
+            // Always print before sending so an interrupted or timed-out run never loses the key.
+            eprintln!("Idempotency key: {key}");
             let mut payload = json!({
                 "transport": UnsafeRpcTransport::Short,
                 "cgi": cgi,
@@ -152,16 +152,17 @@ pub(crate) async fn run(
                 base64::engine::general_purpose::STANDARD
                     .decode(parsed.reply_base64.as_bytes())
                     .map_err(|_| {
-                        rpc_error(
-                            anyhow::anyhow!("daemon returned invalid base64 reply"),
+                        rpc_uncertain_error(
                             &key,
+                            "the daemon returned a malformed base64 reply after submitting the raw RPC",
                         )
                     })?,
             );
             render_rpc_output(
                 &parsed,
                 &reply_bytes,
-                out_file.as_deref(),
+                &key,
+                prepared_out,
                 out_format,
                 output,
             )?;
@@ -187,8 +188,22 @@ async fn send_rpc_request(
         )
         .await?;
     let bytes = Zeroizing::new(bounded_bytes(response, MAX_HTTP_REPLY_BYTES).await?);
-    serde_json::from_slice(&bytes)
-        .map_err(|_| anyhow::anyhow!("invalid unsafe RPC response from daemon"))
+    serde_json::from_slice(&bytes).map_err(|_| {
+        rpc_uncertain_error(
+            key,
+            "the daemon returned a malformed response after submitting the raw RPC",
+        )
+    })
+}
+
+fn rpc_uncertain_error(key: &str, detail: &str) -> anyhow::Error {
+    crate::outcome::failure_with_next(
+        8,
+        "unsafe_rpc_uncertain",
+        format!("{detail} (idempotency key: {key}); do not retry blindly with a new key"),
+        false,
+        Vec::new(),
+    )
 }
 
 /// Map post-connect transport drops, timeouts, proxy 5xx errors and malformed
@@ -235,16 +250,18 @@ fn rpc_error(error: anyhow::Error, key: &str) -> anyhow::Error {
 fn render_rpc_output(
     parsed: &UnsafeRpcResponse,
     reply_bytes: &[u8],
-    out_file: Option<&Path>,
+    key: &str,
+    prepared_out: Option<(&Path, tempfile::NamedTempFile)>,
     out_format: ReplyOutputFormat,
     output: Output,
 ) -> Result<()> {
-    if let Some(dest) = out_file {
-        write_private_reply(dest, reply_bytes)?;
+    if let Some((dest, temp)) = prepared_out {
+        finish_private_reply(temp, dest, reply_bytes, key)?;
         if output.is_json() {
             println!(
                 "{}",
                 serde_json::to_string_pretty(&json!({
+                    "idempotencyKey": key,
                     "transport": parsed.transport,
                     "cgi": parsed.cgi,
                     "path": parsed.path,
@@ -269,6 +286,7 @@ fn render_rpc_output(
     });
     if output.is_json() {
         let mut out = json!({
+            "idempotencyKey": key,
             "transport": parsed.transport,
             "cgi": parsed.cgi,
             "path": parsed.path,
@@ -480,38 +498,45 @@ fn validate_out_file_path(path: &Path) -> Result<()> {
     }
 }
 
-fn write_private_reply(path: &Path, bytes: &[u8]) -> Result<()> {
+fn prepare_private_reply(path: &Path) -> Result<tempfile::NamedTempFile> {
     validate_out_file_path(path)?;
     let parent = out_file_parent(path)?;
-    let mut temp =
-        wechat_platform::private_tempfile_in(parent, ".wx-unsafe-rpc-").map_err(|_| {
-            failure(
-                2,
-                "invalid_configuration_or_input",
-                "cannot create private temporary file for --out-file",
-            )
-        })?;
-    temp.write_all(bytes).map_err(|_| {
+    wechat_platform::private_tempfile_in(parent, ".wx-unsafe-rpc-").map_err(|_| {
         failure(
             2,
             "invalid_configuration_or_input",
-            "cannot write reply bytes to --out-file",
+            "cannot create private temporary file in --out-file directory",
         )
-    })?;
-    temp.as_file().sync_all().map_err(|_| {
-        failure(
-            2,
-            "invalid_configuration_or_input",
-            "cannot sync reply bytes to --out-file",
+    })
+}
+
+fn finish_private_reply(
+    mut temp: tempfile::NamedTempFile,
+    path: &Path,
+    bytes: &[u8],
+    key: &str,
+) -> Result<()> {
+    let post_submit_err = |stage: &str| {
+        crate::outcome::failure_with_next(
+            8,
+            "unsafe_rpc_output_write_failed",
+            format!(
+                "the raw RPC completed on WeChat (idempotency key: {key}), \
+                 but saving the reply to --out-file failed ({stage}); \
+                 do not retry with a new key"
+            ),
+            false,
+            Vec::new(),
         )
-    })?;
-    temp.persist(path).map_err(|_| {
-        failure(
-            2,
-            "invalid_configuration_or_input",
-            "cannot persist --out-file",
-        )
-    })?;
+    };
+    validate_out_file_path(path).map_err(|_| post_submit_err("destination changed"))?;
+    temp.write_all(bytes)
+        .map_err(|_| post_submit_err("write failed"))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| post_submit_err("sync failed"))?;
+    temp.persist(path)
+        .map_err(|_| post_submit_err("persist failed"))?;
     Ok(())
 }
 

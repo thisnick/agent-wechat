@@ -129,7 +129,7 @@ mod tests {
         let owner = "0123456789abcdef0123456789abcdef";
         let app = crate::router(core.clone(), owner);
 
-        // Owner token can mint tokens with unsafe-rpc and unsafe-save.
+        // Owner token can mint tokens with unsafe-rpc.
         let (_, _, admin_issued) = send_req(
             &app,
             owner,
@@ -140,17 +140,6 @@ mod tests {
         )
         .await;
         let admin_tok = admin_issued["token"].as_str().unwrap().to_owned();
-
-        let (_, _, save_only_issued) = send_req(
-            &app,
-            owner,
-            "POST",
-            "/v1/tokens",
-            None,
-            r#"{"name":"saver","accounts":["one"],"scopes":["unsafe-save"]}"#.into(),
-        )
-        .await;
-        let save_only_tok = save_only_issued["token"].as_str().unwrap().to_owned();
 
         let (_, _, wrong_acct_issued) = send_req(
             &app,
@@ -175,7 +164,7 @@ mod tests {
         assert_eq!(mint_st, 200);
         let rpc_tok = rpc_issued["token"].as_str().unwrap().to_owned();
 
-        // Owner auth context does not claim unsafe-rpc / unsafe-save directly.
+        // Owner auth context does not claim unsafe-rpc directly.
         let (ctx_st, _, ctx) =
             send_req(&app, owner, "GET", "/v1/status", None, String::new()).await;
         assert_eq!(ctx_st, 200);
@@ -186,7 +175,6 @@ mod tests {
             .filter_map(Value::as_str)
             .collect();
         assert!(!owner_scopes.contains(&"unsafe-rpc"));
-        assert!(!owner_scopes.contains(&"unsafe-save"));
 
         let path = "/v1/accounts/one/unsafe/rpc";
         let body = json!({
@@ -218,9 +206,9 @@ mod tests {
             );
         }
 
-        // Switch enabled: owner token, admin/send token, and unsafe-save-only token are ALL refused.
+        // Switch enabled: owner token and admin/send token are refused.
         core.configure_allow_unsafe_protocol(true);
-        for tok in [owner, &admin_tok, &save_only_tok] {
+        for tok in [owner, &admin_tok] {
             let (st, _, res) = send_req(&app, tok, "POST", path, Some("k2"), body.clone()).await;
             assert_eq!(
                 (st, res["error"]["code"].as_str()),

@@ -51,10 +51,6 @@ pub enum TokenScope {
     /// tokens with this scope, so refusing it directly is an accident guard, not a boundary).
     #[serde(rename = "unsafe-rpc")]
     UnsafeRpc,
-    /// Opt-in unsafe scope for unsafe local save routes under `/unsafe/*` (paired with `unsafe-rpc`).
-    /// Never implied by `admin` or the default owner token.
-    #[serde(rename = "unsafe-save")]
-    UnsafeSave,
 }
 
 impl TokenScope {
@@ -79,7 +75,6 @@ impl TokenScope {
         Self::Calls,
         Self::Admin,
         Self::UnsafeRpc,
-        Self::UnsafeSave,
     ];
 
     /// Wire name of this scope.
@@ -93,7 +88,6 @@ impl TokenScope {
             Self::Calls => "calls",
             Self::Admin => "admin",
             Self::UnsafeRpc => "unsafe-rpc",
-            Self::UnsafeSave => "unsafe-save",
         }
     }
 
@@ -108,7 +102,6 @@ impl TokenScope {
             "calls" => Some(Self::Calls),
             "admin" => Some(Self::Admin),
             "unsafe-rpc" => Some(Self::UnsafeRpc),
-            "unsafe-save" => Some(Self::UnsafeSave),
             _ => None,
         }
     }

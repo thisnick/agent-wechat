@@ -43,7 +43,8 @@ pub struct NativeAuthContext {
     pub token_name: Option<String>,
     /// Account IDs this token may access, or `["*"]` for every account.
     pub accounts: Vec<String>,
-    /// Permission scopes granted to this token (all scopes for the owner token).
+    /// Permission scopes granted to this token (all standard scopes for the owner token,
+    /// excluding opt-in `unsafe-*` scopes).
     pub scopes: Vec<TokenScope>,
     /// Unix time in seconds when this token expires. Omitted when it does not expire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,9 +61,9 @@ pub struct TokenRequest {
     /// Account IDs the token can use, or `["*"]` for every account.
     pub accounts: Vec<String>,
     /// Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,
-    /// or the opt-in unsafe scopes `unsafe-rpc` and `unsafe-save`. Only the owner token may mint
-    /// tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident
-    /// guard rather than a security boundary against a holder of the owner token.
+    /// or the opt-in unsafe scope `unsafe-rpc`. Only the owner token may mint tokens (including
+    /// unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather
+    /// than a security boundary against a holder of the owner token.
     #[ts(type = "Array<TokenScope>")]
     pub scopes: Vec<String>,
     /// Unix time in seconds when the token stops working. Omit it for no expiry.
