@@ -112,9 +112,7 @@ fn parse_template(
     if header.is_none() && detail.is_none() {
         return None;
     }
-    let title = header
-        .and_then(|h| text(h, "title", 4096))
-        .or_else(|| text(app, "title", 4096));
+    let header_title = header.and_then(|h| text(h, "title", 4096));
     let publisher = child(reader, "publisher");
     let account_name = publisher
         .and_then(|p| text(p, "nickname", 1024))
@@ -148,11 +146,16 @@ fn parse_template(
             }
         }
     }
-    let subtitle = text(app, "des", 8192).filter(|d| Some(d.as_str()) != title.as_deref());
-    let url = validated_url(app, "url");
-    if title.is_none() && subtitle.is_none() && fields.is_empty() {
+    // Require real template content inside `<template_header>` or
+    // `<template_detail>`; empty placeholder tags appear in ordinary article
+    // pushes and must not turn them into template notifications via the outer
+    // `<appmsg><title>` fallback.
+    if header_title.is_none() && fields.is_empty() {
         return None;
     }
+    let title = header_title.or_else(|| text(app, "title", 4096));
+    let subtitle = text(app, "des", 8192).filter(|d| Some(d.as_str()) != title.as_deref());
+    let url = validated_url(app, "url");
     Some(MessageSummary::TemplateNotification {
         title,
         subtitle,
@@ -172,10 +175,31 @@ pub(crate) fn parse_mmreader_summary(
         return None;
     }
     let reader = child(app, "mmreader")?;
-    // Check template cards before `<category><item>`: WeChat service template
-    // cards often carry a fallback `<category><item>` summary without an
-    // article URL alongside `<template_header>` / `<template_detail>`.
-    parse_template(app, reader).or_else(|| parse_articles(app, reader))
+    let template = parse_template(app, reader);
+    let articles = parse_articles(app, reader);
+    let template_has_fields = matches!(
+        &template,
+        Some(MessageSummary::TemplateNotification { fields, .. }) if !fields.is_empty()
+    );
+    let articles_have_url = matches!(
+        &articles,
+        Some(MessageSummary::OfficialAccountArticles { items, .. })
+            if items.iter().any(|item| item.url.is_some())
+    );
+    // Structured template cards carry `<template_detail><line_content>` fields;
+    // prefer them even when a fallback `<category><item>` is present.
+    if template_has_fields {
+        return template;
+    }
+    // Article pushes carry `<category><item>` entries with article URLs (and
+    // often include empty `<template_header/>` / `<template_detail/>`
+    // placeholders).
+    if articles_have_url {
+        return articles;
+    }
+    // Header-only template cards with a populated `<template_header><title>`
+    // and no article URLs in `<category><item>`.
+    template.or(articles)
 }
 
 #[cfg(test)]
@@ -390,5 +414,74 @@ mod tests {
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].label, "Device");
         assert_eq!(fields[0].value, "Linux Desktop");
+    }
+
+    #[test]
+    fn parses_article_push_when_empty_template_tags_are_present() {
+        // Real WeChat `<mmreader>` multi-article pushes routinely include empty
+        // `<template_header/>` and `<template_detail/>` placeholders.
+        let xml = r#"<msg><appmsg>
+            <title>Lead Story</title>
+            <des>Lead summary</des>
+            <type>5</type>
+            <url>https://mp.weixin.qq.com/s?__biz=a&amp;mid=1&amp;idx=1&amp;sn=s1</url>
+            <sourcedisplayname>Daily Tech</sourcedisplayname>
+            <sourceusername>gh_daily_tech</sourceusername>
+            <mmreader>
+                <category type="20" count="2">
+                    <item>
+                        <title>Lead Story</title>
+                        <digest>Lead summary</digest>
+                        <url>https://mp.weixin.qq.com/s?__biz=a&amp;mid=1&amp;idx=1&amp;sn=s1</url>
+                    </item>
+                    <item>
+                        <title>Second Story</title>
+                        <digest>Second summary</digest>
+                        <url>https://mp.weixin.qq.com/s?__biz=a&amp;mid=1&amp;idx=2&amp;sn=s2</url>
+                    </item>
+                </category>
+                <publisher><username>gh_daily_tech</username><nickname>Daily Tech</nickname></publisher>
+                <template_header/>
+                <template_detail/>
+            </mmreader>
+        </appmsg></msg>"#;
+        let parsed = app_message(xml).expect("parsed article push with empty template tags");
+        let Some(MessageSummary::OfficialAccountArticles { items, .. }) = parsed.summary else {
+            panic!("expected OfficialAccountArticles, got {:?}", parsed.summary);
+        };
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Lead Story");
+        assert!(items[0].article_readable);
+        assert_eq!(items[1].title, "Second Story");
+        assert!(items[1].article_readable);
+    }
+
+    #[test]
+    fn parses_header_only_template_notification_over_urlless_category_fallback() {
+        let xml = r#"<msg><appmsg>
+            <title>Service notice</title>
+            <des>Details inside</des>
+            <type>5</type>
+            <sourcedisplayname>Service Helper</sourcedisplayname>
+            <mmreader>
+                <category type="0">
+                    <item>
+                        <title>Service notice</title>
+                        <digest>Details inside</digest>
+                    </item>
+                </category>
+                <template_header>
+                    <title>Service notice</title>
+                </template_header>
+                <template_detail/>
+            </mmreader>
+        </appmsg></msg>"#;
+        let parsed = app_message(xml).expect("parsed header-only template");
+        let Some(MessageSummary::TemplateNotification { title, fields, .. }) = parsed.summary
+        else {
+            panic!("expected TemplateNotification, got {:?}", parsed.summary);
+        };
+        assert_eq!(title.as_deref(), Some("Service notice"));
+        assert!(fields.is_empty());
     }
 }
