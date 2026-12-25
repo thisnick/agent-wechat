@@ -857,11 +857,10 @@ function Chats({
     if (draftReady !== draftKey || !state.account || !state.selected) return;
     if (mentionProblems[draftKey]) return;
     const quote = savedReply ? buildQuoteSendReference(savedReply) : pendingQuote.current;
-    connection.cache.writeState(
+    connection.cache.saveDraft(
       state.account,
       state.selected,
       draft || quote ? { text: draft, ...(quote && { quote }), ...(draftMentions.length > 0 && { mentionTokens: draftMentions }) } : null,
-      "drafts",
     );
   }, [connection, draftReady, draftKey, draft, savedReply, quoteRestoring, state.account, state.selected, draftMentions, mentionProblems]);
   const leftGroup = state.selectedGroup?.isInGroup === false;

@@ -417,9 +417,13 @@ export class BrowserCache {
       const [kind, , , account, id] = JSON.parse(name) as ["receipts" | "drafts", string, string, string, string];
       if (!accounts.includes(account)) continue;
       this.lastChange = Math.max(this.lastChange, at);
-      if (at > (savedAt.get(name) ?? 0)) this.saveState(kind, account, id, data, at);
+      if (!this.changedAfter(savedAt.get(name), at)) this.saveState(kind, account, id, data, at);
       else this.unsaved.discard(name);
     }
+  }
+  /** Whether a record was stored after `at`. A date in the future is from before the clock was set back. */
+  private changedAfter(storedAt: number | undefined, at: number): boolean {
+    return storedAt !== undefined && storedAt > at && storedAt <= this.now();
   }
   readState<T>(account: string, id: string, kind: "receipts" | "drafts" = "receipts"): T | undefined {
     return (this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) ?? undefined) as T | undefined;
@@ -440,6 +444,11 @@ export class BrowserCache {
     this.lastChange = Math.max(this.now(), this.lastChange + 1);
     this.saveState(kind, account, id, data ?? null, this.lastChange, onUnsaved);
   }
+  /** Keeps the composer's draft. Opening a chat isn't a change, and another tab may have a newer draft. */
+  saveDraft(account: string, thread: string, draft: unknown) {
+    if (JSON.stringify(draft ?? null) === JSON.stringify(this.readState(account, thread, "drafts") ?? null)) return;
+    this.writeState(account, thread, draft, "drafts");
+  }
   private saveState(kind: "receipts" | "drafts", account: string, id: string, data: unknown, at: number, onUnsaved?: () => void) {
     const key = JSON.stringify([kind, ...this.key(account, id)]);
     this.recovery.set(key, structuredClone(data));
@@ -450,7 +459,7 @@ export class BrowserCache {
         const store = tx.objectStore(kind);
         const stored = await request<Row | undefined>(store.get(row.key));
         // This write may have waited while another tab saved a later change.
-        if (!stored || stored.lastUsed <= at) store.put(row);
+        if (!this.changedAfter(stored?.lastUsed, at)) store.put(row);
         return true;
       });
       if (saved) this.unsaved.saved(key, at);

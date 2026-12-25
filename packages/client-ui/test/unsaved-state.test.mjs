@@ -178,3 +178,34 @@ test("a removed record is forgotten after 30 days", async (t) => {
   wait(31 * 24 * 60 * 60 * 1000);
   assert.equal((await open(tab())).removedState("a", "send:one"), false);
 });
+
+test("a change made after the clock was set back is kept", async (t) => {
+  const { open, blockWrites, wait } = browser(t);
+  const mine = tab();
+  const other = await open(tab());
+  const before = await open(mine);
+  other.writeState("a", "saved", "older");
+  other.writeState("a", "unsaved", "older");
+  await other.flush();
+  wait(-500);
+  before.writeState("a", "saved", "newer");
+  await before.flush();
+  blockWrites(before);
+  before.writeState("a", "unsaved", "newer");
+
+  const after = await open(mine);
+  assert.equal(after.readState("a", "saved"), "newer");
+  assert.equal(after.readState("a", "unsaved"), "newer");
+});
+
+test("opening a chat doesn't replace a draft from another tab", async (t) => {
+  const { open, wait } = browser(t);
+  const mine = await open(tab());
+  const other = await open(tab());
+  other.saveDraft("a", "peer", { text: "hello" });
+  await other.flush();
+  wait(5);
+  mine.saveDraft("a", "peer", null);
+  await mine.flush();
+  assert.deepEqual((await open(tab())).readState("a", "peer", "drafts"), { text: "hello" });
+});

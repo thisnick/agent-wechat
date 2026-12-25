@@ -207,3 +207,14 @@ test("a send that IndexedDB didn't take is saved with the next change", async (t
   await other.session.activate("a");
   assert.deepEqual(dismissals(other), [["key-1", true]]);
 });
+
+test("a file send that another tab removed doesn't come back from this tab's storage", async (t) => {
+  const open = await unconfirmedSend(t);
+  const key = "agentwechat-media:fixture-hub:a";
+  sessionStorage.setItem(key, JSON.stringify([{ key: "media-1", threadId: "peer", name: "photo.jpg", kind: "image", size: 120, stage: "failed" }]));
+  const other = await open();
+  assert.equal(other.mediaOutbox("a").snapshot().length, 1);
+  other.cache.writeState("a", key, null);
+  await other.cache.flush();
+  assert.equal((await open()).mediaOutbox("a").snapshot().length, 0);
+});
