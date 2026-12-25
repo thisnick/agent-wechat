@@ -189,6 +189,21 @@ pub enum Request {
         session: Session,
         cover_bytes: Vec<u8>,
     },
+    TextStatusIcons {
+        session: Session,
+    },
+    TextStatusHistories {
+        session: Session,
+        limit: u32,
+    },
+    PublishTextStatus {
+        session: Session,
+        input: wechat_protocol::text_status::PublishTextStatusInput,
+    },
+    ClearTextStatus {
+        session: Session,
+        status_id: String,
+    },
     Room {
         session: Session,
         room: String,
@@ -262,6 +277,10 @@ impl Request {
             Self::OwnQrCode { .. } => "own_qr_code",
             Self::DownloadOwnCover { .. } => "download_own_cover",
             Self::UploadOwnCover { .. } => "upload_own_cover",
+            Self::TextStatusIcons { .. } => "text_status_icons",
+            Self::TextStatusHistories { .. } => "text_status_histories",
+            Self::PublishTextStatus { .. } => "publish_text_status",
+            Self::ClearTextStatus { .. } => "clear_text_status",
             Self::Room { .. } => "room",
             Self::Moments { request, .. } => request.op(),
             Self::Favorites { request, .. } => request.op(),

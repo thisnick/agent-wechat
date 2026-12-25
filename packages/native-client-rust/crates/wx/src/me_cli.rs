@@ -1,8 +1,11 @@
 //! `wx me`: read and edit the logged-in account's personal profile, own avatar,
-//! Moments cover photo, and personal QR code.
+//! Moments cover photo, personal QR code, and 24-hour personal text status.
 use super::*;
 use std::io::Read;
 use wechat_media::MAX_PROFILE_IMAGE_INPUT_BYTES;
+
+#[path = "me_status_cli.rs"]
+pub(crate) mod status;
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MeGenderArg {
@@ -104,6 +107,11 @@ pub(crate) enum MeCommand {
         /// Save the QR code image (PNG or JPEG) to this new file.
         #[arg(short, long)]
         output: Option<PathBuf>,
+    },
+    /// View, set, clear, or list icons for the account's 24-hour personal status.
+    Status {
+        #[command(subcommand)]
+        command: Option<status::MeStatusCommand>,
     },
 }
 
@@ -333,16 +341,25 @@ impl Remote {
     }
 }
 
-pub(crate) async fn run(r: &Remote, command: Option<MeCommand>) -> Result<Value> {
+pub(crate) async fn run(
+    r: &Remote,
+    command: Option<MeCommand>,
+    output: Output,
+) -> Result<Option<Value>> {
     let command = command.unwrap_or(MeCommand::Get { refresh: false });
-    match command {
+    if let MeCommand::Status { command } = command {
+        status::run(r, command, output).await?;
+        return Ok(None);
+    }
+    let value: Value = match command {
+        MeCommand::Status { .. } => unreachable!(),
         MeCommand::Get { refresh } => {
             let suffix = if refresh {
                 "profile?refresh=true"
             } else {
                 "profile"
             };
-            r.get(&r.path(suffix)?).await
+            r.get(&r.path(suffix)?).await?
         }
         MeCommand::Set(args) => {
             let existing = if needs_region_merge(&args) {
@@ -366,7 +383,7 @@ pub(crate) async fn run(r: &Remote, command: Option<MeCommand>) -> Result<Value>
                 Some(body),
                 None,
             )
-            .await
+            .await?
         }
         MeCommand::Avatar { command } => match command {
             MeAvatarCommand::Get { output } => {
@@ -381,15 +398,15 @@ pub(crate) async fn run(r: &Remote, command: Option<MeCommand>) -> Result<Value>
                     .to_owned();
                 let bytes = bounded_bytes(response, 16 * 1024 * 1024).await?;
                 private_output(&output, &bytes)?;
-                Ok(json!({
+                json!({
                     "output": output,
                     "contentType": content_type,
                     "byteLength": bytes.len(),
-                }))
+                })
             }
             MeAvatarCommand::Set { path } => {
                 let (bytes, mime) = read_image_input(&path)?;
-                r.put_bytes(&r.path("profile/avatar")?, bytes, mime).await
+                r.put_bytes(&r.path("profile/avatar")?, bytes, mime).await?
             }
         },
         MeCommand::Cover { command } => match command {
@@ -405,11 +422,11 @@ pub(crate) async fn run(r: &Remote, command: Option<MeCommand>) -> Result<Value>
                     .to_owned();
                 let bytes = bounded_bytes(response, 16 * 1024 * 1024).await?;
                 private_output(&output, &bytes)?;
-                Ok(json!({
+                json!({
                     "output": output,
                     "contentType": content_type,
                     "byteLength": bytes.len(),
-                }))
+                })
             }
             MeCoverCommand::Set { path, offset } => {
                 if let Some(v) = offset {
@@ -422,7 +439,7 @@ pub(crate) async fn run(r: &Remote, command: Option<MeCommand>) -> Result<Value>
                     Some(v) => format!("profile/cover?offset={v}"),
                     None => "profile/cover".into(),
                 };
-                r.put_bytes(&r.path(&suffix)?, bytes, mime).await
+                r.put_bytes(&r.path(&suffix)?, bytes, mime).await?
             }
         },
         MeCommand::QrCode {
@@ -430,10 +447,11 @@ pub(crate) async fn run(r: &Remote, command: Option<MeCommand>) -> Result<Value>
             style,
             output,
         } => match command {
-            Some(MeQrCommand::Reset { style, output }) => run_qr(r, true, style, output).await,
-            None => run_qr(r, false, style, output).await,
+            Some(MeQrCommand::Reset { style, output }) => run_qr(r, true, style, output).await?,
+            None => run_qr(r, false, style, output).await?,
         },
-    }
+    };
+    Ok(Some(value))
 }
 
 #[cfg(test)]

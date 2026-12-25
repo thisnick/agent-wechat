@@ -977,6 +977,8 @@ mod payment_operations;
 mod recall_operations;
 #[path = "account_status_notify.rs"]
 mod status_notify_operations;
+#[path = "account_text_status.rs"]
+mod text_status_operations;
 #[path = "account_translate.rs"]
 mod translate_operations;
 #[path = "account_voice.rs"]

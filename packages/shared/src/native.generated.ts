@@ -871,6 +871,136 @@ signature?: string,
  */
 patSuffix?: string, };
 export type OwnQrCodeStyle = "classic" | "colorful";
+export type TextStatusVisibility = { "kind": "everyone" } | { "kind": "only_me" } | { "kind": "visible_to",
+/**
+ * WeChat IDs allowed to see this status.
+ */
+users: Array<string>,
+/**
+ * Contact label IDs allowed to see this status, from `GET /contact-labels`.
+ */
+labelIds: Array<number>, } | { "kind": "hidden_from",
+/**
+ * WeChat IDs excluded from seeing this status.
+ */
+users: Array<string>,
+/**
+ * Contact label IDs excluded from seeing this status, from `GET /contact-labels`.
+ */
+labelIds: Array<number>, };
+export type SetOwnTextStatusInput = {
+/**
+ * Active icon ID from `GET /profile/status/icons`, such as `1011` or `userdefine`.
+ */
+iconId: string,
+/**
+ * Optional icon display label. Required when `iconId` is `userdefine`; when omitted
+ * for a standard catalog icon, the icon's official catalog label is used.
+ */
+iconLabel?: string,
+/**
+ * Status text, up to 2000 half-width units (ASCII counts as 1, non-ASCII as 2).
+ * May be omitted or empty for an icon-only status.
+ */
+text?: string,
+/**
+ * Who can see this status. Required on every publish so visibility is always explicit.
+ */
+visibility: TextStatusVisibility, };
+export type OwnTextStatus = {
+/**
+ * Server-assigned status ID.
+ */
+statusId: string,
+/**
+ * Icon ID from WeChat's icon catalog, such as `1011` or `userdefine`.
+ */
+iconId: string,
+/**
+ * Display label for the icon, such as `Coffee` or a custom `userdefine` title.
+ */
+iconLabel: string,
+/**
+ * Status text, or empty string for an icon-only status.
+ */
+text: string,
+/**
+ * Who can see this status, as stored by WeChat.
+ */
+visibility: TextStatusVisibility,
+/**
+ * When the status was created, as an RFC 3339 UTC timestamp.
+ */
+createdAt: string,
+/**
+ * When the status expires (24 hours after creation), as an RFC 3339 UTC timestamp.
+ */
+expiresAt: string, };
+export type OwnTextStatusView = {
+/**
+ * ID of the account.
+ */
+accountId: string,
+/**
+ * Currently active status, or null when no status is active.
+ */
+status: OwnTextStatus | null, };
+export type OwnTextStatusClearResult = {
+/**
+ * ID of the account.
+ */
+accountId: string,
+/**
+ * True when an active status was ended; false when no status was active.
+ */
+cleared: boolean,
+/**
+ * Status ID that was ended, or null when no status was active.
+ */
+clearedStatusId: string | null, };
+export type TextStatusIcon = {
+/**
+ * Icon ID to pass as `iconId` when setting a status.
+ */
+id: string,
+/**
+ * Localized display label returned by WeChat.
+ */
+label: string,
+/**
+ * Identifier of the category group this icon belongs to.
+ */
+groupId: string,
+/**
+ * Display name of the category group.
+ */
+groupName: string,
+/**
+ * True when this icon supports a caller-chosen custom label (`userdefine`).
+ */
+customLabelAllowed: boolean, };
+export type TextStatusIconGroup = {
+/**
+ * Category group identifier.
+ */
+id: string,
+/**
+ * Localized display name of the category group.
+ */
+name: string,
+/**
+ * Active icons in display order.
+ */
+icons: Array<TextStatusIcon>, };
+export type TextStatusIconCatalog = {
+/**
+ * ID of the account.
+ */
+accountId: string,
+/**
+ * Non-empty active icon groups in display order.
+ */
+groups: Array<TextStatusIconGroup>, };
 export type FavoriteNoteChangeOutcome = "applied" | "conflict_copy" | "refused" | "unconfirmed";
 export type FavoriteNoteChange = {
 /**

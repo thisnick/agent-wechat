@@ -573,6 +573,16 @@ impl crate::upstream::Upstream for BoundUpstream {
     forward!(remove_message_reminder(id: &str) -> () => remove_message_reminder);
     forward!(message_reminders(
     ) -> Vec<wechat_protocol::message_reminders::PendingMessageReminder> => message_reminders);
+    forward!(fetch_text_status_icons(
+        active_at: Option<u32>
+    ) -> wechat_protocol::text_status::TextStatusIconCatalog => fetch_text_status_icons);
+    forward!(fetch_text_status_histories(
+        limit: u32
+    ) -> Vec<wechat_protocol::text_status::TextStatusEntry> => fetch_text_status_histories);
+    forward!(publish_text_status(
+        input: &wechat_protocol::text_status::PublishTextStatusInput
+    ) -> wechat_protocol::text_status::TextStatusEntry => publish_text_status);
+    forward!(clear_text_status(status_id: &str) -> () => clear_text_status);
     forward!(translate_texts(
         items: &[wechat_protocol::msg_translate::TranslateTextInput],
         target_lang: &str

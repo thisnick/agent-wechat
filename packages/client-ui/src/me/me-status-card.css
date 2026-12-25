@@ -1,0 +1,168 @@
+/* 24-hour personal text status card in Me Hub. */
+.me-status-card {
+  margin-bottom: 16px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.me-status-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.me-status-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.me-status-heading-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.me-status-heading-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.me-status-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.me-status-set-btn {
+  min-height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+.me-status-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.me-status-clear-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, #c0392b 10%, var(--canvas));
+  color: #b42318;
+}
+
+.dark .me-status-clear-btn:hover:not(:disabled) {
+  background: rgba(217, 72, 56, 0.16);
+  color: #f39d94;
+}
+
+.me-status-clear-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.me-status-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.me-status-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.me-status-active {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--canvas) 75%, var(--surface));
+}
+
+.me-status-pill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.me-status-icon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.me-status-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.me-status-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.me-status-audience {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.me-status-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #c0392b 12%, var(--surface));
+  color: #b42318;
+  font-size: 12.5px;
+}
+
+.dark .me-status-error {
+  background: rgba(217, 72, 56, 0.16);
+  color: #f39d94;
+}
+
+.me-status-error span {
+  flex: 1;
+}
+
+@media (max-width: 720px) {
+  .me-status-card {
+    padding: 14px 16px;
+  }
+}
