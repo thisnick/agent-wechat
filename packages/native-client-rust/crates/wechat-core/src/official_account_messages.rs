@@ -172,7 +172,10 @@ pub(crate) fn parse_mmreader_summary(
         return None;
     }
     let reader = child(app, "mmreader")?;
-    parse_articles(app, reader).or_else(|| parse_template(app, reader))
+    // Check template cards before `<category><item>`: WeChat service template
+    // cards often carry a fallback `<category><item>` summary without an
+    // article URL alongside `<template_header>` / `<template_detail>`.
+    parse_template(app, reader).or_else(|| parse_articles(app, reader))
 }
 
 #[cfg(test)]
@@ -342,5 +345,50 @@ mod tests {
         )
         .unwrap();
         assert!(plain.summary.is_none());
+    }
+
+    #[test]
+    fn prefers_template_notification_when_category_fallback_is_also_present() {
+        let xml = r#"<msg><appmsg>
+            <title>Account security notice</title>
+            <des>Sign-in verified</des>
+            <type>5</type>
+            <sourcedisplayname>Service Helper</sourcedisplayname>
+            <mmreader>
+                <category type="0">
+                    <item>
+                        <title>Account security notice</title>
+                        <digest>Sign-in verified</digest>
+                        <pub_time>1735000000</pub_time>
+                    </item>
+                </category>
+                <template_header>
+                    <title>Account security notice</title>
+                    <display_name>Service Helper</display_name>
+                </template_header>
+                <template_detail>
+                    <line_content>
+                        <lines>
+                            <line><key><word>Device</word></key><value><word>Linux Desktop</word></value></line>
+                        </lines>
+                    </line_content>
+                </template_detail>
+            </mmreader>
+        </appmsg></msg>"#;
+        let parsed = app_message(xml).expect("parsed template with category fallback");
+        let Some(MessageSummary::TemplateNotification {
+            title,
+            account_name,
+            fields,
+            ..
+        }) = parsed.summary
+        else {
+            panic!("expected TemplateNotification rather than OfficialAccountArticles");
+        };
+        assert_eq!(title.as_deref(), Some("Account security notice"));
+        assert_eq!(account_name.as_deref(), Some("Service Helper"));
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].label, "Device");
+        assert_eq!(fields[0].value, "Linux Desktop");
     }
 }
