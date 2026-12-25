@@ -1,7 +1,7 @@
 ---
 title: 智能体可以做什么
 description: OpenClaw 智能体可以使用的微信工具、哪些是可选工具，以及如何授予其访问所有聊天的权限。
-sourceHash: "866d25bc3a85"
+sourceHash: "0f1e0725529f"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -16,12 +16,14 @@ import { Aside } from '@astrojs/starlight/components';
 | 打开照片、文件、视频或语音 | `wechat_media`（见[语音留言与媒体](/openclaw/media/)） | 开启 |
 | 发送链接卡片 | `wechat_send_share` | 开启 |
 | 发送联系人名片 | `wechat_send_contact_card` | 开启（在任何允许的聊天中可使用 `"self"`；其他联系人仅限你作为所有者使用） |
-| 逐条转发或合并转发一条或多条消息 | `wechat_forward` | 开启（允许的发送者可在当前聊天中使用；仅你的私人所有者聊天可跨聊天使用来源或目标，且需符合来源和目标策略） |
+| 转发一条或多条消息 | `wechat_forward` | 开启（允许的发送者可在当前聊天中使用；仅你的私人所有者聊天可跨聊天使用来源或目标，且需符合来源和目标策略） |
 | 撤回它自己发出的消息 | `wechat_recall` | 开启 |
 | 管理你的“我的表情” | `wechat_stickers`（见[表情](/openclaw/stickers/)） | 开启，仅限你作为所有者使用 |
 | 读取群的详情和成员 | `wechat_group_info` | 开启，仅限你作为所有者使用 |
 | 查看或更改你的微信登录状态 | `wechat_login` | 开启，需要 `login` 令牌权限范围 |
 | 查找联系人，以及发送或接受好友申请 | `wechat_contacts`、`wechat_contact_request` | 可选。仅限所有者的私聊 |
+| 查看、设置或清除你自己的 24 小时状态 | `wechat_text_status` | 可选。仅限所有者的私聊 |
+| 浏览、关注、阅读公众号并与之互动 | `wechat_official_accounts` | 可选。仅限所有者的私聊 |
 | 拨打或加入语音通话 | `wechat_call` | 可选。需要通话权限 |
 | 读取任何聊天，而不只是本聊天 | `wechat_archive_threads`、`wechat_archive_search`、`wechat_archive_history`、`wechat_archive_message`、`wechat_archive_media` | 可选。授权前关闭 |
 
@@ -107,7 +109,19 @@ import { Aside } from '@astrojs/starlight/components';
 
 `wechat_contacts` 和 `wechat_contact_request` 同样是可选的。它们只在你与智能体的私聊中生效。添加方式与 `wechat_call` 相同。通过好友申请不会改变 OpenClaw 的允许列表或所有者权限。守护进程令牌进行查询需要 `read`，进行修改需要 `admin`。参见[管理联系人](/use/contacts/)。
 
-使用 CLI 后端时，每个人都需要各自的私聊会话：请将 `session.dmScope` 设为 `per-peer`、`per-channel-peer` 或 `per-account-channel-peer`。使用默认值 `main` 时，所有私聊共享同一个会话，插件无法判断该聊天是否只属于你，因此联系人工具会保持不可用。
+使用 CLI 后端时，每个人都需要各自的私聊会话：请将 `session.dmScope` 设为 `per-peer`、`per-channel-peer` 或 `per-account-channel-peer`。使用默认值 `main` 时，所有私聊共享同一个会话，插件无法判断该聊天是否只属于你，因此联系人、文字状态和公众号工具会保持不可用。
+
+## 文字状态 \{#text-status}
+
+`wechat_text_status` 是可选的，默认关闭，并且只在你与智能体的私聊中生效。请通过 `tools.alsoAllow` 授权，并像上面的 `wechat_contacts` 一样为每个人设置 `session.dmScope`。
+
+启用后，你可以让智能体查看你当前的 24 小时状态、列出可用的状态图标、设置状态（例如“把我的状态设为 Coffee，只有我可见”），或清除状态。智能体在发布前必须明确选择可见范围，并会告诉你谁可以看到这条状态。状态读取直接从微信实时获取，每次发布的加密记录会保存 7 天，以便重试时不会重复发布。守护进程令牌查看状态或图标需要 `read`，设置或清除需要 `admin`。参见[个人资料](/use/settings/#personal-profile)和 [OpenClaw 工具参考](/reference/openclaw-tools/)。
+
+## 公众号 \{#official-accounts}
+
+`wechat_official_accounts` 是可选的，默认关闭。与 `wechat_contacts` 一样，它只在你与智能体的私聊中生效；请像 `wechat_call` 那样将它添加到 `tools.alsoAllow` 中。它支持列出已关注的公众号；查看公众号资料及其已保存的自定义菜单（`get`）；读取已保存的文章列表；按消息 ID 和可选的 `item` 序号读取文章正文（`read`）；按准确的公开微信号搜索公众号；关注；取消关注；以及点击自定义菜单按钮（`menu_click`）。
+
+执行改变状态的操作（`follow`、`unfollow` 和 `menu_click`）需要你明确提出请求。`follow` 和 `menu_click` 需要一个稳定的幂等键；`unfollow` 不需要键，并会保留本地聊天记录。返回的公众号资料、文章列表、搜索结果和文章正文均来自外部公众号，会被标记为不可信数据。守护进程令牌进行查询和阅读需要 `read`，关注和取消关注需要 `admin`，`menu_click` 需要 `send`。参见[阅读和管理公众号](/use/read/#read-and-manage-official-accounts)。
 
 ## 通过智能体登录 \{#log-in-through-your-agent}
 
