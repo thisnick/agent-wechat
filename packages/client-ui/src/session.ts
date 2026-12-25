@@ -554,7 +554,7 @@ export class HubSession {
       const previous = preferred && this.value.threads.some((thread) => thread.id === preferred) ? preferred : this.cache?.view(account).thread;
       const firstActive = this.value.threads.find((thread) => thread.folded !== true)?.id ?? this.value.threads[0]?.id;
       const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : firstActive;
-      if (target) await this.select(target);
+      if (target) await this.select(target, false, { preserveMarkedUnread: true });
       else this.publish({ loading: false });
     } catch (error) {
       if (this.current(account, generation)) this.publish({ error: readableError(error), loading: false });
@@ -575,7 +575,7 @@ export class HubSession {
     this.reconcileFlight = (async () => {
       if (this.value.connected) {
         const selected = this.value.selected;
-        if (selected && !this.fresh(this.histories.get(account, selected))) await this.select(selected, true);
+        if (selected && !this.fresh(this.histories.get(account, selected))) await this.select(selected, true, { preserveMarkedUnread: true });
         return;
       }
       await this.accounts();
@@ -583,7 +583,7 @@ export class HubSession {
       const boundary = await this.refresh(account, generation, false);
       if (!this.current(account, generation)) return;
       if (BigInt(this.cursor) > BigInt(boundary)) await this.recover(account, generation);
-      else if (this.value.selected) await this.select(this.value.selected, true);
+      else if (this.value.selected) await this.select(this.value.selected, true, { preserveMarkedUnread: true });
     })()
       .catch(() => {})
       .finally(() => {
@@ -595,7 +595,7 @@ export class HubSession {
     const at = history?.validatedAt;
     return at !== undefined && Number.isFinite(at) && this.now() >= at && this.now() - at < HISTORY_TTL_MS;
   }
-  async select(threadId: string, force = false): Promise<void> {
+  async select(threadId: string, force = false, options?: { preserveMarkedUnread?: boolean }): Promise<void> {
     const account = this.value.account;
     if (!account) return;
     this.remember();
@@ -679,7 +679,7 @@ export class HubSession {
           loading: false,
         });
         this.remember();
-        if (threadBadgeCount(readBoundary) <= 0) return;
+        if (threadBadgeCount(readBoundary) <= 0 || (options?.preserveMarkedUnread && readBoundary.markedUnread === true)) return;
         try {
           await this.client.markRead(account, threadId, readBoundary.readStateVersion);
           if (this.current(account, generation)) await this.refreshThread(account, threadId, generation);
@@ -732,7 +732,7 @@ export class HubSession {
       if (this.current(account, generation) && threadGeneration === this.threadGeneration)
         if (error instanceof NativeApiError && error.code === "pagination_cursor_expired") {
           this.histories.clear(account);
-          await this.select(selected);
+          await this.select(selected, false, { preserveMarkedUnread: true });
         } else this.publish({ loading: false, error: readableError(error) });
     }
   }
@@ -1185,7 +1185,7 @@ export class HubSession {
     if (!this.current(account, generation)) return;
     this.historyLoaded = false;
     const selected = this.value.selected;
-    if (selected) await this.select(selected);
+    if (selected) await this.select(selected, false, { preserveMarkedUnread: true });
     if (this.current(account, generation)) {
       this.cursor = boundary;
       for (const listener of this.eventGapListeners) {
