@@ -1,6 +1,8 @@
 import type { NativeContact, NativeMessage, NativeThread } from "@agent-wechat/shared";
 import type { CachedHistory } from "./history-cache.ts";
 import type { ConversationCategory } from "./conversation-filters.ts";
+import { keepDismissal, type PendingSend } from "./pending-send-state.ts";
+import { UnsavedState } from "./unsaved-state.ts";
 
 const stores = ["threads", "contacts", "messages", "chatState", "syncState", "avatars", "avatarMeta", "media", "mediaMeta", "drafts", "receipts"] as const;
 type Store = (typeof stores)[number];
@@ -70,13 +72,19 @@ const request = <T>(value: IDBRequest<T>): Promise<T> =>
 const decimal = (value: string) => /^\d+$/.test(value);
 const older = (a: string, b: string) => decimal(a) && decimal(b) && BigInt(a) < BigInt(b);
 
+/** How long a removed draft or receipt is remembered, so that an older copy in another tab can't bring it back. */
+const REMOVED_FOR = 30 * 24 * 60 * 60 * 1000;
+
 /** Optional browser replica. Credentials never enter this database. */
 export class BrowserCache {
   readonly namespace: string[];
   readonly mediaBudget: number;
   private database: Promise<IDBDatabase | null>;
   private tail: Promise<unknown> = Promise.resolve();
+  /** Drafts and receipts. `null` stands for a removed one. */
   private recovery = new Map<string, unknown>();
+  private unsaved: UnsavedState;
+  private lastChange = 0;
   private storage?: Storage;
   private now: () => number;
   private channel?: BroadcastChannel;
@@ -92,6 +100,8 @@ export class BrowserCache {
     options: {
       factory?: IDBFactory;
       storage?: Storage;
+      /** Storage of this tab that a reload keeps, for changes IndexedDB doesn't have yet. */
+      tabStorage?: Storage;
       name?: string;
       now?: () => number;
       mediaBudget?: number;
@@ -101,6 +111,7 @@ export class BrowserCache {
   ) {
     this.namespace = [new URL(origin).origin, hubId];
     this.storage = options.storage;
+    this.unsaved = new UnsavedState(options.tabStorage, this.namespace);
     this.now = options.now ?? Date.now;
     this.mediaBudget = options.mediaBudget ?? 256 * 1024 * 1024;
     const factory = options.factory ?? globalThis.indexedDB;
@@ -383,30 +394,81 @@ export class BrowserCache {
   }
   async primeRecovery(accounts: string[]) {
     await this.flush();
-    await this.transaction(["receipts", "drafts"], "readonly", async (tx) => {
+    const savedAt = new Map<string, number>();
+    const forgetBefore = this.now() - REMOVED_FOR;
+    await this.transaction(["receipts", "drafts"], "readwrite", async (tx) => {
       for (const account of accounts)
         for (const name of ["receipts", "drafts"] as const)
-          for (const row of await this.rows(tx, name, account)) this.recovery.set(JSON.stringify([name, ...row.key]), row.data);
+          for (const row of await this.rows(tx, name, account)) {
+            if (row.data === null && row.lastUsed < forgetBefore) {
+              tx.objectStore(name).delete(row.key);
+              continue;
+            }
+            const key = JSON.stringify([name, ...row.key]);
+            this.recovery.set(key, row.data);
+            savedAt.set(key, row.lastUsed);
+            this.lastChange = Math.max(this.lastChange, row.lastUsed);
+          }
     });
+    this.restoreUnsaved(accounts, savedAt);
+  }
+  /** Applies what this tab changed before a reload, unless another tab changed the record later. */
+  private restoreUnsaved(accounts: string[], savedAt: ReadonlyMap<string, number>) {
+    for (const { name, at, data } of this.unsaved.entries()) {
+      const [kind, , , account, id] = JSON.parse(name) as ["receipts" | "drafts", string, string, string, string];
+      if (!accounts.includes(account)) continue;
+      this.lastChange = Math.max(this.lastChange, at);
+      if (!this.changedAfter(savedAt.get(name), at)) this.saveState(kind, account, id, data, at);
+      else this.unsaved.discard(name);
+    }
+  }
+  /** Whether a record was stored after `at`. A date in the future is from before the clock was set back. */
+  private changedAfter(storedAt: number | undefined, at: number): boolean {
+    return storedAt !== undefined && storedAt > at && storedAt <= this.now();
   }
   readState<T>(account: string, id: string, kind: "receipts" | "drafts" = "receipts"): T | undefined {
-    return this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) as T | undefined;
+    return (this.recovery.get(JSON.stringify([kind, ...this.key(account, id)])) ?? undefined) as T | undefined;
+  }
+  /** Whether this receipt was removed, rather than never stored. */
+  removedState(account: string, id: string): boolean {
+    return this.recovery.get(JSON.stringify(["receipts", ...this.key(account, id)])) === null;
   }
   states<T>(account: string, prefix: string): T[] {
     const root = `${JSON.stringify(["receipts", ...this.namespace, account]).slice(0, -1)},`;
-    return [...this.recovery].filter(([key]) => key.startsWith(root) && (JSON.parse(key) as string[])[4].startsWith(prefix)).map(([, value]) => value as T);
+    return [...this.recovery]
+      .filter(([key, value]) => value !== null && key.startsWith(root) && (JSON.parse(key) as string[])[4].startsWith(prefix))
+      .map(([, value]) => value as T);
   }
-  writeState(account: string, id: string, data: unknown, kind: "receipts" | "drafts" = "receipts") {
+  /** Keeps a draft or receipt, or removes it with `null`. `onUnsaved` is called if IndexedDB doesn't take the change. */
+  writeState(account: string, id: string, data: unknown, kind: "receipts" | "drafts" = "receipts", onUnsaved?: () => void) {
+    // Later than the change before it, even within one millisecond.
+    this.lastChange = Math.max(this.now(), this.lastChange + 1);
+    this.saveState(kind, account, id, data ?? null, this.lastChange, onUnsaved);
+  }
+  /** Keeps the composer's draft. Opening a chat isn't a change, and another tab may have a newer draft. */
+  saveDraft(account: string, thread: string, draft: unknown) {
+    if (JSON.stringify(draft ?? null) === JSON.stringify(this.readState(account, thread, "drafts") ?? null)) return;
+    this.writeState(account, thread, draft, "drafts");
+  }
+  private saveState(kind: "receipts" | "drafts", account: string, id: string, data: unknown, at: number, onUnsaved?: () => void) {
     const key = JSON.stringify([kind, ...this.key(account, id)]);
-    if (data == null) this.recovery.delete(key);
-    else this.recovery.set(key, structuredClone(data));
-    const row = this.row(account, id, data == null ? null : this.recovery.get(key));
-    void this.enqueue(() =>
-      this.transaction([kind], "readwrite", (tx) => {
-        if (data == null) tx.objectStore(kind).delete(row.key);
-        else tx.objectStore(kind).put(row);
-      }),
-    );
+    const merge = (stored: unknown, value: unknown) =>
+      kind === "receipts" && id.startsWith("send:") ? keepDismissal(stored as PendingSend | null | undefined, value as PendingSend | null) : value;
+    data = merge(this.recovery.get(key), data);
+    this.recovery.set(key, structuredClone(data));
+    const row = { ...this.row(account, id, this.recovery.get(key)), lastUsed: at };
+    this.unsaved.note(key, { at, data });
+    void this.enqueue(async () => {
+      const saved = await this.transaction([kind], "readwrite", async (tx) => {
+        const store = tx.objectStore(kind);
+        const stored = await request<Row | undefined>(store.get(row.key));
+        // This write may have waited while another tab saved a later change.
+        if (!this.changedAfter(stored?.lastUsed, at)) store.put({ ...row, data: merge(stored?.data, row.data) });
+        return true;
+      });
+      if (saved) this.unsaved.saved(key, at);
+      else onUnsaved?.();
+    });
   }
   async blob(kind: BlobStore, account: string, id: string): Promise<SavedBlob | undefined> {
     await this.flush();
