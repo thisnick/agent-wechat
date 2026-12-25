@@ -123,8 +123,13 @@ export function createContactEditRunner({
 
   async function readFresh(): Promise<ContactSnapshot> {
     for (let tries = 0; ; tries++) {
+      const before = queryClient.getQueryState(key)?.dataUpdateCount ?? 0;
       try {
-        return await queryClient.fetchQuery({ queryKey: key, queryFn: () => read(NEVER), staleTime: 0 });
+        const snapshot = await queryClient.fetchQuery({ queryKey: key, queryFn: () => read(NEVER), staleTime: 0 });
+        const after = queryClient.getQueryState(key)?.dataUpdateCount ?? 0;
+        // Unmounting useQuery cancels an in-flight refetch with revert=true, resolving fetchQuery with stale cached data.
+        if (after === before && tries < 2) continue;
+        return snapshot;
       } catch (error) {
         if (tries >= 2 || !isCancelledError(error)) throw error;
       }

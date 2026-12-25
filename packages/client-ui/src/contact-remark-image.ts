@@ -287,7 +287,7 @@ export function useContactRemarkImage({
         const validationError = validateRemarkImageFile(file);
         if (validationError) {
           setActionError(validationError);
-          setPhase("failed");
+          setPhase((current) => (current === "saved" || current === "removed" ? "idle" : current));
           return;
         }
       }

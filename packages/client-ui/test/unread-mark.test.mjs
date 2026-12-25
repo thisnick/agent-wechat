@@ -28,8 +28,9 @@ test("a marked chat adds to the category totals and the minimized groups", () =>
 function hubWith(t, thread, overrides = {}) {
   const marks = [];
   const unreadCalls = [];
+  let clock = 1_000_000;
   const page = (items) => ({ items, nextCursor: null, coverage: {}, sourceGeneration: "1", asOfEventCursor: "20" });
-  const hub = new HubSession({
+  const client = {
     accounts: async () => ({ items: [{ id: "a", authenticated: true, ownUsername: "wxid_self" }] }),
     capabilities: async () => ({ mediaKinds: [] }),
     threads: async () => page([{ ...thread }]),
@@ -52,22 +53,79 @@ function hubWith(t, thread, overrides = {}) {
       options?.onActivity?.();
       await new Promise((done) => (signal.aborted ? done() : signal.addEventListener("abort", done, { once: true })));
     },
-  });
+  };
+  const hub = new HubSession(client, undefined, undefined, () => clock);
   t.after(() => hub.close());
-  return { hub, marks, unreadCalls };
+  return {
+    hub,
+    client,
+    marks,
+    unreadCalls,
+    advance: (ms) => {
+      clock += ms;
+    },
+  };
 }
 
-test("opening a chat marked unread marks it read, though it has no unread messages", async (t) => {
+test("opening a chat marked unread marks it read, while automatic activate preserves the mark across restart", async (t) => {
   const thread = { id: "peer", accountId: "a", peerId: "peer", kind: "direct", displayName: "Peer", history: {}, readStateVersion: "1", ...marked };
   const { hub, marks } = hubWith(t, thread);
   await hub.activate("a");
+  assert.deepEqual(marks, [], "automatic activation on restart must not clear a manual unread mark");
+  assert.equal(threadBadgeCount(hub.snapshot().threads[0]), 1);
   await hub.select("peer");
   assert.deepEqual(marks, [["a", "peer", "1"]]);
   assert.equal(threadBadgeCount(hub.snapshot().threads[0]), 0);
 });
 
-test("supportsThreadUnreadMark matches backend rules for ordinary, group, WeCom, and excluded chats", () => {
-  for (const id of ["wxid_friend", "room@chatroom", "filehelper", "peer@openim", "team@im.chatroom"]) {
+test("marking the currently open chat unread survives expired-history reconcile and restart until opened or used", async (t) => {
+  const thread = {
+    id: "peer",
+    accountId: "a",
+    peerId: "peer",
+    kind: "direct",
+    displayName: "Peer",
+    history: {},
+    readStateVersion: "1",
+    unreadCount: 0,
+    markedUnread: false,
+    badgeCount: 0,
+  };
+  const { hub, client, marks, advance } = hubWith(t, thread);
+  await hub.activate("a");
+  await hub.select("peer");
+  assert.equal(hub.snapshot().selected, "peer");
+  assert.deepEqual(marks, []);
+
+  const controller = new ThreadUnread(hub, "a", "peer");
+  t.after(() => controller.close());
+  await controller.markUnread();
+  assert.equal(hub.snapshot().selected, "peer", "marking open chat unread leaves it open");
+  assert.equal(controller.snapshot().unread, true);
+  assert.equal(threadBadgeCount(hub.snapshot().threads[0]), 1);
+
+  // Returning after 5+ minutes triggers reconcile() on expired history; the unread mark must remain.
+  advance(6 * 60 * 1000);
+  await hub.reconcile();
+  assert.deepEqual(marks, [], "reconcile with expired history must not clear a manual unread mark");
+  assert.equal(threadBadgeCount(hub.snapshot().threads[0]), 1);
+  assert.equal(controller.snapshot().unread, true);
+
+  // Restarting the app with a fresh HubSession and saved view still preserves the unread mark.
+  const restarted = new HubSession(client);
+  t.after(() => restarted.close());
+  await restarted.activate("a", "peer");
+  assert.deepEqual(marks, [], "activate after restart must not clear a manual unread mark");
+  assert.equal(restarted.snapshot().selected, "peer");
+  assert.equal(threadBadgeCount(restarted.snapshot().threads[0]), 1);
+
+  // Interacting with the open chat (or explicitly selecting it again) clears the mark.
+  await restarted.readOnInteraction("a", "peer");
+  assert.deepEqual(marks, [["a", "peer", "3"]]);
+});
+
+test("supportsThreadUnreadMark matches backend rules for ordinary, group, WeCom, enterprise, and excluded chats", () => {
+  for (const id of ["wxid_friend", "room@chatroom", "filehelper", "peer@openim", "team@im.chatroom", "user@qy_u", "group@qy_g"]) {
     assert.equal(supportsThreadUnreadMark({ id, kind: "direct" }, "wxid_self"), true, id);
   }
   for (const thread of [
@@ -78,7 +136,7 @@ test("supportsThreadUnreadMark matches backend rules for ordinary, group, WeCom,
     { id: "support@kefu.openim", kind: "direct" },
     { id: "bot@weclaw", kind: "direct" },
     { id: "brandsessionholder", kind: "system" },
-    { id: "foldgroup@chatroom", kind: "system" },
+    { id: "@placeholder_foldgroup", kind: "system" },
     { id: "notifymessage", kind: "system" },
     {
       id: "biz_peer",
@@ -267,4 +325,52 @@ test("ThreadUnread distinguishes empty-thread markRead failure (projection: null
   assert.equal(controller.snapshot().unread, true);
   assert.match(controller.snapshot().error, /could not notify other devices/i);
   assert.equal(controller.snapshot().canRetry, false);
+});
+
+test("ThreadUnread clears a retryable failed Mark as read banner once the chat is read elsewhere while preserving non-retryable warnings", async (t) => {
+  const thread = {
+    id: "peer",
+    accountId: "a",
+    peerId: "peer",
+    kind: "direct",
+    displayName: "Peer",
+    history: {},
+    readStateVersion: "1",
+    unreadCount: 0,
+    markedUnread: true,
+    badgeCount: 1,
+  };
+  let mode = "fail";
+  const { hub } = hubWith(t, thread, {
+    markRead: async () => {
+      if (mode === "fail") throw new NativeApiError(503, "temporarily_unavailable", "Daemon busy");
+      Object.assign(thread, { markedUnread: false, unreadCount: 0, badgeCount: 0, readStateVersion: "2" });
+      if (mode === "partial") return { projection: { readStateVersion: "2" }, phoneNotification: { state: "needs_review", retryable: false } };
+      return {};
+    },
+  });
+  await hub.activate("a");
+  const controller = new ThreadUnread(hub, "a", "peer");
+  t.after(() => controller.close());
+
+  await controller.markRead();
+  assert.equal(controller.snapshot().canRetry, true);
+  assert.match(controller.snapshot().error, /temporarily_unavailable/i);
+
+  // Reading the chat directly clears the stale retryable Mark-as-read error.
+  mode = "ok";
+  await hub.select("peer");
+  assert.equal(controller.snapshot().unread, false);
+  assert.equal(controller.snapshot().error, "");
+  assert.equal(controller.snapshot().canRetry, false);
+
+  // Non-retryable "Marked read here, but could not notify other devices" stays visible with badge 0.
+  await controller.markUnread();
+  mode = "partial";
+  await controller.markRead();
+  assert.equal(controller.snapshot().unread, false);
+  assert.equal(controller.snapshot().canRetry, false);
+  assert.match(controller.snapshot().error, /Marked read here, but could not notify other devices/i);
+  await hub.refreshConversations("a");
+  assert.match(controller.snapshot().error, /Marked read here, but could not notify other devices/i);
 });

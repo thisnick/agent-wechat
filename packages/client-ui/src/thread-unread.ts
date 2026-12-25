@@ -6,13 +6,11 @@ import { threadBadgeCount } from "./thread-preview.ts";
 const UNSUPPORTED_UNREAD_THREAD_IDS = new Set([
   "brandsessionholder",
   "brandservicesessionholder",
-  "foldgroup@chatroom",
+  "@placeholder_foldgroup",
   "@opencustomerservicemsg",
   "wa_app_kefu_message",
   "notifymessage",
   "notification_messages",
-  "newsapp",
-  "brandprivatemsg@hardcode",
   "fmessage",
   "medianote",
   "floatbottle",
@@ -36,7 +34,7 @@ export function supportsThreadUnreadMark(thread: Pick<NativeThread, "id" | "kind
   if (!id || (ownUsername && id === ownUsername)) return false;
   if (UNSUPPORTED_UNREAD_THREAD_IDS.has(id)) return false;
   if (id.startsWith("gh_") || id.startsWith("phacct_")) return false;
-  if (id.endsWith("@app") || id.endsWith("@kefu.openim") || id.endsWith("@weclaw") || id.endsWith("@qy_u") || id.endsWith("@qy_g")) {
+  if (id.endsWith("@app") || id.endsWith("@kefu.openim") || id.endsWith("@weclaw")) {
     return false;
   }
   const category = thread.classification?.category;
@@ -131,8 +129,11 @@ export class ThreadUnread {
     const snap = this.session.snapshot();
     const thread = snap.threads.find((item) => item.id === this.threadId);
     const unread = thread ? threadBadgeCount(thread) > 0 : false;
-    // If the chat was subsequently read (e.g. by opening it), clear a stale remote-sync unread warning.
-    if (!this.busy && this.partialRemoteUnread && !unread) {
+    // Clear stale retryable failures or partial-remote unread warnings once the thread reaches the desired state.
+    // Keep non-retryable "Marked read here, but could not notify other devices" messages, which belong at badge 0.
+    const clearUnreadWarning = !unread && (this.partialRemoteUnread || (this.lastAction === "read" && this.canRetry));
+    const clearMarkUnreadFailure = unread && this.lastAction === "unread" && !this.partialRemoteUnread && this.canRetry;
+    if (!this.busy && (clearUnreadWarning || clearMarkUnreadFailure)) {
       this.partialRemoteUnread = false;
       this.error = "";
       this.canRetry = false;

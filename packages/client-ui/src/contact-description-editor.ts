@@ -58,7 +58,7 @@ export function useContactDescriptionEditor({
   setFlashDone,
   uncertain,
   fieldError,
-  onClearRetryError,
+  onClearError,
 }: {
   queryClient: QueryClient;
   scope: { id: string };
@@ -72,13 +72,15 @@ export function useContactDescriptionEditor({
   onClearPollBase: () => void;
   setFlashDone: Dispatch<SetStateAction<Record<EditField, boolean>>>;
   uncertain: EditChange | null;
-  fieldError: { field: EditField; message: string; retry: boolean } | null;
-  onClearRetryError: () => void;
+  fieldError: { message: string; retry: boolean } | undefined;
+  onClearError: () => void;
 }) {
   const [confirm, setConfirm] = useState<{ value: string | null; after: number; awaitSync: boolean } | null>(null);
+  const confirmRef = useRef<{ value: string | null; after: number; awaitSync: boolean } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [flushNow, setFlushNow] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const submittedRef = useRef<{ active: boolean; value: string | null }>({ active: false, value: null });
 
   const confirmingAt = (data: ContactPrivacySnapshot | null | undefined, reads: number) =>
     !!confirm && (!data || reads <= confirm.after || data.remarkPending || (confirm.awaitSync && (data.description ?? null) !== confirm.value));
@@ -86,7 +88,10 @@ export function useContactDescriptionEditor({
   const confirming = confirmingAt(saved, dataReads);
 
   useEffect(() => {
-    if (confirm && !confirming) setConfirm(null);
+    if (confirm && !confirming) {
+      confirmRef.current = null;
+      setConfirm(null);
+    }
   }, [confirm, confirming]);
 
   const mutation = useMutation(
@@ -94,22 +99,32 @@ export function useContactDescriptionEditor({
       scope,
       mutationFn: async (description: string | null) => {
         const operation = await runner.attempt((snapshot) =>
-          shouldSkipDescriptionEdit(snapshot, description, confirm)
+          shouldSkipDescriptionEdit(snapshot, description, confirmRef.current)
             ? null
             : { key: crypto.randomUUID(), action: "description", contactId: id, input: { description, expectedVersion: snapshot.version } },
         );
         if (!operation) return;
         onClearPollBase();
-        setConfirm({ value: description, after: getDataReads(), awaitSync: operationAwaitsContactSync(operation) });
+        const nextConfirm = { value: description, after: getDataReads(), awaitSync: operationAwaitsContactSync(operation) };
+        confirmRef.current = nextConfirm;
+        setConfirm(nextConfirm);
         runner.refresh();
       },
       onMutate: () => setFlashDone((done) => ({ ...done, description: false })),
       onSuccess: (_, description) => {
+        if (submittedRef.current.active && submittedRef.current.value === description) {
+          submittedRef.current = { active: false, value: null };
+        }
         setDraft((current) =>
           current !== null && normalizeContactDescription(current) === description && document.activeElement !== inputRef.current ? null : current,
         );
       },
-      onError: (error) => failed("description", error),
+      onError: (error, description) => {
+        if (submittedRef.current.active && submittedRef.current.value === description) {
+          submittedRef.current = { active: false, value: null };
+        }
+        failed("description", error);
+      },
     },
     queryClient,
   );
@@ -128,7 +143,8 @@ export function useContactDescriptionEditor({
   const bytes = contactDescriptionBytes(value);
   const tooLong = bytes > MAX_CONTACT_DESCRIPTION_BYTES;
   const invalidChars = contactDescriptionHasInvalidChars(value);
-  const queued = edited && !tooLong && !invalidChars && !mutation.isPending && fieldError?.field !== "description";
+  const canFlush = edited && !tooLong && !invalidChars && !fieldError;
+  const queued = canFlush && !mutation.isPending;
 
   return {
     inputRef,
@@ -139,27 +155,38 @@ export function useContactDescriptionEditor({
     tooLong,
     invalidChars,
     edited,
+    canFlush,
     queued,
     flushNow,
     confirming,
     confirmingAt,
     setDescription(next: string) {
+      submittedRef.current = { active: false, value: null };
       setDraft(next);
       setFlushNow(false);
-      if (fieldError?.field === "description" && fieldError.retry) onClearRetryError();
+      if (fieldError?.retry) onClearError();
     },
     leaveDescription() {
       if (edited) setFlushNow(true);
       else if (draft !== null && saving === undefined) setDraft(null);
     },
+    triggerFlush() {
+      setFlushNow(true);
+    },
     commitDraft() {
-      if (draft === null) return;
+      if (draft === null || !canFlush) return;
+      const normalized = normalizeContactDescription(draft);
+      if (submittedRef.current.active && submittedRef.current.value === normalized) return;
+      submittedRef.current = { active: true, value: normalized };
+      onClearError();
       setFlushNow(false);
-      mutation.mutate(normalizeContactDescription(draft));
+      mutation.mutate(normalized);
     },
     setSync(nextValue: string | null, after: number, awaitSync: boolean) {
       onClearPollBase();
-      setConfirm({ value: nextValue, after, awaitSync });
+      const nextConfirm = { value: nextValue, after, awaitSync };
+      confirmRef.current = nextConfirm;
+      setConfirm(nextConfirm);
     },
   };
 }

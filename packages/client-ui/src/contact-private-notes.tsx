@@ -50,16 +50,35 @@ export function resolvePrivateNotesHeadingStatus({
   checkImage: () => void;
 }): NotesHeadingStatus {
   const candidates: { priority: number; status: Exclude<NotesHeadingStatus, null> }[] = [];
+  const bothTextFailedRetry =
+    remarkState === "failed" && descriptionState === "failed" && remarkRetry && descriptionRetry
+      ? () => {
+          remarkRetry();
+          descriptionRetry();
+        }
+      : undefined;
   if (remarkState) {
     candidates.push({
       priority: SAVE_PRIORITY[remarkState],
-      status: { kind: "save", state: remarkState, retry: remarkRetry, check: checkEdit, retryOriginal: retryOriginalEdit },
+      status: {
+        kind: "save",
+        state: remarkState,
+        retry: remarkState === "failed" ? (bothTextFailedRetry ?? remarkRetry) : remarkRetry,
+        check: checkEdit,
+        retryOriginal: retryOriginalEdit,
+      },
     });
   }
   if (descriptionState) {
     candidates.push({
       priority: SAVE_PRIORITY[descriptionState],
-      status: { kind: "save", state: descriptionState, retry: descriptionRetry, check: checkEdit, retryOriginal: retryOriginalEdit },
+      status: {
+        kind: "save",
+        state: descriptionState,
+        retry: descriptionState === "failed" ? (bothTextFailedRetry ?? descriptionRetry) : descriptionRetry,
+        check: checkEdit,
+        retryOriginal: retryOriginalEdit,
+      },
     });
   }
   if (imagePhase === "uncertain") {
@@ -163,6 +182,7 @@ export function ContactPrivateNotes({
   const descriptionFieldId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
+  const [descriptionFocused, setDescriptionFocused] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const scopeKey = `${account}\0${friendId}`;
   const [activeScope, setActiveScope] = useState(scopeKey);
@@ -171,6 +191,7 @@ export function ContactPrivateNotes({
   if (activeScope !== scopeKey) {
     setActiveScope(scopeKey);
     setDescriptionExpanded(false);
+    setDescriptionFocused(false);
     setLightboxOpen(false);
   }
 
@@ -199,9 +220,26 @@ export function ContactPrivateNotes({
     if (lightboxOpen && !image.url) setLightboxOpen(false);
   }, [lightboxOpen, image.url]);
 
+  // Collapse an intentionally cleared description back to the compact chip once unfocused and settled.
+  useEffect(() => {
+    if (
+      descriptionExpanded &&
+      !descriptionFocused &&
+      !pendingFocusDescription.current &&
+      !descriptionEdited &&
+      !descriptionValue.trim() &&
+      !descriptionDetail &&
+      (!descriptionState || descriptionState === "saved")
+    ) {
+      setDescriptionExpanded(false);
+    }
+  }, [descriptionExpanded, descriptionFocused, descriptionEdited, descriptionValue, descriptionDetail, descriptionState]);
+
   const descriptionActive =
     supportsFullNotes &&
     (descriptionExpanded ||
+      descriptionFocused ||
+      descriptionEdited ||
       descriptionValue.length > 0 ||
       descriptionTooLong ||
       descriptionInvalidChars ||
@@ -334,8 +372,16 @@ export function ContactPrivateNotes({
             aria-label={t("contactsUi.privateDescription")}
             disabled={locked}
             aria-invalid={descriptionTooLong || descriptionInvalidChars || !!descriptionDetail || undefined}
-            onChange={(e) => onDescriptionChange(e.target.value)}
+            onFocus={() => {
+              setDescriptionFocused(true);
+              setDescriptionExpanded(true);
+            }}
+            onChange={(e) => {
+              setDescriptionExpanded(true);
+              onDescriptionChange(e.target.value);
+            }}
             onBlur={() => {
+              setDescriptionFocused(false);
               onDescriptionBlur();
               if (!descriptionEdited && !descriptionValue.trim() && !descriptionDetail && !descriptionState) {
                 setDescriptionExpanded(false);
