@@ -443,6 +443,40 @@ async fn feed_pagination_and_secondary_article_read() {
     assert_eq!(page2.items[0].account_id, "gh_news");
     assert!(page2.next_cursor.is_none());
 
+    // 5. A recall that is still pending projection leaves the profile row as a
+    // type-49 article message; observe_profile_recall must hide that push from
+    // the feed while keeping the other pushes intact.
+    let before_recall = core
+        .official_accounts_feed("one", &OfficialAccountFeedQuery::default())
+        .unwrap();
+    assert_eq!(before_recall.items.len(), 3);
+    let recalled_message_id = page1.items[0].message_id.clone();
+    core.store
+        .record_recall(
+            "one",
+            "weixin",
+            "9002",
+            None,
+            None,
+            Some(1_735_000_250),
+            "sync",
+        )
+        .unwrap();
+    assert_eq!(core.store.pending_recall_projections("one").unwrap(), 1);
+    let after_recall = core
+        .official_accounts_feed("one", &OfficialAccountFeedQuery::default())
+        .unwrap();
+    assert_eq!(after_recall.items.len(), 2);
+    assert!(
+        after_recall
+            .items
+            .iter()
+            .all(|item| item.message_id != recalled_message_id),
+        "recalled push 9002 should be excluded from the feed"
+    );
+    assert_eq!(after_recall.items[0].account_id, "weixin");
+    assert_eq!(after_recall.items[1].account_id, "gh_news");
+
     // Malformed cursor fails with INVALID_CURSOR.
     let bad = core
         .official_accounts_feed(
