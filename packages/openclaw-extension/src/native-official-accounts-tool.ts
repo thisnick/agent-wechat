@@ -83,6 +83,13 @@ function formatArticleResult(article: MessageArticle) {
   };
 }
 
+function isOfficialAccountOperationSettled(op: NativeOperation): boolean {
+  if (!TERMINAL_OPERATION_STATES.has(op.state)) return false;
+  if (op.state !== "succeeded") return true;
+  const projection = op.result && typeof op.result === "object" ? (op.result as Record<string, unknown>).profileProjection : undefined;
+  return projection !== "awaiting_contact_sync";
+}
+
 async function waitForOfficialAccountOperation(
   client: NativeWeChatClient,
   accountId: string,
@@ -91,7 +98,7 @@ async function waitForOfficialAccountOperation(
   options: { waitMs: number; pollMs: number; signal?: AbortSignal },
 ): Promise<NativeOperation> {
   let current = initial;
-  if (TERMINAL_OPERATION_STATES.has(current.state) || options.waitMs <= 0 || typeof client.operation !== "function") {
+  if (isOfficialAccountOperationSettled(current) || options.waitMs <= 0 || typeof client.operation !== "function") {
     return current;
   }
   const deadline = Date.now() + options.waitMs;
@@ -117,7 +124,7 @@ async function waitForOfficialAccountOperation(
       const next = await client.operation(accountId, current.id, options.signal);
       if (next.accountId === accountId && next.id === current.id) {
         current = next;
-        if (TERMINAL_OPERATION_STATES.has(current.state)) return current;
+        if (isOfficialAccountOperationSettled(current)) return current;
       }
     } catch (error) {
       if (options.signal?.aborted) throw error;

@@ -462,10 +462,15 @@ test("read truncates oversized article Markdown cleanly and deduplicates/caps ar
 test("changing actions poll briefly to surface terminal success or WeChat rejection", async () => {
   const f = fixture({}, { operationWaitMs: 500, operationPollMs: 1 });
 
-  f.setPollReplies([{ state: "running" }, { state: "succeeded", result: { accountId: "gh_demo", relationship: "followed" } }]);
+  f.setPollReplies([
+    { state: "running" },
+    { state: "succeeded", result: { accountId: "gh_demo", relationship: "awaiting_contact_sync", profileProjection: "awaiting_contact_sync" } },
+    { state: "succeeded", result: { accountId: "gh_demo", relationship: "followed", profileProjection: "complete" } },
+  ]);
   const ok = detailsOf(await f.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-poll-ok" }));
   assert.equal(ok.result.state, "succeeded");
   assert.equal((ok.result.result as Record<string, unknown>).relationship, "followed");
+  assert.equal((ok.result.result as Record<string, unknown>).profileProjection, "complete");
 
   f.setPollReplies([{ state: "failed", result: { remoteOutcome: "rejected", serviceCode: -44 } }]);
   const rejected = detailsOf(await f.run({ action: "menu_click", id: "gh_demo", buttonId: 101, key: "k_help", idempotencyKey: "k-poll-rej" }));
