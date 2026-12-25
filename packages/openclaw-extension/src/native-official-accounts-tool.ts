@@ -108,15 +108,15 @@ async function waitForOfficialAccountOperation(
     const delay = Math.min(options.pollMs, Math.max(0, remaining));
     if (delay > 0) {
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, delay);
-        options.signal?.addEventListener(
-          "abort",
-          () => {
-            clearTimeout(timer);
-            resolve();
-          },
-          { once: true },
-        );
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          options.signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, delay);
+        options.signal?.addEventListener("abort", onAbort, { once: true });
       });
     }
     await recheck();

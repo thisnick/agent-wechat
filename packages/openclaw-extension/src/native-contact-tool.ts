@@ -200,7 +200,13 @@ export function createNativeContactTools(
         }
       // Only a change may have done something by now; a read just fails with the
       // plain owner-session error.
-      await recheckAfterCall(CHANGE_ACTIONS.has(action), undefined, signal);
+      const afterChangeHint =
+        action === "remove"
+          ? "Inspect the contact with get or list before retrying."
+          : action === "delete"
+            ? "Inspect the request with list or get before retrying."
+            : undefined;
+      await recheckAfterCall(CHANGE_ACTIONS.has(action), afterChangeHint, signal);
       const details = { accountId, result };
       return { content: [{ type: "text" as const, text: JSON.stringify(details) }], details };
     },

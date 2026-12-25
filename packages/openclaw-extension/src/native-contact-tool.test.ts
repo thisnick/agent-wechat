@@ -305,6 +305,18 @@ test("owner, audience and account changes are rechecked across awaits before res
   );
   assert.equal(acceptRevoked.calls.length, 1);
 
+  const deleteRevoked = fixture();
+  deleteRevoked.after(() => {
+    deleteRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(
+    deleteRevoked.run({ action: "delete", id: "req-1", expectedVersion: "v1" }),
+    /audience expired.*a change may already have been made.*Inspect the request with list or get/i,
+  );
+  assert.equal(deleteRevoked.calls.length, 1);
+
   const readRevoked = fixture();
   readRevoked.after(() => {
     readRevoked.context.assertMemoryAudienceCurrent = () => {

@@ -301,11 +301,11 @@ const ownerChat = {
 function cliBridge(
   extra: Record<string, unknown> = {},
   stored: StoredSession = ownerChat,
-  resolve: RouteResolver["resolveAgentRoute"] = ((input: { channel: string; peer?: { id: string } }) => ({
+  resolve: OwnerRouteResolver["resolveAgentRoute"] = ((input: { channel: string; peer?: { id: string } }) => ({
     agentId: "main",
     sessionKey: `agent:main:${input.channel}:direct:${String(input.peer?.id ?? "").toLowerCase()}`,
     dmScope: "per-channel-peer",
-  })) as unknown as RouteResolver["resolveAgentRoute"],
+  })) as unknown as OwnerRouteResolver["resolveAgentRoute"],
 ) {
   const store: {
     entry: StoredSession;
@@ -320,7 +320,7 @@ function cliBridge(
     changeAtRead: Number.POSITIVE_INFINITY,
     laterEntry: undefined,
   };
-  const sessions: SessionReader = {
+  const sessions: OwnerSessionReader = {
     resolveStorePath: () => "/private/store",
     getSessionEntry: () => store.entry,
     getSessionEntryAsync: async () => {
@@ -329,7 +329,7 @@ function cliBridge(
       return store.reads >= store.changeAtRead ? store.laterEntry : store.entry;
     },
   };
-  const routing: RouteResolver = { resolveAgentRoute: resolve };
+  const routing: OwnerRouteResolver = { resolveAgentRoute: resolve };
   const f = fixture(
     {
       memoryAudience: undefined,
@@ -576,10 +576,15 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
   configChanged.after(() => {
     configChanged.cfg.channels["agent-wechat"].native.accountId = "other";
   });
-  await assert.rejects(configChanged.run({ action: "list" }), /configuration changed/);
+  await assert.rejects(configChanged.run({ action: "list" }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /configuration changed/i);
+    assert.doesNotMatch(error.message, /a change may already have been made/i);
+    return true;
+  });
 
-  // With host memoryAudience, a post-mutation guard failure (e.g. config change after follow)
-  // still warns that the change may already have been made and to reuse the idempotency key.
+  // With host memoryAudience "owner-private", a post-mutation guard failure still
+  // warns that the change may already have been made with the action's hint.
   const followConfigChanged = fixture();
   followConfigChanged.after(() => {
     followConfigChanged.cfg.channels["agent-wechat"].native.accountId = "other";
@@ -587,5 +592,32 @@ test("CLI bridge rechecks stored owner session before host, before call, and bef
   await assert.rejects(
     followConfigChanged.run({ action: "follow", id: "gh_demo", idempotencyKey: "k-cfg" }),
     /configuration changed.*a change may already have been made.*same idempotency key/,
+  );
+
+  const unfollowAudienceRevoked = fixture();
+  unfollowAudienceRevoked.after(() => {
+    unfollowAudienceRevoked.context.assertMemoryAudienceCurrent = () => {
+      throw Error("audience expired");
+    };
+  });
+  await assert.rejects(
+    unfollowAudienceRevoked.run({ action: "unfollow", id: "gh_demo" }),
+    /audience expired.*a change may already have been made.*Inspect the Official Account/,
+  );
+
+  // AbortSignal aborts rethrow unwrapped even after a changing action.
+  const abortController = new AbortController();
+  const followAborted = fixture();
+  followAborted.after(() => {
+    abortController.abort(new Error("turn cancelled"));
+  });
+  await assert.rejects(
+    followAborted.tools[0].execute("test", { action: "follow", id: "gh_demo", idempotencyKey: "k-abort" }, abortController.signal),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /turn cancelled/);
+      assert.doesNotMatch(error.message, /a change may already have been made/i);
+      return true;
+    },
   );
 });
