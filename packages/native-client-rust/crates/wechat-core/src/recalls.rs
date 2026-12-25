@@ -278,7 +278,22 @@ impl Core {
                 "{:x}",
                 sha2::Sha256::digest(serde_json::to_vec(&(&marker.thread_id, &marker.server_id))?)
             );
-            self.project_recall_marker(account, &marker, &format!("recall-reconcile:{hash}"))?;
+            match self.project_recall_marker(account, &marker, &format!("recall-reconcile:{hash}"))
+            {
+                Ok(()) => {}
+                Err(error)
+                    if error.chain().any(|cause| {
+                        matches!(
+                            cause.downcast_ref::<wechat_profile::ProfileError>(),
+                            Some(wechat_profile::ProfileError::WritesUnsupported)
+                        )
+                    }) =>
+                {
+                    // A rotated shard family (e.g. `biz_message_1.db`) leaves this
+                    // marker pending so other chats' recalls and sync batches proceed.
+                }
+                Err(error) => return Err(error),
+            }
         }
         Ok(())
     }
@@ -419,16 +434,42 @@ impl Core {
         Self::recall_source_in(&reader, thread, server)
     }
 
+    /// Resolve a server-ID lookup to one recall target. When a business peer
+    /// holds one copy in `biz_message_0.db` and an older duplicate in
+    /// `message_0.db`, prefer the canonical `biz_message_0.db` row (matching
+    /// `wechat_profile::find_projected_message`); any other duplicate stays
+    /// `RECALL_TARGET_AMBIGUOUS`.
+    fn select_recall_target(
+        thread: &str,
+        messages: Vec<wechat_profile::Message>,
+    ) -> Result<Option<wechat_profile::Message>> {
+        if messages.len() <= 1 {
+            return Ok(messages.into_iter().next());
+        }
+        if messages.len() == 2 && wechat_profile::is_business_message_peer(thread) {
+            let mut biz = None;
+            let mut ordinary = None;
+            for message in messages {
+                match message.id.database.rsplit('/').next() {
+                    Some("biz_message_0.db") if biz.is_none() => biz = Some(message),
+                    Some("message_0.db") if ordinary.is_none() => ordinary = Some(message),
+                    _ => bail!(codes::RECALL_TARGET_AMBIGUOUS),
+                }
+            }
+            if let (Some(biz), Some(_)) = (biz, ordinary) {
+                return Ok(Some(biz));
+            }
+        }
+        bail!(codes::RECALL_TARGET_AMBIGUOUS)
+    }
+
     fn recall_source_in(
         reader: &ProfileReader,
         thread: &str,
         server: &str,
     ) -> Result<Option<(String, i64)>> {
         let messages = reader.messages_by_server_id(thread, server, None)?;
-        ensure!(messages.len() <= 1, codes::RECALL_TARGET_AMBIGUOUS);
-        messages
-            .into_iter()
-            .next()
+        Self::select_recall_target(thread, messages)?
             .map(|message| Ok((message_id(&message.id)?, message.create_time)))
             .transpose()
     }
@@ -479,15 +520,12 @@ impl Core {
         reader: &ProfileReader,
     ) -> Result<Option<String>> {
         let messages = reader.messages_by_server_id(&marker.thread_id, &marker.server_id, None)?;
-        ensure!(messages.len() <= 1, codes::RECALL_TARGET_AMBIGUOUS);
+        let target = Self::select_recall_target(&marker.thread_id, messages)?;
         // Settled text is read from the official message. A receipt is only a
         // recovery input while that row is missing or unfinished.
-        if let Some(message) = messages
-            .first()
-            .filter(|message| official_recall(message).is_some())
-        {
+        if let Some(message) = target.filter(|message| official_recall(message).is_some()) {
             return Ok(Some(
-                official_notice(message).unwrap_or_else(|| RECALLED_BODY.into()),
+                official_notice(&message).unwrap_or_else(|| RECALLED_BODY.into()),
             ));
         }
         self.retained_recall_notice(account, marker)

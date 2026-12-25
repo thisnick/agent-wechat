@@ -116,7 +116,8 @@ fn project_message_session(
         .local_id
         .parse::<i64>()
         .map_err(|_| ProfileError::InvalidMetadata)?;
-    let (server, time, kind, sort) = saved_message(location, keys, input, local, options)?;
+    let current = saved_message(location, keys, input, local, options)?;
+    let (server, time, kind, sort) = (current.server, current.time, current.kind, current.sort);
     // The official client never counts a pat as unread (`IsUnreadCountable`).
     let pat = kind as u64 == crate::PAT_LOCAL_TYPE;
     // Only the official merge path writes the holder row, so only a message
@@ -137,28 +138,7 @@ fn project_message_session(
     }
     let tx = c.transaction()?;
     let session = map_id(&tx, "Name2Id", "user_name", &input.peer)?;
-    let old = tx
-        .query_row(
-            "SELECT unread_count,last_msg_locald_id,last_timestamp,last_clear_unread_timestamp \
-             FROM SessionTable WHERE username=?1",
-            [&input.peer],
-            |r| {
-                let number = |i: usize| r.get::<_, Option<i64>>(i).map(Option::unwrap_or_default);
-                Ok((number(0)?, number(1)?, number(2)?, number(3)?))
-            },
-        )
-        .optional()?;
-    if old.is_none() {
-        tx.execute(
-            "INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,\
-             unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,\
-             status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,\
-             last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,\
-             last_msg_ext_type)VALUES(?1,0,0,0,0,0,0,'','',0,0,0,0,0,0,0,'','',0)",
-            [&input.peer],
-        )?;
-    }
-    let old = old.unwrap_or((0, 0, 0, 0));
+    let old = read_or_create_session(&tx, &input.peer)?;
     if old.0 < 0 {
         return Err(ProfileError::InvalidMetadata);
     }
@@ -170,10 +150,36 @@ fn project_message_session(
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
         )
         .optional()?;
-    if unread.is_some_and(|v| v != (local, time)) {
-        return Err(ProfileError::InvalidMetadata);
+    if let Some((unread_local, unread_created)) = unread {
+        if unread_created != time
+            || (unread_local != local
+                && !crate::projection::shards::paired_shard_has_server_row(
+                    location,
+                    keys,
+                    &input.peer,
+                    &input.source.database,
+                    &input.source.table,
+                    unread_local,
+                    server,
+                    time,
+                    options,
+                )?)
+        {
+            return Err(ProfileError::InvalidMetadata);
+        }
     }
-    let done = old.1 == local && old.2 == time;
+    let old_session = OldSession {
+        local: old.1,
+        time: old.2,
+        summary: &old.4,
+        msg_type: old.5,
+        msg_sub: old.6,
+        first_unread_srv: old.7,
+        current_in_unread: unread.is_some(),
+        session_name_id: session,
+    };
+    let (done, replace_last) =
+        session_order(location, keys, &tx, input, &old_session, current, options)?;
     if pat && input.created_by_this_intent && !done {
         crate::pats::mark_first_unread_pat(&tx, &input.peer, local, sort)?;
     }
@@ -200,7 +206,7 @@ fn project_message_session(
             params![server, input.peer],
         )?;
     }
-    if old.2 <= time && (old.2 < time || old.1 <= local) {
+    if replace_last {
         let sender = if input.peer.ends_with("@chatroom") {
             input.sender.as_deref().unwrap_or("")
         } else {
@@ -247,25 +253,227 @@ fn project_message_session(
     Ok(())
 }
 
-/// The saved message's server ID, create time, local type and sort sequence.
+type SessionSnapshot = (i64, i64, i64, i64, String, i64, i64, i64);
+
+fn read_or_create_session(tx: &rusqlite::Transaction<'_>, peer: &str) -> Result<SessionSnapshot> {
+    let old = tx
+        .query_row(
+            "SELECT unread_count,last_msg_locald_id,last_timestamp,last_clear_unread_timestamp,\
+             summary,last_msg_type,last_msg_sub_type,unread_first_msg_srv_id \
+             FROM SessionTable WHERE username=?1",
+            [peer],
+            |r| {
+                let number = |i: usize| r.get::<_, Option<i64>>(i).map(Option::unwrap_or_default);
+                Ok((
+                    number(0)?,
+                    number(1)?,
+                    number(2)?,
+                    number(3)?,
+                    r.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                    number(5)?,
+                    number(6)?,
+                    number(7)?,
+                ))
+            },
+        )
+        .optional()?;
+    if old.is_none() {
+        tx.execute(
+            "INSERT INTO SessionTable(username,type,unread_count,unread_first_msg_srv_id,\
+             unread_first_pat_msg_local_id,unread_first_pat_msg_sort_seq,is_hidden,summary,draft,\
+             status,last_timestamp,sort_timestamp,last_clear_unread_timestamp,last_msg_locald_id,\
+             last_msg_type,last_msg_sub_type,last_msg_sender,last_sender_display_name,\
+             last_msg_ext_type)VALUES(?1,0,0,0,0,0,0,'','',0,0,0,0,0,0,0,'','',0)",
+            [peer],
+        )?;
+    }
+    Ok(old.unwrap_or_else(|| (0, 0, 0, 0, String::new(), 0, 0, 0)))
+}
+
+#[derive(Clone, Copy)]
+struct CurrentMessage {
+    local: i64,
+    server: i64,
+    time: i64,
+    kind: i64,
+    sort: i64,
+    origin: i64,
+}
+
+struct OldSession<'a> {
+    local: i64,
+    time: i64,
+    summary: &'a str,
+    msg_type: i64,
+    msg_sub: i64,
+    first_unread_srv: i64,
+    current_in_unread: bool,
+    session_name_id: i64,
+}
+
+type ShardRow = (i64, i64, i64, i64);
+
+fn read_shard_row_at(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    database: &str,
+    table: &str,
+    local: i64,
+    time: i64,
+    options: &WriteOptions,
+) -> Result<Option<ShardRow>> {
+    let conn = open_read(location, database, keys, options.allow_plaintext)?;
+    let present: i64 = conn.query_row(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1",
+        [table],
+        |r| r.get(0),
+    )?;
+    if present == 0 {
+        return Ok(None);
+    }
+    crate::writer::exact_columns(&conn, database, table, crate::writer::MESSAGE_COLUMNS)?;
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT server_id,sort_seq,local_type,origin_source FROM {} \
+                 WHERE local_id=?1 AND create_time=?2",
+                quote_identifier(table)
+            ),
+            params![local, time],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?)
+}
+
+/// Decide whether `SessionTable` already points at this exact row (`done`) and
+/// whether this row should update the session's last-message preview
+/// (`replace_last`). Handles split business chats where a newer row in
+/// `biz_message_0.db` shares the same second (and possibly the same `local_id`)
+/// as an older row in `message_0.db`.
+fn session_order(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    tx: &rusqlite::Transaction<'_>,
+    input: &MessageSessionProjection,
+    old: &OldSession<'_>,
+    current: CurrentMessage,
+    options: &WriteOptions,
+) -> Result<(bool, bool)> {
+    let default_done = old.local == current.local && old.time == current.time;
+    let default_replace =
+        old.time <= current.time && (old.time < current.time || old.local <= current.local);
+    if old.time != current.time {
+        return Ok((default_done, default_replace));
+    }
+    let Some(other_db) = crate::projection::shards::paired_message_database(
+        location,
+        &input.peer,
+        &input.source.database,
+    )?
+    else {
+        return Ok((default_done, default_replace));
+    };
+    let Some(other_row) = read_shard_row_at(
+        location,
+        keys,
+        &other_db,
+        &input.source.table,
+        old.local,
+        old.time,
+        options,
+    )?
+    else {
+        return Ok((default_done, default_replace));
+    };
+    let same_row = if old.local == current.local {
+        Some((current.server, current.sort, current.kind, current.origin))
+    } else {
+        read_shard_row_at(
+            location,
+            keys,
+            &input.source.database,
+            &input.source.table,
+            old.local,
+            old.time,
+            options,
+        )?
+    };
+    let competing: Vec<ShardRow> = [same_row, Some(other_row)]
+        .into_iter()
+        .flatten()
+        .filter(|(sid, _, _, _)| *sid != current.server)
+        .collect();
+    if competing.is_empty() {
+        return Ok((default_done, default_replace));
+    }
+    let matches_old_type = |(_, _, kind, _): &&ShardRow| {
+        (kind & 0x7fff_ffff, kind >> 32) == (old.msg_type, old.msg_sub)
+    };
+    let typed: Vec<ShardRow> = competing.iter().filter(matches_old_type).copied().collect();
+    let active = if typed.is_empty() { &competing } else { &typed };
+    let replace_last = active
+        .iter()
+        .all(|(_, cand_sort, _, _)| *cand_sort <= current.sort);
+    if old.local != current.local {
+        return Ok((false, replace_last));
+    }
+    let (other_sid, other_sort, other_kind, other_origin) = other_row;
+    if other_sid == current.server {
+        return Ok((true, replace_last));
+    }
+    if other_sort > current.sort {
+        return Ok((false, false));
+    }
+    if old.current_in_unread {
+        return Ok((true, replace_last));
+    }
+    let same_preview = old.summary == input.summary
+        && old.msg_type == (current.kind & 0x7fff_ffff)
+        && old.msg_sub == (current.kind >> 32);
+    if !same_preview {
+        return Ok((false, replace_last));
+    }
+    let other_in_unread: i64 = tx.query_row(
+        "SELECT count(*) FROM SessionUnreadListTable_1 WHERE username_id=?1 AND server_id=?2",
+        params![old.session_name_id, other_sid],
+        |r| r.get(0),
+    )?;
+    let other_matches_type =
+        (other_kind & 0x7fff_ffff, other_kind >> 32) == (old.msg_type, old.msg_sub);
+    let done = other_in_unread == 0
+        && old.first_unread_srv != other_sid
+        && !(other_matches_type && other_origin != current.origin);
+    Ok((done, replace_last))
+}
+
+/// The saved message's server ID, create time, local type, sort sequence and origin.
 fn saved_message(
     location: &ProfileLocation,
     keys: &KeyFile,
     input: &MessageSessionProjection,
     local: i64,
     options: &WriteOptions,
-) -> Result<(i64, i64, i64, i64)> {
+) -> Result<CurrentMessage> {
     let database = &input.source.database;
     let messages = open_write(location, database, keys, options.allow_plaintext)?;
     let table = &input.source.table;
     crate::writer::exact_columns(&messages, database, table, crate::writer::MESSAGE_COLUMNS)?;
     let row = messages.query_row(
         &format!(
-            "SELECT server_id,create_time,local_type,sort_seq FROM {} WHERE local_id=?1",
+            "SELECT server_id,create_time,local_type,sort_seq,origin_source FROM {} WHERE local_id=?1",
             quote_identifier(table)
         ),
         [local],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| {
+            Ok(CurrentMessage {
+                local,
+                server: r.get(0)?,
+                time: r.get(1)?,
+                kind: r.get(2)?,
+                sort: r.get(3)?,
+                origin: r.get(4)?,
+            })
+        },
     )?;
     Ok(row)
 }

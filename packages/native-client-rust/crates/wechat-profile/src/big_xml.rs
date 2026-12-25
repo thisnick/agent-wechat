@@ -27,12 +27,12 @@ pub enum AppMessageExpansion {
 
 /// Update an existing subtype-40 message row in place after BigXml download completes or fails.
 ///
-/// Touches only the matching row in `message_0.db` (`local_type`, `download_status`,
+/// Touches only the matching row in its message shard (`local_type`, `download_status`,
 /// `message_content`, `WCDB_CT_message_content`), and updates `session.db` (`SessionTable.summary`
 /// and `last_msg_sub_type`) when an expanded row is still the thread's latest message.
 ///
 /// Returns `Ok(None)` without modifying anything if the row does not exist or is no longer a
-/// subtype-40 stub (for example if it was already expanded or recalled). Because `message_0.db`
+/// subtype-40 stub (for example if it was already expanded or recalled). Because the message shard
 /// and `session.db` commit in separate SQLite transactions, callers must hold exclusive profile
 /// ownership and retain a durable operational receipt for replay.
 pub fn apply_app_message_expansion(
@@ -80,16 +80,16 @@ pub fn apply_app_message_expansion(
         crate::writer::MESSAGE_COLUMNS,
     )?;
     let table = quote_identifier(&source.table);
-    let existing: Option<(Option<i64>, Option<i64>)> = messages
+    let existing: Option<(Option<i64>, Option<i64>, Option<i64>)> = messages
         .query_row(
             &format!(
-                "SELECT local_type,create_time FROM {table} WHERE local_id=?1 AND server_id=?2"
+                "SELECT local_type,create_time,sort_seq FROM {table} WHERE local_id=?1 AND server_id=?2"
             ),
             params![local, sid as i64],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((Some(existing_type), created)) = existing else {
+    let Some((Some(existing_type), created, sort)) = existing else {
         return Ok(None);
     };
     match update {
@@ -120,13 +120,23 @@ pub fn apply_app_message_expansion(
                 false
             };
             let session_updated = if let Some(created) = created {
-                let tx = sessions.transaction()?;
-                let updated = tx.execute(
-                    "UPDATE SessionTable SET summary=?4,last_msg_sub_type=?5 WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3 AND last_msg_type=49 AND last_msg_sub_type=40",
-                    params![peer, local, created, summary, i64::from(*subtype)],
-                )?;
-                tx.commit()?;
-                updated > 0
+                let superseded = match sort {
+                    Some(sort) => crate::projection::shards::paired_shard_has_newer_row(
+                        location, keys, peer, &source, local, created, sort, options,
+                    )?,
+                    None => false,
+                };
+                if superseded {
+                    false
+                } else {
+                    let tx = sessions.transaction()?;
+                    let updated = tx.execute(
+                        "UPDATE SessionTable SET summary=?4,last_msg_sub_type=?5 WHERE username=?1 AND last_msg_locald_id=?2 AND last_timestamp=?3 AND last_msg_type=49 AND last_msg_sub_type=40",
+                        params![peer, local, created, summary, i64::from(*subtype)],
+                    )?;
+                    tx.commit()?;
+                    updated > 0
+                }
             } else {
                 false
             };
