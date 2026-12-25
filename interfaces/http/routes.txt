@@ -2005,6 +2005,13 @@ response NativeMessage.recall | object, nullable | Recall details. Present only 
 response NativeMessage.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeMessage.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeMessage.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeMessage.reminder | object, nullable | Target chat and message for a due message reminder delivered on the reminders or service notifications chat. Omitted for other messages and when recalled.
+response NativeMessage.reminder.messageId | string, nullable | Local message ID of the reminded message when a single matching message is saved in `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+response NativeMessage.reminder.scheduledTime | string, nullable | Reminder display time carried on the card as formatted by WeChat (for example `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+response NativeMessage.reminder.serverId | string, required | WeChat's server ID for the reminded message, as a decimal string.
+response NativeMessage.reminder.text | string, nullable | Reminder text carried on the card for the reminded message, when present.
+response NativeMessage.reminder.threadId | string, required | ID of the chat the reminded message belongs to.
+response NativeMessage.reminder.threadName | string, nullable | Display name of the chat carried on the reminder card, when present.
 response NativeMessage.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessage.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeMessage.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -2297,6 +2304,13 @@ response NativeMessagePage.items[]<NativeMessage>.recall | object, nullable | Re
 response NativeMessagePage.items[]<NativeMessage>.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeMessagePage.items[]<NativeMessage>.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeMessagePage.items[]<NativeMessage>.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeMessagePage.items[]<NativeMessage>.reminder | object, nullable | Target chat and message for a due message reminder delivered on the reminders or service notifications chat. Omitted for other messages and when recalled.
+response NativeMessagePage.items[]<NativeMessage>.reminder.messageId | string, nullable | Local message ID of the reminded message when a single matching message is saved in `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+response NativeMessagePage.items[]<NativeMessage>.reminder.scheduledTime | string, nullable | Reminder display time carried on the card as formatted by WeChat (for example `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+response NativeMessagePage.items[]<NativeMessage>.reminder.serverId | string, required | WeChat's server ID for the reminded message, as a decimal string.
+response NativeMessagePage.items[]<NativeMessage>.reminder.text | string, nullable | Reminder text carried on the card for the reminded message, when present.
+response NativeMessagePage.items[]<NativeMessage>.reminder.threadId | string, required | ID of the chat the reminded message belongs to.
+response NativeMessagePage.items[]<NativeMessage>.reminder.threadName | string, nullable | Display name of the chat carried on the reminder card, when present.
 response NativeMessagePage.items[]<NativeMessage>.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessagePage.items[]<NativeMessage>.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeMessagePage.items[]<NativeMessage>.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -2930,6 +2944,13 @@ response NativeTransferPage.items[].message.recall | object, nullable | Recall d
 response NativeTransferPage.items[].message.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeTransferPage.items[].message.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeTransferPage.items[].message.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeTransferPage.items[].message.reminder | object, nullable | Target chat and message for a due message reminder delivered on the reminders or service notifications chat. Omitted for other messages and when recalled.
+response NativeTransferPage.items[].message.reminder.messageId | string, nullable | Local message ID of the reminded message when a single matching message is saved in `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+response NativeTransferPage.items[].message.reminder.scheduledTime | string, nullable | Reminder display time carried on the card as formatted by WeChat (for example `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+response NativeTransferPage.items[].message.reminder.serverId | string, required | WeChat's server ID for the reminded message, as a decimal string.
+response NativeTransferPage.items[].message.reminder.text | string, nullable | Reminder text carried on the card for the reminded message, when present.
+response NativeTransferPage.items[].message.reminder.threadId | string, required | ID of the chat the reminded message belongs to.
+response NativeTransferPage.items[].message.reminder.threadName | string, nullable | Display name of the chat carried on the reminder card, when present.
 response NativeTransferPage.items[].message.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeTransferPage.items[].message.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeTransferPage.items[].message.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.

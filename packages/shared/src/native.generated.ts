@@ -2610,6 +2610,33 @@ fields?: Array<TemplateNotificationField>,
  * Destination `http` or `https` URL when carried on the card.
  */
 url?: string, };
+export type DueMessageReminder = {
+/**
+ * ID of the chat the reminded message belongs to.
+ */
+threadId: string,
+/**
+ * WeChat's server ID for the reminded message, as a decimal string.
+ */
+serverId: string,
+/**
+ * Local message ID of the reminded message when a single matching message is saved in
+ * `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+ */
+messageId?: string,
+/**
+ * Display name of the chat carried on the reminder card, when present.
+ */
+threadName?: string,
+/**
+ * Reminder text carried on the card for the reminded message, when present.
+ */
+text?: string,
+/**
+ * Reminder display time carried on the card as formatted by WeChat (for example
+ * `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+ */
+scheduledTime?: string, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -2691,6 +2718,11 @@ location?: LocationCard,
  * for other messages.
  */
 summary?: MessageSummary,
+/**
+ * Target chat and message for a due message reminder delivered on the reminders or service
+ * notifications chat. Omitted for other messages and when recalled.
+ */
+reminder?: DueMessageReminder,
 /**
  * The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a
  * `49/40` stub that carries one). Omitted for other messages and when the history cannot be
