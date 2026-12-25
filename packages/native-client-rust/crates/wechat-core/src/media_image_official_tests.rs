@@ -512,3 +512,102 @@ fn legacy_official_sizing_keeps_pre_upgrade_bytes_while_strip_png_preserves_pale
     assert!(updated.standard.len() <= palette_png.len());
     assert!(updated.standard.len() < legacy.standard.len());
 }
+
+/// Build a valid PNG with uncompressed (zlib level 0) `IDAT`, simulating a weakly compressed PNG.
+fn uncompressed_png(width: u32, height: u32, color_type: u8, pixel: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let push_chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(data);
+        out.extend_from_slice(&crc32fast::hash(&out[start..]).to_be_bytes());
+    };
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, color_type, 0, 0, 0]);
+
+    let mut row = Vec::with_capacity(1 + (width as usize) * pixel.len());
+    row.push(0); // filter type None
+    for _ in 0..width {
+        row.extend_from_slice(pixel);
+    }
+    let mut scanlines = Vec::with_capacity(row.len() * (height as usize));
+    for _ in 0..height {
+        scanlines.extend_from_slice(&row);
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::none());
+    z.write_all(&scanlines).unwrap();
+    let idat = z.finish().unwrap();
+
+    let mut out = PNG_SIGNATURE.to_vec();
+    push_chunk(&mut out, b"IHDR", &ihdr);
+    push_chunk(&mut out, b"IDAT", &idat);
+    push_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+#[test]
+fn weakly_compressed_flat_rgb_and_transparent_pngs_fall_through_to_clean_png_without_growing() {
+    // 1. Weakly compressed flat 800x600 RGB PNG (~1.44 MB): stripped copy loses to JPEG, so
+    // standard_copy falls through to clean_png and keeps a tiny lossless PNG without metadata.
+    let weak_rgb = with_png_text(
+        &uncompressed_png(800, 600, 2, &[10, 120, 200]),
+        b"weak-rgb-secret",
+    );
+    assert!(weak_rgb.len() > 1_400_000 && weak_rgb.len() <= KEEP_PNG_MAX_BYTES);
+    let rgb_jpeg = encode_jpeg(&on_white(&decode(&weak_rgb)), STANDARD_QUALITY).unwrap();
+    assert!(
+        weak_rgb.len().saturating_sub(rgb_jpeg.len()) * 100 >= 10 * weak_rgb.len(),
+        "JPEG must save >= 10% over the weakly compressed RGB source"
+    );
+    let rgb_copies = official_image_copies(&weak_rgb, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&rgb_copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(rgb_copies.standard.len() <= weak_rgb.len());
+    assert!(rgb_copies.standard.len() < rgb_jpeg.len());
+    assert!(!contains(&rgb_copies.standard, b"weak-rgb-secret"));
+    assert_eq!(
+        decode(&rgb_copies.standard).to_rgb8(),
+        decode(&weak_rgb).to_rgb8()
+    );
+
+    // 2. Weakly compressed flat 800x600 RGBA PNG with transparency (~1.92 MB): falls through to
+    // clean_png, preserving transparency instead of flattening onto white in a JPEG.
+    let weak_rgba = with_png_text(
+        &uncompressed_png(800, 600, 6, &[10, 120, 200, 128]),
+        b"weak-rgba-secret",
+    );
+    assert!(weak_rgba.len() > 1_900_000 && weak_rgba.len() <= KEEP_PNG_MAX_BYTES);
+    let rgba_jpeg = encode_jpeg(&on_white(&decode(&weak_rgba)), STANDARD_QUALITY).unwrap();
+    assert!(weak_rgba.len().saturating_sub(rgba_jpeg.len()) * 100 >= 10 * weak_rgba.len());
+    let rgba_copies = official_image_copies(&weak_rgba, None, None, false).unwrap();
+    assert_eq!(
+        image::guess_format(&rgba_copies.standard).unwrap(),
+        ImageFormat::Png
+    );
+    assert!(rgba_copies.standard.len() <= weak_rgba.len());
+    assert!(rgba_copies.standard.len() < rgba_jpeg.len());
+    assert!(!contains(&rgba_copies.standard, b"weak-rgba-secret"));
+    assert_eq!(
+        decode(&rgba_copies.standard).to_rgba8(),
+        decode(&weak_rgba).to_rgba8()
+    );
+    let thumb_corner = corner(&rgba_copies.thumbnail);
+    let expected_on_white = [132u8, 187, 227];
+    assert!(
+        thumb_corner
+            .iter()
+            .zip(expected_on_white)
+            .all(|(&got, want)| got.abs_diff(want) <= 5),
+        "thumbnail should blend semi-transparent RGBA onto white: got {thumb_corner:?}, expected ~{expected_on_white:?}"
+    );
+
+    // 3. Re-encoding a compact palette PNG can never produce a standard copy larger than source.
+    let palette_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    let palette_copies = official_image_copies(palette_png, None, None, false).unwrap();
+    assert!(palette_copies.standard.len() <= palette_png.len());
+}

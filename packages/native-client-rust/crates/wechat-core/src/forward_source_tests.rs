@@ -18,9 +18,12 @@ struct CapturedImageUpload {
     standard_bytes: Vec<u8>,
 }
 
+type DownloadGate = Arc<(StdMutex<bool>, std::sync::Condvar)>;
+
 #[derive(Default)]
 struct ForwardMediaUpstream {
     stored: StdMutex<HashMap<(String, u32), Vec<u8>>>,
+    blocked_downloads: StdMutex<HashMap<(String, u32), DownloadGate>>,
     image_uploads: StdMutex<Vec<CapturedImageUpload>>,
     next_id: StdMutex<u64>,
 }
@@ -31,6 +34,15 @@ impl ForwardMediaUpstream {
             .lock()
             .unwrap()
             .insert((file_id.to_owned(), quality.filetype()), bytes);
+    }
+
+    fn block_download(&self, file_id: &str, quality: MediaQuality) -> DownloadGate {
+        let gate = Arc::new((StdMutex::new(false), std::sync::Condvar::new()));
+        self.blocked_downloads
+            .lock()
+            .unwrap()
+            .insert((file_id.to_owned(), quality.filetype()), gate.clone());
+        gate
     }
 
     fn next_file_id(&self) -> String {
@@ -80,6 +92,18 @@ impl crate::upstream::media::MediaTransport for ForwardMediaTransport {
         descriptor: &MediaDescriptor,
         _: crate::upstream::media::Progress<'_>,
     ) -> Result<DownloadedMedia> {
+        let gate = self
+            .0
+            .blocked_downloads
+            .lock()
+            .unwrap()
+            .get(&(descriptor.file_id.clone(), descriptor.quality.filetype()))
+            .cloned();
+        if let Some(gate) = gate {
+            let (lock, cvar) = &*gate;
+            let released = lock.lock().unwrap();
+            let _ = cvar.wait_timeout_while(released, Duration::from_secs(10), |done| !*done);
+        }
         let bytes = self
             .0
             .stored
@@ -897,4 +921,375 @@ async fn separate_forward_preserves_original_image_across_restart() {
         .iter()
         .any(|a| a.variant == MediaVariant::Original
             && a.sha256.as_deref() == Some(digest(png).as_str())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_forward_upgrades_cached_standard_when_pending_original_downloads() {
+    let upstream = Arc::new(ForwardMediaUpstream::default());
+    let (_temp, core) = fixture(upstream.clone());
+    let orig_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    let std_jpeg = sample_jpeg_with_comment(b"std-only-cache");
+    upstream.store_object("src-big-81008", MediaQuality::Original, orig_png.to_vec());
+    let msg_id = seed_image_message_uncached(&core, "81008", true, orig_png, &std_jpeg);
+    // Cache ONLY the Standard copy; leave Original pending.
+    let assets = core.media_assets("one", &msg_id).unwrap();
+    let std_asset = assets
+        .iter()
+        .find(|a| a.variant == MediaVariant::Standard)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &std_asset.id,
+        &std_jpeg,
+        "image/jpeg",
+        Some(MediaVariant::Standard),
+        None,
+    )
+    .unwrap();
+
+    // Shared resolver default (used by Favorites and combined records) keeps using the cached
+    // Standard copy without starting an Original download.
+    let shared_pick = core
+        .resolve_source_media_asset("one", &msg_id, &AtomicBool::new(false), None)
+        .await
+        .unwrap();
+    assert_eq!(shared_pick.variant, MediaVariant::Standard);
+    assert_eq!(shared_pick.actual_variant, Some(MediaVariant::Standard));
+
+    // Separate-mode image forward tries the pending Original first and upgrades to Original.
+    let fwd = core
+        .forward_messages(
+            "one",
+            "fwd-upgrade-cached-std",
+            MessageForwardRequest {
+                destination: "peer".into(),
+                message_ids: vec![msg_id],
+                source_thread_id: Some("source".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+    let done = wait_forward(&core, &fwd.id).await;
+    assert_eq!(done.state, "succeeded", "{done:?}");
+
+    let uploads = upstream.image_uploads.lock().unwrap().clone();
+    assert_eq!(uploads.len(), 1);
+    assert!(
+        uploads[0].with_original,
+        "separate forward must download pending Original even when Standard is cached"
+    );
+    assert_eq!(
+        uploads[0].original_bytes.as_deref(),
+        Some(orig_png.as_slice())
+    );
+    assert_eq!(
+        image::guess_format(&uploads[0].standard_bytes).unwrap(),
+        image::ImageFormat::Png
+    );
+    let out_msg_id = done.result["items"][0]["localMessageId"].as_str().unwrap();
+    let out_assets = core.media_assets("one", out_msg_id).unwrap();
+    assert!(out_assets
+        .iter()
+        .any(|a| a.variant == MediaVariant::Original
+            && a.sha256.as_deref() == Some(digest(orig_png).as_str())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_forward_falls_back_to_cached_standard_when_original_fails_or_expires() {
+    let upstream = Arc::new(ForwardMediaUpstream::default());
+    let (_temp, core) = fixture(upstream.clone());
+    let orig_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    let std_jpeg = sample_jpeg_with_comment(b"std-fallback");
+
+    // 1. Cached Standard + pending Original whose CDN download fails -> falls back to Standard.
+    let fail_msg = seed_image_message_uncached(&core, "81009", true, orig_png, &std_jpeg);
+    let fail_std = core
+        .media_assets("one", &fail_msg)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Standard)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &fail_std.id,
+        &std_jpeg,
+        "image/jpeg",
+        Some(MediaVariant::Standard),
+        None,
+    )
+    .unwrap();
+
+    let fwd_fail = core
+        .forward_messages(
+            "one",
+            "fwd-orig-fails-fallback",
+            MessageForwardRequest {
+                destination: "peer".into(),
+                message_ids: vec![fail_msg],
+                source_thread_id: Some("source".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+    let done_fail = wait_forward(&core, &fwd_fail.id).await;
+    assert_eq!(done_fail.state, "succeeded", "{done_fail:?}");
+
+    // 2. Cached Standard + expired Original -> skips Original download and forwards Standard.
+    let exp_msg = seed_image_message_uncached(&core, "81010", true, orig_png, &std_jpeg);
+    let exp_assets = core.media_assets("one", &exp_msg).unwrap();
+    let mut exp_orig = exp_assets
+        .iter()
+        .find(|a| a.variant == MediaVariant::Original)
+        .unwrap()
+        .clone();
+    exp_orig.state = "expired".into();
+    exp_orig.reason = Some("media_expired".into());
+    core.store
+        .save_media_asset(
+            "one",
+            &exp_orig.id,
+            &serde_json::to_value(&exp_orig).unwrap(),
+            None,
+        )
+        .unwrap();
+    let exp_std = exp_assets
+        .iter()
+        .find(|a| a.variant == MediaVariant::Standard)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &exp_std.id,
+        &std_jpeg,
+        "image/jpeg",
+        Some(MediaVariant::Standard),
+        None,
+    )
+    .unwrap();
+
+    let fwd_exp = core
+        .forward_messages(
+            "one",
+            "fwd-orig-expired-fallback",
+            MessageForwardRequest {
+                destination: "peer".into(),
+                message_ids: vec![exp_msg],
+                source_thread_id: Some("source".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+        )
+        .await
+        .unwrap();
+    let done_exp = wait_forward(&core, &fwd_exp.id).await;
+    assert_eq!(done_exp.state, "succeeded", "{done_exp:?}");
+
+    let uploads = upstream.image_uploads.lock().unwrap().clone();
+    assert_eq!(uploads.len(), 2);
+    assert!(!uploads[0].with_original);
+    assert!(!uploads[1].with_original);
+    for done in [&done_fail, &done_exp] {
+        let out_id = done.result["items"][0]["localMessageId"].as_str().unwrap();
+        let out_assets = core.media_assets("one", out_id).unwrap();
+        assert!(!out_assets
+            .iter()
+            .any(|a| a.variant == MediaVariant::Original));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_forward_falls_back_to_cached_standard_when_original_times_out() {
+    let upstream = Arc::new(ForwardMediaUpstream::default());
+    let (_temp, core) = fixture(upstream.clone());
+    let orig_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    let std_jpeg = sample_jpeg_with_comment(b"std-timeout-fallback");
+    upstream.store_object("src-big-81011", MediaQuality::Original, orig_png.to_vec());
+    let gate = upstream.block_download("src-big-81011", MediaQuality::Original);
+
+    let msg_id = seed_image_message_uncached(&core, "81011", true, orig_png, &std_jpeg);
+    let std_asset = core
+        .media_assets("one", &msg_id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Standard)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &std_asset.id,
+        &std_jpeg,
+        "image/jpeg",
+        Some(MediaVariant::Standard),
+        None,
+    )
+    .unwrap();
+
+    let cancel = AtomicBool::new(false);
+    let mut budget = Duration::from_millis(150);
+    let started = Instant::now();
+    let resolved = core
+        .resolve_separate_image_asset("one", &msg_id, &cancel, &mut budget)
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "timed-out original wait must fall back promptly"
+    );
+    assert_eq!(resolved.variant, MediaVariant::Standard);
+    assert_eq!(resolved.actual_variant, Some(MediaVariant::Standard));
+    assert!(
+        budget.is_zero(),
+        "timed-out attempt must exhaust the remaining upgrade budget"
+    );
+
+    let PreparedForwardSource::Media {
+        source_id,
+        actual_variant,
+    } = core
+        .stage_forward_media_source("one", &resolved, MediaKind::Image, None)
+        .await
+        .unwrap()
+    else {
+        panic!("expected media prepared source");
+    };
+    assert_eq!(
+        forward_image_quality(MediaKind::Image, actual_variant),
+        None
+    );
+    let _ = core.store.delete_media_source("one", &source_id);
+
+    // Release blocked download so background worker finishes cleanly before exit.
+    let (lock, cvar) = &*gate;
+    *lock.lock().unwrap() = true;
+    cvar.notify_all();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn separate_forward_upgraded_from_cached_standard_preserves_original_across_restart() {
+    let upstream = Arc::new(ForwardMediaUpstream::default());
+    let (_temp, core) = fixture(upstream.clone());
+    let orig_png = include_bytes!("../tests/fixtures/send-images/palette-banner.png");
+    let std_jpeg = sample_jpeg_with_comment(b"std-upgrade-restart");
+    upstream.store_object("src-big-81012", MediaQuality::Original, orig_png.to_vec());
+    let msg_id = seed_image_message_uncached(&core, "81012", true, orig_png, &std_jpeg);
+    let std_asset = core
+        .media_assets("one", &msg_id)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.variant == MediaVariant::Standard)
+        .unwrap();
+    core.cache_asset(
+        "one",
+        &std_asset.id,
+        &std_jpeg,
+        "image/jpeg",
+        Some(MediaVariant::Standard),
+        None,
+    )
+    .unwrap();
+
+    let (op, created) = core
+        .admit_forward(
+            "one",
+            "fwd-upgrade-restart-key",
+            MessageForwardRequest {
+                destination: "peer".into(),
+                message_ids: vec![msg_id.clone()],
+                source_thread_id: Some("source".into()),
+                mode: MessageForwardMode::Separate,
+                title: None,
+                note: None,
+            },
+            true,
+        )
+        .unwrap();
+    assert!(created);
+    let cancel = AtomicBool::new(false);
+    let mut budget = ORIGINAL_UPGRADE_WAIT_LIMIT;
+    let resolved = core
+        .resolve_separate_image_asset("one", &msg_id, &cancel, &mut budget)
+        .await
+        .unwrap();
+    assert_eq!(resolved.actual_variant, Some(MediaVariant::Original));
+    let PreparedForwardSource::Media {
+        source_id,
+        actual_variant,
+    } = core
+        .stage_forward_media_source("one", &resolved, MediaKind::Image, None)
+        .await
+        .unwrap()
+    else {
+        panic!("expected media prepared source");
+    };
+    let expected_cipher = core.store.runtime("one", "account-state").unwrap().unwrap();
+    let epoch = core.store.runtime("one", "logout-epoch").unwrap();
+    assert!(core
+        .store
+        .begin_forward_step(
+            "one",
+            &op.id,
+            0,
+            &expected_cipher,
+            epoch.as_deref(),
+            &core.ownership_generation,
+        )
+        .unwrap());
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let child_job = core
+        .send_media_unquoted(
+            "one",
+            &format!("__fwd:{}:0", op.id),
+            MediaSendRequest {
+                thread_id: "peer".into(),
+                kind: MediaKind::Image,
+                source_id,
+                standard_source_id: None,
+                thumbnail_source_id: None,
+                play_seconds: None,
+                duration_ms: None,
+                video_quality: None,
+                image_quality: forward_image_quality(MediaKind::Image, actual_variant),
+                quote: None,
+            },
+        )
+        .unwrap();
+    assert!(upstream.image_uploads.lock().unwrap().is_empty());
+
+    core.shutdown_gracefully().await;
+    core.leases.lock().unwrap().clear();
+    let store2 = core.store.clone();
+    drop(core);
+    let upstream2 = Arc::new(ForwardMediaUpstream::default());
+    let core2 = Core::with_upstream(store2.clone(), None, Arc::new(upstream2.clone())).unwrap();
+    store2.recover_message_forwards("one").unwrap();
+    store2.recover_media_jobs("one").unwrap();
+    store2.put_runtime("one", "desired", b"connected").unwrap();
+    store2
+        .mark_validated_if_active("one", &core2.ownership_generation)
+        .unwrap();
+
+    assert_eq!(core2.resume_media_jobs().unwrap(), 1);
+    let settled = core2
+        .wait_media_job("one", &child_job.id, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    assert_eq!(settled.state, "accepted", "{settled:?}");
+    assert_eq!(core2.repair_message_forwards("one").unwrap(), 1);
+    let finished = store2.operation("one", &op.id).unwrap();
+    assert_eq!(finished.state, "succeeded", "{finished:?}");
+
+    let resumed = upstream2.image_uploads.lock().unwrap().clone();
+    assert_eq!(resumed.len(), 1);
+    assert!(resumed[0].with_original);
+    assert_eq!(
+        resumed[0].original_bytes.as_deref(),
+        Some(orig_png.as_slice())
+    );
 }

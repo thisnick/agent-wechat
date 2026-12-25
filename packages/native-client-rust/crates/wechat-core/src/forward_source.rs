@@ -5,6 +5,10 @@ use crate::ImageSendQuality;
 
 const MEDIA_JOB_POLL_STEP: Duration = Duration::from_millis(50);
 const ACCEPTED_PROJECTION_WAIT_LIMIT: Duration = Duration::from_secs(5);
+/// Maximum total time a separate-mode forward waits across its steps to download uncached
+/// `Original` image copies when a usable cached `Standard` copy is already available as a
+/// fallback. Keeps total forward latency within the default 30-second CLI wait budget.
+pub(super) const ORIGINAL_UPGRADE_WAIT_LIMIT: Duration = Duration::from_secs(15);
 
 pub(super) fn pick_forward_cached_asset(assets: &[crate::MediaAsset]) -> Option<crate::MediaAsset> {
     let preferred = [
@@ -151,9 +155,20 @@ impl Core {
         if let Some(cached) = pick_forward_cached_asset(&assets) {
             return Ok(cached);
         }
+        self.resolve_uncached_media_asset(account, source_message_id, &assets, cancel)
+            .await
+    }
+
+    async fn resolve_uncached_media_asset(
+        self: &Arc<Self>,
+        account: &str,
+        source_message_id: &str,
+        assets: &[crate::MediaAsset],
+        cancel: &AtomicBool,
+    ) -> Result<crate::MediaAsset> {
         // Download an explicit non-thumbnail variant so a cached thumbnail never
         // short-circuits `MediaVariant::Best`.
-        let candidates = pick_forward_download_candidates(&assets);
+        let candidates = pick_forward_download_candidates(assets);
         ensure!(!candidates.is_empty(), codes::FORWARD_MEDIA_UNAVAILABLE);
         for candidate in candidates {
             let downloaded = self
@@ -167,6 +182,67 @@ impl Core {
             }
         }
         bail!(codes::FORWARD_MEDIA_UNAVAILABLE)
+    }
+
+    /// Resolve the image copy for a separate-mode forward. When a verified `Original` is already
+    /// cached, returns it immediately. When a non-original copy (such as `Standard`) is cached
+    /// and a non-expired `Original` is downloadable, tries to download the `Original` within the
+    /// remaining `original_wait` budget (deducting elapsed wait time) and falls back to the
+    /// cached copy if the download fails, expires, or times out. When nothing is cached yet,
+    /// downloads the best available copy (`Original` first, then `Standard`).
+    pub(super) async fn resolve_separate_image_asset(
+        self: &Arc<Self>,
+        account: &str,
+        source_message_id: &str,
+        cancel: &AtomicBool,
+        original_wait: &mut Duration,
+    ) -> Result<crate::MediaAsset> {
+        let assets = {
+            let core = self.clone();
+            let account = account.to_owned();
+            let msg_id = source_message_id.to_owned();
+            blocking(move || core.media_assets(&account, &msg_id)).await?
+        };
+        if let Some(cached) = pick_forward_cached_asset(&assets) {
+            if cached.actual_variant == Some(MediaVariant::Original) {
+                return Ok(cached);
+            }
+            if !original_wait.is_zero() {
+                if let Some(original) = assets.iter().find(|a| {
+                    a.variant == MediaVariant::Original
+                        && a.state != "available"
+                        && !matches!(a.state.as_str(), "expired" | "unsupported")
+                        && a.actual_variant != Some(MediaVariant::Thumbnail)
+                }) {
+                    let started = Instant::now();
+                    let attempt = tokio::time::timeout(
+                        *original_wait,
+                        self.download_source_asset(account, source_message_id, original, cancel),
+                    )
+                    .await;
+                    *original_wait = original_wait.saturating_sub(started.elapsed());
+                    match attempt {
+                        Ok(Ok(Some(asset)))
+                            if asset.actual_variant == Some(MediaVariant::Original) =>
+                        {
+                            return Ok(asset);
+                        }
+                        Ok(Err(error))
+                            if codes::CANCELLED.is(&error)
+                                || codes::FORWARD_OPERATION_INTERRUPTED.is(&error) =>
+                        {
+                            return Err(error);
+                        }
+                        Ok(Ok(_)) | Ok(Err(_)) | Err(_) => {
+                            self.check_forward_running(cancel)?;
+                        }
+                    }
+                }
+            }
+            return Ok(cached);
+        }
+        self.resolve_uncached_media_asset(account, source_message_id, &assets, cancel)
+            .await
     }
 
     /// Stage a resolved source media asset as an outbound upload source, decoding WXGF images

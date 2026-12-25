@@ -27,7 +27,10 @@ use media::{PendingRecord, RecordReady};
 mod source;
 #[path = "forward_time.rs"]
 mod time;
-use source::{fallback_upload_name, forward_image_quality, upload_name, PreparedForwardSource};
+use source::{
+    fallback_upload_name, forward_image_quality, upload_name, PreparedForwardSource,
+    ORIGINAL_UPGRADE_WAIT_LIMIT,
+};
 
 const MAX_NOTE_BYTES: usize = 64 * 1024;
 const MAX_TITLE_BYTES: usize = 1024;
@@ -1359,6 +1362,7 @@ impl Core {
 
         let mut overall_code: Option<String> = None;
         let mut stop_state: Option<&'static str> = None;
+        let mut original_upgrade_budget = ORIGINAL_UPGRADE_WAIT_LIMIT;
 
         for idx in start_step..plan.steps.len() {
             // Honor user cancellation vs daemon shutdown BEFORE starting the next unstarted step.
@@ -1397,10 +1401,19 @@ impl Core {
                     kind,
                     filename,
                 } => {
-                    let asset = match self
-                        .resolve_source_media_asset(account, source_message_id, &cancel, None)
+                    let resolved = if *kind == MediaKind::Image {
+                        self.resolve_separate_image_asset(
+                            account,
+                            source_message_id,
+                            &cancel,
+                            &mut original_upgrade_budget,
+                        )
                         .await
-                    {
+                    } else {
+                        self.resolve_source_media_asset(account, source_message_id, &cancel, None)
+                            .await
+                    };
+                    let asset = match resolved {
                         Ok(asset) => asset,
                         Err(err) => {
                             if codes::FORWARD_OPERATION_INTERRUPTED.is(&err)

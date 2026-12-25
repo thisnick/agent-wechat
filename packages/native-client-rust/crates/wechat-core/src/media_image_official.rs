@@ -5,10 +5,12 @@
 //!   accepts it. Any other source becomes a full-resolution JPEG.
 //! - **Standard:** a JPEG with a short edge of at most 1,080 px and at most 10.24 MP, at
 //!   quality 60. A PNG that needs no resizing stays a PNG when that JPEG would save less than
-//!   10% of its size; upright 8-bit-or-less PNGs have their ancillary metadata chunks and trailing
-//!   bytes stripped without re-encoding (preserving palette and optimized streams), while rotated
-//!   or 16-bit PNGs fall back to an 8-bit re-encode without metadata. A JPEG source is always
-//!   re-encoded, so the standard copy carries none of its camera or location details.
+//!   10% of its size; upright 8-bit-or-less PNGs first try stripping ancillary metadata chunks and
+//!   trailing bytes without re-encoding (preserving palette and optimized streams), and if that
+//!   copy loses to JPEG (for example a weakly compressed PNG), or for rotated/16-bit PNGs, fall
+//!   back to an 8-bit re-encode without metadata without growing past the stripped copy. A JPEG
+//!   source is always re-encoded, so the standard copy carries none of its camera or location
+//!   details.
 //! - **Thumbnail:** a quality-70 JPEG that fits in 180 x 180 px. An image more than 2.2 times
 //!   as long as it is wide is first cropped to 16:9 around its centre. A supplied standard copy
 //!   without a thumbnail is previewed from that copy.
@@ -365,25 +367,26 @@ fn standard_copy(
             jpeg
         });
     }
+    let mut max_reencoded_png = None;
     if orientation == Orientation::NoTransforms {
         match strip_png_metadata(source) {
-            StrippedPng::Clean(png) => {
-                return Ok(if should_keep_png(&png, &jpeg) {
-                    png
-                } else {
-                    jpeg
-                });
+            StrippedPng::Clean(png) if should_keep_png(&png, &jpeg) => return Ok(png),
+            StrippedPng::Clean(stripped) => {
+                max_reencoded_png = Some(stripped.len());
             }
             StrippedPng::TooLarge => return Ok(jpeg),
             StrippedPng::Fallback => {}
         }
     }
     let png = clean_png(upright)?;
-    Ok(if should_keep_png(&png, &jpeg) {
-        png
-    } else {
-        jpeg
-    })
+    Ok(
+        if max_reencoded_png.is_none_or(|limit| png.len() <= limit) && should_keep_png(&png, &jpeg)
+        {
+            png
+        } else {
+            jpeg
+        },
+    )
 }
 
 /// `image` as an 8-bit PNG with no metadata.
