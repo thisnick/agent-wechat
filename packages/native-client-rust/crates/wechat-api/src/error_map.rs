@@ -140,6 +140,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // page could not be fetched or has no article; WeChat refused to authorize the page, or
     // sent the read to its blocked-page notice.
     ("article_blocked", StatusCode::BAD_GATEWAY),
+    ("article_item_not_found", StatusCode::NOT_FOUND),
     ("article_link_required", StatusCode::CONFLICT),
     ("article_unavailable", StatusCode::BAD_GATEWAY),
     ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
@@ -166,6 +167,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // released since; the file is damaged or not a package; it is over the size limit;
     // nothing is released, or no such package; WeChat refused or sent an unreadable reply.
     ("invalid_mini_program_app", StatusCode::BAD_REQUEST),
+    ("invalid_official_account", StatusCode::BAD_REQUEST),
     ("mini_program_download_failed", StatusCode::BAD_GATEWAY),
     ("mini_program_package_changed", StatusCode::CONFLICT),
     ("mini_program_package_invalid", StatusCode::BAD_GATEWAY),
@@ -173,6 +175,12 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("mini_program_package_unavailable", StatusCode::NOT_FOUND),
     ("mini_program_rejected", StatusCode::BAD_GATEWAY),
     ("no_own_profile_change", StatusCode::BAD_REQUEST),
+    ("official_account_not_found", StatusCode::NOT_FOUND),
+    ("official_account_reply_invalid", StatusCode::BAD_GATEWAY),
+    (
+        "official_account_upstream_rejected",
+        StatusCode::BAD_GATEWAY,
+    ),
     ("own_avatar_not_set", StatusCode::NOT_FOUND),
     ("own_avatar_upload_failed", StatusCode::BAD_GATEWAY),
     ("own_cover_not_set", StatusCode::NOT_FOUND),

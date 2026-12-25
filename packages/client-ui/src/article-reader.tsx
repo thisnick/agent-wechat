@@ -68,17 +68,23 @@ export function ArticleReaderDialog(props: ArticleReaderDialogProps) {
   const sourceKind = source.kind ?? "message";
   const sourceAccountId = source.accountId;
   const sourceTargetId = source.kind === "favorite" ? source.favoriteId : source.kind === "moment" ? source.momentId : source.messageId;
+  const sourceItemIndex = source.kind === "favorite" || source.kind === "moment" ? undefined : source.itemIndex;
 
   useEffect(() => {
     const next: ArticleSource =
       sourceKind === "message"
-        ? { kind: "message", accountId: sourceAccountId, messageId: String(sourceTargetId) }
+        ? {
+            kind: "message",
+            accountId: sourceAccountId,
+            messageId: String(sourceTargetId),
+            ...(sourceItemIndex != null ? { itemIndex: sourceItemIndex } : {}),
+          }
         : sourceKind === "favorite"
           ? { kind: "favorite", accountId: sourceAccountId, favoriteId: Number(sourceTargetId) }
           : { kind: "moment", accountId: sourceAccountId, momentId: String(sourceTargetId) };
     reader.open(next);
     return () => reader.close();
-  }, [reader, sourceKind, sourceAccountId, sourceTargetId]);
+  }, [reader, sourceKind, sourceAccountId, sourceTargetId, sourceItemIndex]);
   const article = view.status === "ready" ? view.article : null;
   const cardTitle = fallbackTitle?.trim() || t("articleReader.label");
   const title = article?.title.trim() || cardTitle;

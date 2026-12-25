@@ -1899,6 +1899,10 @@ field wechat_protocol::music_card::MusicCardDraft::singer | core::option::Option
 field wechat_protocol::music_card::MusicCardDraft::subtype | u32 | [`SUBTYPE_MUSIC`] for a song card or [`SUBTYPE_MUSIC_VIDEO`] for a music-video card.
 field wechat_protocol::music_card::MusicCardDraft::title | alloc::string::String | Card title.
 field wechat_protocol::music_card::MusicCardDraft::url | alloc::string::String | Page the card opens (`url`). An http or https address.
+field wechat_protocol::official_accounts::BizAttrEntry::key | alloc::string::String | Attribute name (for example `NickName`, `Alias`, `Signature`, `MMBizMenu`).
+field wechat_protocol::official_accounts::BizAttrEntry::value | alloc::string::String | UTF-8 attribute value (plain text or JSON depending on `key`).
+field wechat_protocol::official_accounts::BizAttrSyncReply::attributes | alloc::vec::Vec<wechat_protocol::official_accounts::BizAttrEntry> | Key/value attribute entries in wire order.
+field wechat_protocol::official_accounts::BizAttrSyncReply::last_attr_version | alloc::vec::Vec<u8> | Opaque attribute version token returned by WeChat (`LastAttrVersion`).
 field wechat_protocol::openim::OpenImAccountTypeResource::id | alloc::string::String | Field 1: account type ID, such as `wework`.
 field wechat_protocol::openim::OpenImAccountTypeResource::raw | alloc::vec::Vec<u8> | The message as received.
 field wechat_protocol::openim::OpenImAccountTypeResource::urls | alloc::vec::Vec<wechat_protocol::openim::resource::OpenImResourceEntry> | Field 3: URLs.
@@ -2497,6 +2501,7 @@ fn wechat_protocol::AsyncAccountRequest::sticker_pack_captions_raw | async fn(&m
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_detail_raw | async fn(&mut self, id: &str) -> anyhow::Result<alloc::vec::Vec<u8>> | Read full metadata and content references for one product as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sticker_pack_page_raw | async fn(&mut self, feed: wechat_protocol::sticker_packs::StickerPackFeed, cursor: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Read a native pack-list page as raw reply bytes.
 fn wechat_protocol::AsyncAccountRequest::sync | async fn(&mut self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page.
+fn wechat_protocol::AsyncAccountRequest::sync_official_account_attributes | async fn(&mut self, username: &str, last_attr_version: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::BizAttrSyncReply> | Fetch an Official Account's public attributes (`bizattrsync`).
 fn wechat_protocol::AsyncAccountRequest::sync_scene | async fn(&mut self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page for `scene` (6 or 7).
 fn wechat_protocol::AsyncAccountRequest::sync_typing_tickets | async fn(&mut self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (`bypinfosynctypingcontactticket`, CGI 17849).
 fn wechat_protocol::AsyncAccountRequest::translate_texts | async fn(&mut self, items: &[wechat_protocol::msg_translate::TranslateTextInput], target_lang: &str) -> anyhow::Result<wechat_protocol::msg_translate::TranslateReply> | Translate texts to another language.
@@ -2677,6 +2682,7 @@ fn wechat_protocol::NativeClient::sticker_pack_page_raw | async fn(&self, feed: 
 fn wechat_protocol::NativeClient::stop | fn(&self) -> anyhow::Result<()> | Fence new submissions immediately. Network requests already handed off retain their uncertain outcome; shutdown waits for their workers to exit.
 fn wechat_protocol::NativeClient::stopped | async fn(&self) -> anyhow::Result<()> | Completes when this account owner stops, including through another clone.
 fn wechat_protocol::NativeClient::sync | async fn(&self, cursor: &[u8]) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | Fetch one sync page using the owned account. The application still owns command retention, projection and committing the returned cursor.
+fn wechat_protocol::NativeClient::sync_official_account_attributes | async fn(&self, username: &str, last_attr_version: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::BizAttrSyncReply> | Fetch an Official Account's public attributes (`bizattrsync`). Passing an empty `last_attr_version` asks WeChat for the complete attribute list.
 fn wechat_protocol::NativeClient::sync_scene | async fn(&self, cursor: &[u8], scene: u32) -> anyhow::Result<wechat_protocol::wire::SyncBatch> | MISSING DOC
 fn wechat_protocol::NativeClient::sync_typing_tickets | async fn(&self, synckey: u64, scene: u32) -> anyhow::Result<wechat_protocol::typing::TypingTicketSyncReply> | Sync per-contact typing tickets (CGI 17849, `bypinfosynctypingcontactticket`).
 fn wechat_protocol::NativeClient::translate_texts | async fn(&self, items: &[wechat_protocol::msg_translate::TranslateTextInput], target_lang: &str) -> anyhow::Result<wechat_protocol::msg_translate::TranslateReply> | Translate up to [`msg_translate::MAX_TRANSLATE_BATCH`] texts to `target_lang` (`gettranstext`).
@@ -3372,6 +3378,7 @@ fn wechat_protocol::music_card::MusicCard::cover | fn(&self) -> core::option::Op
 fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat_protocol::music_card::MusicCardDraft) -> anyhow::Result<alloc::string::String> | Build the wire XML of a song or music-video card: `<appmsg>…</appmsg>` followed by `<fromusername>`, with no outer `<msg>`. Send it with AppMsg type `draft.subtype`, and store the account's own copy wrapped in `<msg>`.
 fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
+fn wechat_protocol::official_accounts::BizAttrSyncReply::get | fn(&self, name: &str) -> core::option::Option<&str> | Look up the first attribute with the exact key `name`.
 fn wechat_protocol::openim::ContactSyncScene::wire | fn(self) -> u64 | The request's scene number.
 fn wechat_protocol::openim::OpenImChatroomRecord::local_type | fn(&self) -> u32 | The `contact.local_type` Linux stores: 1 for a group saved to contacts, 2 otherwise.
 fn wechat_protocol::openim::OpenImContactRecord::is_friend | fn(&self) -> bool | Whether field 3 marks this person as a saved contact.
@@ -3890,6 +3897,9 @@ impl core::clone::Clone for wechat_protocol::msg_translate::TranslateTextInput |
 impl core::clone::Clone for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::clone::Clone for wechat_protocol::music_card::MusicCard | impl | -
 impl core::clone::Clone for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::clone::Clone for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4215,6 +4225,9 @@ impl core::cmp::Eq for wechat_protocol::msg_translate::TranslateTextInput | impl
 impl core::cmp::Eq for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::cmp::Eq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::cmp::Eq for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4518,6 +4531,9 @@ impl core::cmp::PartialEq for wechat_protocol::msg_translate::TranslateTextInput
 impl core::cmp::PartialEq for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4715,6 +4731,7 @@ impl core::error::Error for wechat_protocol::media::VideoRepresentationMismatch 
 impl core::error::Error for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::error::Error for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::error::Error for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::error::Error for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::error::Error for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::error::Error for wechat_protocol::transport::TransportError | impl | -
@@ -4950,6 +4967,9 @@ impl core::fmt::Debug for wechat_protocol::msg_translate::TranslateTextInput | i
 impl core::fmt::Debug for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCard | impl | -
 impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5069,6 +5089,7 @@ impl core::fmt::Display for wechat_protocol::media_send::MediaQuote | impl | -
 impl core::fmt::Display for wechat_protocol::miniprogram::MiniProgramReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsCarrierUnsupported | impl | -
 impl core::fmt::Display for wechat_protocol::moments::SnsRouteStale | impl | -
+impl core::fmt::Display for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::fmt::Display for wechat_protocol::openim::OpenImServiceError | impl | -
 impl core::fmt::Display for wechat_protocol::transport::CertificateNameMismatch | impl | -
 impl core::fmt::Display for wechat_protocol::transport::TransportError | impl | -
@@ -5169,6 +5190,7 @@ impl core::marker::Copy for wechat_protocol::moments::SnsMediaKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsRouteStale | impl | -
 impl core::marker::Copy for wechat_protocol::moments::SnsUploadKind | impl | -
 impl core::marker::Copy for wechat_protocol::moments::UserPageStatus | impl | -
+impl core::marker::Copy for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::marker::Copy for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImAddOutcome | impl | -
 impl core::marker::Copy for wechat_protocol::openim::OpenImServiceError | impl | -
@@ -5402,6 +5424,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::msg_translate::Trans
 impl core::marker::StructuralPartialEq for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCard | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCardDraft | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5648,6 +5673,8 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::moments::SyncReply | 
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TextLangDetectReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TranslateReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TranslatedText | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::BizAttrEntry | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::BizAttrSyncReply | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::ContactSyncScene | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAccountTypeResource | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAddOutcome | impl<'de> | -
@@ -5855,6 +5882,8 @@ impl serde_core::ser::Serialize for wechat_protocol::moments::SyncReply | impl |
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TextLangDetectReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TranslateReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TranslatedText | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrEntry | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::ContactSyncScene | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5976,6 +6005,7 @@ mod wechat_protocol::mmtls | - | Fresh pinned MMTLS handshake and authenticated 
 mod wechat_protocol::moments | - | Moments: reading the account's feed (CGI 211 `mmsnstimeline`), one person's album (CGI 212 `mmsnsuserpage`) and one post (CGI 210 `mmsnsobjectdetail`), the post protobufs they carry, and downloading a post's photos and videos from the Moments CDN; the Moments sync (CGI 214 `mmsnssync`) and the notices it carries; liking and commenting (CGI 213 `mmsnscomment`), unliking, deleting a comment and deleting this account's own post (CGI 218 `mmsnsobjectop`); pinning one of its posts (CGI 11969 `mmsnsstickyontop`) and reading a person's pinned posts (CGI 7678 `mmsnstoplist`); uploading a post's photos and video and posting (CGI 209 `mmsnspost`).
 mod wechat_protocol::msg_translate | - | Message translation and language detection wire codecs: - `gettranstext` (CGI 631): batch text translation. - `textlangdetect` (CGI 15957, `/cgi-bin/spr-bin/textlangdetect`): language detection.
 mod wechat_protocol::music_card | - | Music cards in chat: the app message subtype `3` song card and subtype `76` music-video card.
+mod wechat_protocol::official_accounts | - | Official Accounts protocol operations (`bizattrsync`).
 mod wechat_protocol::openim | - | WeCom (`@openim`) contacts as the official Linux 4.1.13.26 client handles them: the exact contact lookup (CGI 881), the full contact record, company labels (CGI 453), the two contact sync streams (CGI 810 and 15031), the requests that add or accept a WeCom contact (CGI 667, 243 and 853), and edits and removal (CGI 806).
 mod wechat_protocol::own_profile | - | Personal profile wire codecs for the logged-in account:
 mod wechat_protocol::pat | - | Pats (拍一拍, "Tickle" in the English desktop client): CGI 849 `sendpat`.
@@ -6286,6 +6316,9 @@ struct wechat_protocol::msg_translate::TranslateTextInput | struct { public fiel
 struct wechat_protocol::msg_translate::TranslatedText | struct { public fields } | One translated text returned by `gettranstext` (CGI 631).
 struct wechat_protocol::music_card::MusicCard | #[non_exhaustive] struct { public fields } | A received music card. A field is absent when the card leaves it out or it fails validation; addresses are kept only when they are http or https without credentials. Where a field names two tags, the second is read when the first is missing, as the official client does.
 struct wechat_protocol::music_card::MusicCardDraft | struct { public fields } | A music card to send. Only `subtype`, `title` and `url` are required; the `mv_` fields belong to a music-video card and are refused on a song card.
+struct wechat_protocol::official_accounts::BizAttrEntry | struct { public fields } | One key/value attribute returned by `bizattrsync`.
+struct wechat_protocol::official_accounts::BizAttrSyncReply | struct { public fields } | Decoded `bizattrsync` reply for one Official Account.
+struct wechat_protocol::official_accounts::BizReplyInvalid | struct unit | WeChat's reply about an Official Account could not be decoded.
 struct wechat_protocol::openim::OpenImAccountTypeResource | struct { public fields } | Reply field 3 (`AcctTypeResource`).
 struct wechat_protocol::openim::OpenImAppResource | struct { public fields } | Reply field 2 (`AppIdResource`).
 struct wechat_protocol::openim::OpenImChatroomRecord | struct { public fields } | The fields of one `OpenIMChatRoomContact` that Linux writes to the group's `contact` row. The other fields (2, 4, 5, 7, 11, and data fields 1, 4 and 8 to 11) are not used.
@@ -6443,6 +6476,7 @@ variant wechat_protocol::Service::AccountAuthentication | - | Credential exchang
 variant wechat_protocol::Service::AppAttachment | - | Application attachment chunk download.
 variant wechat_protocol::Service::AutomaticAuthentication | - | Session renewal with saved credentials.
 variant wechat_protocol::Service::Avatar | - | Avatar lookup.
+variant wechat_protocol::Service::Biz | - | Official Accounts service (`bizattrsync`).
 variant wechat_protocol::Service::CdnBootstrap | - | CDN credential bootstrap.
 variant wechat_protocol::Service::CdnDownload | - | CDN download.
 variant wechat_protocol::Service::CdnUpload | - | CDN upload.

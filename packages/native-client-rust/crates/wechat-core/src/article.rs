@@ -265,9 +265,21 @@ impl Core {
         account: &str,
         message_id: &str,
     ) -> Result<MessageArticle> {
+        self.message_article_item(account, message_id, 0).await
+    }
+
+    /// Read article `item` (0-based) from a saved message or multi-article Official Account push.
+    pub async fn message_article_item(
+        self: &Arc<Self>,
+        account: &str,
+        message_id: &str,
+        item: usize,
+    ) -> Result<MessageArticle> {
         let (reading, id) = (account.to_owned(), message_id.to_owned());
         let link = self
-            .read(account, move |core| core.article_link(&reading, &id))
+            .read(account, move |core| {
+                core.article_link_item(&reading, &id, item)
+            })
             .await?;
         let article = self
             .read_article(account, link, SCENE_CHAT, "message_article")
@@ -369,15 +381,21 @@ impl Core {
         Err(unavailable(ArticleUnavailableReason::TooManyRedirects))
     }
 
-    /// The address of the message's own link card. A Channels card, a quoted card and a
-    /// message without a card have no article.
-    fn article_link(&self, account: &str, id: &str) -> Result<String> {
+    /// The address of item `item` (0-based) in a multi-article Official Account push, or of the
+    /// message's own link card when `item == 0`. A Channels card, a quoted card and a message
+    /// without a card have no article.
+    fn article_link_item(&self, account: &str, id: &str, item: usize) -> Result<String> {
         self.ensure_message_not_recalled(account, id)?;
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
         let message = reader.message(&crate::source_message_id(id)?, own.as_deref())?;
-        crate::quotes::message_app(&message)
-            .and_then(|app| app.link)
+        let app = crate::quotes::message_app(&message).context(codes::ARTICLE_LINK_REQUIRED)?;
+        if let Some(crate::MessageSummary::OfficialAccountArticles { items, .. }) = &app.summary {
+            let entry = items.get(item).context(codes::ARTICLE_ITEM_NOT_FOUND)?;
+            return entry.url.clone().context(codes::ARTICLE_LINK_REQUIRED);
+        }
+        ensure!(item == 0, codes::ARTICLE_ITEM_NOT_FOUND);
+        app.link
             .filter(|link| link.channels.is_none())
             .and_then(|link| link.card.url)
             .context(codes::ARTICLE_LINK_REQUIRED)

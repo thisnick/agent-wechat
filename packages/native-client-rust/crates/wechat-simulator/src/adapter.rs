@@ -687,6 +687,18 @@ impl Upstream for SimulatorUpstream {
         self.validate_state(state)?;
         crate::miniprogram_fixture::info(app_id)
     }
+    fn sync_official_account_attributes(
+        &self,
+        state: &mut AccountState,
+        username: &str,
+        last_attr_version: &[u8],
+    ) -> Result<wechat_protocol::official_accounts::BizAttrSyncReply> {
+        self.rpc(&Request::SyncOfficialAccountAttributes {
+            session: self.session(state)?,
+            username: username.to_owned(),
+            last_attr_version: last_attr_version.to_vec(),
+        })
+    }
     fn mini_program_package_link(
         &self,
         state: &mut AccountState,

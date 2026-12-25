@@ -5021,6 +5021,23 @@
         ],
         "type": "object"
       },
+      "MessageArticleQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for reading an article linked from a saved message.",
+        "properties": {
+          "item": {
+            "default": null,
+            "description": "Zero-based index of the article to read in a multi-article Official Account push (default 0, the cover article).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MessageDownload": {
         "description": "Ephemeral download bundle state and live transfer progress.",
         "properties": {
@@ -6098,6 +6115,98 @@
               "pattedId",
               "targetsSelf",
               "template"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Official Account single- or multi-article push (`<mmreader><category><item>`).",
+            "properties": {
+              "accountId": {
+                "description": "Username of the Official Account that sent the push, when carried in the message.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "accountName": {
+                "description": "Display name of the Official Account that sent the push, when carried in the message.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "items": {
+                "description": "Articles in this push in order (`0` is the cover article; `1..N-1` are secondary items).",
+                "items": {
+                  "$ref": "#/components/schemas/OfficialAccountArticleItem"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "official_account_articles",
+                "type": "string"
+              },
+              "totalCount": {
+                "description": "Total article count when `items` is truncated for thread previews.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "items"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Official Account or Service Notification template card (`<mmreader><template_detail>`).",
+            "properties": {
+              "accountName": {
+                "description": "Publishing account display name when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fields": {
+                "description": "Ordered key/value detail rows carried on the template card.",
+                "items": {
+                  "$ref": "#/components/schemas/TemplateNotificationField"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "template_notification",
+                "type": "string"
+              },
+              "subtitle": {
+                "description": "Secondary description when present and distinct from `title`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "Card title when present.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "description": "Destination `http` or `https` URL when carried on the card.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           }
@@ -11746,6 +11855,361 @@
         ],
         "type": "object"
       },
+      "OfficialAccount": {
+        "description": "Public profile and local state of one Official Account.",
+        "properties": {
+          "alias": {
+            "description": "Public WeChat alias (ID handle) when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "avatarAvailable": {
+            "description": "True when an avatar can be fetched through the contact avatar route.",
+            "type": "boolean"
+          },
+          "displayName": {
+            "description": "Display name shown in lists (local remark, nickname, alias, or ID).",
+            "type": "string"
+          },
+          "followed": {
+            "description": "True when the signed-in account currently follows this Official Account (`flag & 1`).",
+            "type": "boolean"
+          },
+          "hasMenu": {
+            "description": "True when the account advertises custom menu buttons in stored metadata.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "WeChat username of the Official Account (for example `gh_…` or a verified system ID).",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OfficialAccountKind",
+            "description": "Whether this is a Subscription Account, Service Account, or other type."
+          },
+          "menuItemCount": {
+            "description": "Total count of custom menu buttons (including nested child buttons).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "muted": {
+            "description": "True when notifications from this account are muted (`flag & 0x200`).",
+            "type": "boolean"
+          },
+          "nickname": {
+            "description": "Account nickname when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pinned": {
+            "description": "True when this account's chat is pinned (`flag & 0x800`).",
+            "type": "boolean"
+          },
+          "signature": {
+            "description": "Account introduction / signature when available.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starred": {
+            "description": "True when the account is starred (`flag & 0x40`).",
+            "type": "boolean"
+          },
+          "syncVersion": {
+            "description": "Last attribute sync version stored in `biz_info.sync_version`, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verified": {
+            "description": "True when WeChat's Official Account verification bit is set (`verify_flag & 8`).",
+            "type": "boolean"
+          },
+          "verifyInfo": {
+            "description": "Verification authority or organization description when available.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "displayName",
+          "kind",
+          "followed",
+          "verified",
+          "starred",
+          "muted",
+          "pinned",
+          "hasMenu",
+          "menuItemCount",
+          "avatarAvailable"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountArticleItem": {
+        "description": "One article entry inside an Official Account `<mmreader>` push message.",
+        "properties": {
+          "articleReadable": {
+            "description": "True when `url` points at `mp.weixin.qq.com` and can be read via `GET /messages/{id}/article?item=<index>`.",
+            "type": "boolean"
+          },
+          "coverUrl": {
+            "description": "Validated `http` or `https` cover image address. Omitted when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "description": "Short summary text carried on the item. Omitted when absent or identical to `title`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "index": {
+            "description": "Zero-based position of this article within the push (`0` is the cover article).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "publishedAt": {
+            "description": "Publication timestamp as RFC 3339 when supplied in `<pub_time>`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Article title. May be empty when the push only carries a link or digest.",
+            "type": "string"
+          },
+          "url": {
+            "description": "Validated `http` or `https` address of the article. Omitted when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "index",
+          "title",
+          "articleReadable"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountFeed": {
+        "description": "Paginated chronological feed of Official Account article pushes.",
+        "properties": {
+          "items": {
+            "description": "Article pushes on this page, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccountFeedItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Opaque continuation token for the next page, when older pushes exist.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountFeedItem": {
+        "description": "One Official Account article push in the chronological feed.",
+        "properties": {
+          "accountId": {
+            "description": "Username of the Official Account that sent this push.",
+            "type": "string"
+          },
+          "accountKind": {
+            "$ref": "#/components/schemas/OfficialAccountKind",
+            "description": "Category of the Official Account (`subscription`, `service`, `other`)."
+          },
+          "accountName": {
+            "description": "Display name of the Official Account.",
+            "type": "string"
+          },
+          "articles": {
+            "description": "Articles contained in this push in order (`0` is the cover article; `1..N-1` are secondary articles).",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccountArticleItem"
+            },
+            "type": "array"
+          },
+          "createdAt": {
+            "description": "When the push message was created, as an RFC 3339 timestamp.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "messageId": {
+            "description": "Message ID to pass to `GET /messages/{id}/article?item=<N>` to read an article.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "messageId",
+          "accountId",
+          "accountName",
+          "accountKind",
+          "articles"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountFeedQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for reading the Official Accounts article feed.",
+        "properties": {
+          "accountId": {
+            "default": null,
+            "description": "Restrict the feed to one Official Account username. Omit for all followed Official Accounts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cursor": {
+            "default": null,
+            "description": "Opaque pagination cursor from an earlier page's `nextCursor`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": null,
+            "description": "Maximum number of pushes to return (1 to 200; default 50).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "OfficialAccountKind": {
+        "description": "Category of an Official Account.",
+        "oneOf": [
+          {
+            "const": "subscription",
+            "description": "Subscription Account (`service_type == 0`), whose pushes normally appear in the Subscriptions folder.",
+            "type": "string"
+          },
+          {
+            "const": "service",
+            "description": "Service Account (`service_type == 1`), whose pushes appear directly in the chat list.",
+            "type": "string"
+          },
+          {
+            "const": "other",
+            "description": "Any other Official Account service type reported by WeChat.",
+            "type": "string"
+          }
+        ]
+      },
+      "OfficialAccountList": {
+        "description": "Paginated list of followed Official Accounts.",
+        "properties": {
+          "items": {
+            "description": "Followed Official Accounts on this page.",
+            "items": {
+              "$ref": "#/components/schemas/OfficialAccount"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "Opaque continuation token for the next page, when more accounts match.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "description": "Total number of followed Official Accounts matching the filter.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "type": "object"
+      },
+      "OfficialAccountsQuery": {
+        "additionalProperties": false,
+        "description": "Query parameters for listing followed Official Accounts.",
+        "properties": {
+          "cursor": {
+            "default": null,
+            "description": "Opaque pagination cursor from an earlier page's `nextCursor`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfficialAccountKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Filter by Official Account kind (`subscription`, `service`, `other`)."
+          },
+          "limit": {
+            "default": null,
+            "description": "Maximum number of accounts to return (1 to 200; default 50).",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "q": {
+            "default": null,
+            "description": "Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starred": {
+            "default": null,
+            "description": "Filter by starred state when provided.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "OfficialProfileRequest": {
         "additionalProperties": false,
         "description": "Where to find the stopped official WeChat profile to attach as an account.",
@@ -14313,6 +14777,24 @@
           "blockedControls",
           "skippedControls",
           "retiredKeys"
+        ],
+        "type": "object"
+      },
+      "TemplateNotificationField": {
+        "description": "One label/value row inside a WeChat template notification card.",
+        "properties": {
+          "label": {
+            "description": "Field label (may be empty for standalone value rows).",
+            "type": "string"
+          },
+          "value": {
+            "description": "Field value.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
         ],
         "type": "object"
       },
@@ -22142,6 +22624,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "messageArticleQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MessageArticleQuery"
+            },
+            "style": "form"
           }
         ],
         "responses": {
@@ -24177,6 +24669,244 @@
         "summary": "Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.",
         "tags": [
           "moments"
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts": {
+      "get": {
+        "operationId": "listOfficialAccounts",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "officialAccountsQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OfficialAccountsQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccountList"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "List followed Official Accounts from the saved profile, with optional kind, star and search filters.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountList"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts/feed": {
+      "get": {
+        "operationId": "officialAccountsFeed",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "officialAccountFeedQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OfficialAccountFeedQuery"
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccountFeed"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccountFeed"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts/{id}": {
+      "get": {
+        "operationId": "getOfficialAccount",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccount"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Show one followed Official Account's profile, flags and menu summary from the saved profile.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccount"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/official-accounts/{id}/refresh": {
+      "post": {
+        "operationId": "refreshOfficialAccount",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Official Account username (for example `gh_...` or a verified service ID).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialAccount"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Fetch the latest public attributes and menu metadata for one followed Official Account from WeChat and update the saved profile.",
+        "tags": [
+          "official-accounts"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/OfficialAccount"
+          }
         ]
       }
     },
@@ -27542,6 +28272,10 @@
     {
       "description": "A Mini Program's public information and its package.",
       "name": "mini-programs"
+    },
+    {
+      "description": "Followed Official Accounts, their profile attributes and aggregated article pushes.",
+      "name": "official-accounts"
     },
     {
       "description": "Moments: the feed, albums, posts, their photos and videos, notices, likes and comments.",

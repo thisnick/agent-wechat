@@ -28,6 +28,11 @@ import type {
   MessageReminderRequest,
   MessageTranslation,
   MessageTranslationRemoval,
+  OfficialAccount,
+  OfficialAccountFeed,
+  OfficialAccountFeedQuery,
+  OfficialAccountList,
+  OfficialAccountsQuery,
   RedPacketOpenResult,
   RedPacketQuery,
   RedPacketView,
@@ -182,14 +187,41 @@ export class NativeSocialMethods extends NativeImageMethods {
   }
   /**
    * Read the Official Account article a saved message links to, as Markdown and optional structured
-   * `media` metadata. The daemon fetches the page with the account's web session and stores nothing.
-   * A message without an `mp.weixin.qq.com` link fails with `article_link_required`; a page that
-   * cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200 HTTP
-   * responses, `upstreamStatus`),
-   * or with `article_blocked` when WeChat shows its blocked-page notice instead.
+   * `media` metadata. Pass `{ item }` (zero-based, default `0`) to read a secondary article from a
+   * multi-article Official Account push. The daemon fetches the page with the account's web session
+   * and stores nothing. A message without an `mp.weixin.qq.com` link fails with
+   * `article_link_required`; an out-of-range `item` fails with `article_item_not_found`; a page
+   * that cannot be read fails with `article_unavailable` (with a factual `reason` and, for non-200
+   * HTTP responses, `upstreamStatus`), or with `article_blocked` when WeChat shows its blocked-page
+   * notice instead.
    */
-  messageArticle(accountId: string, messageId: string, signal?: AbortSignal): Promise<MessageArticle> {
-    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article`, signal);
+  messageArticle(accountId: string, messageId: string, options?: AbortSignal | { item?: number; signal?: AbortSignal }): Promise<MessageArticle> {
+    const opts = options instanceof AbortSignal ? { signal: options } : (options ?? {});
+    if (opts.item !== undefined && (!Number.isInteger(opts.item) || opts.item < 0 || opts.item > 0xffffffff)) {
+      throw new Error("Invalid article item index");
+    }
+    const query = opts.item !== undefined ? `?item=${opts.item}` : "";
+    return this.readArticle(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/article${query}`, opts.signal);
+  }
+  /** List followed Official Accounts from the saved profile, with optional kind, star and search filters. */
+  officialAccounts(accountId: string, query: OfficialAccountsQuery = {}, signal?: AbortSignal): Promise<OfficialAccountList> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Show one followed Official Account's profile, flags and menu summary from the saved profile. */
+  officialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}`, { signal });
+  }
+  /** Fetch the latest public attributes and menu metadata for one Official Account from WeChat and update the saved profile. */
+  refreshOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/refresh`, { method: "POST", signal });
+  }
+  /** Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes. */
+  officialAccountsFeed(accountId: string, query: OfficialAccountFeedQuery = {}, signal?: AbortSignal): Promise<OfficialAccountFeed> {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/feed${params.size ? `?${params}` : ""}`, { signal });
   }
   /**
    * Read the Official Account article a saved link favorite points to, as Markdown and optional
