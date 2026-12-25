@@ -789,7 +789,7 @@ pub fn apply_official_account_attributes(
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let matches = tx
         .prepare(
-            "SELECT id,coalesce(verify_flag,0),delete_flag,extra_buffer \
+            "SELECT id,coalesce(verify_flag,0),delete_flag,extra_buffer,nick_name \
              FROM contact WHERE username=?1 LIMIT 2",
         )?
         .query_map([&update.username], |row| {
@@ -798,10 +798,11 @@ pub fn apply_official_account_attributes(
                 row.get::<_, i64>(1)?,
                 row.get::<_, Option<i64>>(2)?,
                 row.get::<_, Option<Vec<u8>>>(3)?,
+                row.get::<_, Option<String>>(4)?,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let (id, verify_flag, delete_flag, extra_buffer) = match matches.as_slice() {
+    let (id, verify_flag, delete_flag, extra_buffer, stored_nickname) = match matches.as_slice() {
         [] => return Ok(false),
         [row] => row.clone(),
         _ => return Err(ProfileError::InvalidMetadata),
@@ -809,6 +810,12 @@ pub fn apply_official_account_attributes(
     if (verify_flag & 8) == 0 || !matches!(delete_flag, None | Some(0)) {
         return Ok(false);
     }
+    let clear_pinyin = i64::from(
+        update
+            .nickname
+            .as_deref()
+            .is_some_and(|next| stored_nickname.as_deref() != Some(next)),
+    );
     let touch_extra =
         update.signature.is_some() || update.verify_info.is_some() || update.service_type.is_some();
     if touch_extra {
@@ -821,13 +828,16 @@ pub fn apply_official_account_attributes(
         tx.execute(
             "UPDATE contact SET \
              nick_name = coalesce(?1, nick_name), \
-             alias = coalesce(?2, alias), \
-             small_head_url = coalesce(?3, small_head_url), \
-             big_head_url = coalesce(?4, big_head_url), \
-             extra_buffer = ?5 \
-             WHERE id = ?6 AND username = ?7",
+             quan_pin = CASE WHEN ?2 != 0 THEN '' ELSE quan_pin END, \
+             pin_yin_initial = CASE WHEN ?2 != 0 THEN '' ELSE pin_yin_initial END, \
+             alias = coalesce(?3, alias), \
+             small_head_url = coalesce(?4, small_head_url), \
+             big_head_url = coalesce(?5, big_head_url), \
+             extra_buffer = ?6 \
+             WHERE id = ?7 AND username = ?8",
             params![
                 update.nickname,
+                clear_pinyin,
                 update.alias,
                 update.small_head_url,
                 update.big_head_url,
@@ -840,12 +850,15 @@ pub fn apply_official_account_attributes(
         tx.execute(
             "UPDATE contact SET \
              nick_name = coalesce(?1, nick_name), \
-             alias = coalesce(?2, alias), \
-             small_head_url = coalesce(?3, small_head_url), \
-             big_head_url = coalesce(?4, big_head_url) \
-             WHERE id = ?5 AND username = ?6",
+             quan_pin = CASE WHEN ?2 != 0 THEN '' ELSE quan_pin END, \
+             pin_yin_initial = CASE WHEN ?2 != 0 THEN '' ELSE pin_yin_initial END, \
+             alias = coalesce(?3, alias), \
+             small_head_url = coalesce(?4, small_head_url), \
+             big_head_url = coalesce(?5, big_head_url) \
+             WHERE id = ?6 AND username = ?7",
             params![
                 update.nickname,
+                clear_pinyin,
                 update.alias,
                 update.small_head_url,
                 update.big_head_url,
@@ -877,6 +890,14 @@ pub fn apply_official_account_attributes(
             ],
         )?;
     } else {
+        let fallback_service_type = update
+            .service_type
+            .or_else(|| {
+                extra_buffer
+                    .as_deref()
+                    .and_then(|b| decode_extra(b).service_type)
+            })
+            .unwrap_or(0);
         tx.execute(
             "INSERT INTO biz_info(id,username,type,accept_type,child_type,home_url,version,\
              sync_version,external_info,brand_info,brand_icon_url,brand_list,brand_flag,\
@@ -884,7 +905,7 @@ pub fn apply_official_account_attributes(
             params![
                 id,
                 update.username,
-                i64::from(update.service_type.unwrap_or(0)),
+                i64::from(fallback_service_type),
                 update.sync_version.as_deref().unwrap_or(""),
                 update.external_info.as_deref().unwrap_or(""),
                 update.brand_info.as_deref().unwrap_or(""),

@@ -655,6 +655,12 @@ function Chats({
     selectedId: selectedFavoriteId,
   });
   const selectedOfficialAccountId = view.name === "official-account" ? view.officialAccount : null;
+  const [mobileOfficialFeedOpen, setMobileOfficialFeedOpen] = useState(false);
+  useEffect(() => {
+    if (section !== "official-accounts" || view.name === "official-account") {
+      setMobileOfficialFeedOpen(false);
+    }
+  }, [section, view.name]);
   const officialAccounts = useOfficialAccounts({
     connection,
     account: state.account,
@@ -680,6 +686,7 @@ function Chats({
     view.name === "favorite" ||
     view.name === "favorite-new" ||
     view.name === "official-account" ||
+    (view.name === "official-accounts" && mobileOfficialFeedOpen) ||
     section === "moments" ||
     section === "me";
   const conversationVisible = useConversationVisible({
@@ -1084,6 +1091,12 @@ function Chats({
           here={here}
           selectedId={selectedOfficialAccountId}
           officialAccounts={officialAccounts}
+          onOpenFeed={() => {
+            setMobileOfficialFeedOpen(true);
+            if (route.name !== "official-accounts") {
+              router.push({ name: "official-accounts", ...here });
+            }
+          }}
           localHubBanner={localHubBanner}
           localHubStatus={localHubStatus}
           setFocusTroubleshoot={setFocusTroubleshoot}
@@ -1178,6 +1191,8 @@ function Chats({
           setRequestSelection={setRequestSelection}
           favorites={favorites}
           officialAccounts={officialAccounts}
+          mobileOfficialFeedOpen={mobileOfficialFeedOpen}
+          onCloseMobileOfficialFeed={() => setMobileOfficialFeedOpen(false)}
           momentNotices={momentNotices}
           momentFeedStatus={momentFeedStatus}
           momentsFeedReloadToken={momentsFeedReloadToken}

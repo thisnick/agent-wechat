@@ -43,6 +43,13 @@ export const officialAccountsScenes = [
         await expect(page.getByRole("heading", { name: SECOND_TITLE })).toBeVisible();
       }
     },
+    actions: async ({ page, expect }) => {
+      if ((page.viewportSize()?.width ?? 1280) <= 720) {
+        await page.getByRole("button", { name: /All articles/ }).click();
+        await expect(page.getByRole("heading", { name: COVER_TITLE })).toBeVisible();
+        await expect(page.getByRole("heading", { name: SECOND_TITLE })).toBeVisible();
+      }
+    },
   },
   {
     name: "official-account-detail",

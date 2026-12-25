@@ -153,18 +153,28 @@ fn official_account_articles_body(
         lines.push("[Official Account]".to_owned());
     }
     for item in items {
-        let title = if item.title.trim().is_empty() {
-            item.url.as_deref().unwrap_or("Article")
+        let title = item.title.trim();
+        let url = item.url.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let heading = if !title.is_empty() {
+            title
         } else {
-            item.title.as_str()
+            url.unwrap_or("Article")
         };
         if items.len() > 1 {
-            lines.push(format!("{}. {title}", item.index + 1));
+            lines.push(format!("{}. {heading}", item.index + 1));
         } else {
-            lines.push(title.to_owned());
+            lines.push(heading.to_owned());
         }
-        if let Some(digest) = item.digest.as_deref().filter(|s| !s.trim().is_empty()) {
+        if let Some(digest) = item
+            .digest
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != heading)
+        {
             lines.push(digest.to_owned());
+        }
+        if let Some(url) = url.filter(|s| *s != heading) {
+            lines.push(url.to_owned());
         }
     }
     lines.join("\n")
@@ -174,6 +184,7 @@ fn template_notification_body(
     title: Option<&str>,
     subtitle: Option<&str>,
     fields: &[TemplateNotificationField],
+    url: Option<&str>,
 ) -> String {
     let mut lines = Vec::new();
     if let Some(title) = title.filter(|s| !s.trim().is_empty()) {
@@ -191,6 +202,9 @@ fn template_notification_body(
             (l, "") => lines.push(l.to_owned()),
             (l, v) => lines.push(format!("{l}: {v}")),
         }
+    }
+    if let Some(url) = url.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(url.to_owned());
     }
     lines.join("\n")
 }
@@ -491,8 +505,14 @@ impl MessageSummary {
                 title,
                 subtitle,
                 fields,
+                url,
                 ..
-            } => template_notification_body(title.as_deref(), subtitle.as_deref(), fields),
+            } => template_notification_body(
+                title.as_deref(),
+                subtitle.as_deref(),
+                fields,
+                url.as_deref(),
+            ),
         }
     }
 

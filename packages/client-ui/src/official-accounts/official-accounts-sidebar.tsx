@@ -62,6 +62,7 @@ export function OfficialAccountsSidebar({
   here,
   selectedId,
   officialAccounts,
+  onOpenFeed,
   localHubBanner,
   localHubStatus,
   setFocusTroubleshoot,
@@ -73,6 +74,7 @@ export function OfficialAccountsSidebar({
   here: { server: string; account: string };
   selectedId: string | null;
   officialAccounts: OfficialAccountsState;
+  onOpenFeed: () => void;
   localHubBanner: string | null;
   localHubStatus: LocalHubStatus | null;
   setFocusTroubleshoot: (focus: boolean) => void;
@@ -139,7 +141,7 @@ export function OfficialAccountsSidebar({
           type="button"
           className={`oa-all-row${selectedId === null ? " selected" : ""}`}
           aria-current={selectedId === null ? "page" : undefined}
-          onClick={() => router.push({ name: "official-accounts", ...here })}
+          onClick={onOpenFeed}
         >
           <span className="oa-all-icon" aria-hidden="true">
             <Newspaper size={16} strokeWidth={1.75} />

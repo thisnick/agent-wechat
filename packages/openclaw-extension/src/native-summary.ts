@@ -179,16 +179,22 @@ export function formatNativeSummary(summary: MessageSummary, fallback?: string |
     }
     case "official_account_articles": {
       const tag = summary.accountName?.trim() ? `[Official Account · ${summary.accountName.trim()}]` : "[Official Account]";
-      const lines = summary.items.map((item) => {
-        const label = item.title.trim() || item.digest?.trim() || `Article ${item.index + 1}`;
-        return `${item.index + 1}. ${label}`;
-      });
-      return [tag, ...lines].join("\n");
+      const lines: string[] = [tag];
+      for (const item of summary.items) {
+        const title = item.title.trim();
+        const digest = item.digest?.trim();
+        const url = item.url?.trim();
+        const heading = title || digest || url || `Article ${item.index + 1}`;
+        lines.push(`${item.index + 1}. ${heading}`);
+        if (digest && digest !== heading) lines.push(digest);
+        if (url && url !== heading) lines.push(url);
+      }
+      return lines.join("\n");
     }
     case "template_notification": {
       const tag = summary.accountName?.trim() ? `[Notification · ${summary.accountName.trim()}]` : "[Notification]";
       const fields = (summary.fields ?? []).map((f) => (f.label.trim() ? `${f.label.trim()}: ${f.value}` : f.value));
-      return [tag, summary.title?.trim(), summary.subtitle?.trim(), ...fields].filter(Boolean).join("\n");
+      return [tag, summary.title?.trim(), summary.subtitle?.trim(), ...fields, summary.url?.trim()].filter(Boolean).join("\n");
     }
     default:
       return fallback?.trim() || "[Message]";

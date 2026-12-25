@@ -144,13 +144,15 @@ fn lists_followed_gh_and_system_official_accounts_and_updates_attributes() {
     assert_eq!(row.sync_version.as_deref(), Some("djEw"));
     assert!(row.external_info.as_deref().unwrap().contains("MMBizMenu"));
     let conn = open_write(&location, "contact/contact.db", &keys, false).unwrap();
-    let saved_extra: Vec<u8> = conn
+    let (saved_extra, quan_pin, pin_yin_initial): (Vec<u8>, String, String) = conn
         .query_row(
-            "SELECT extra_buffer FROM contact WHERE username='gh_sub_1'",
+            "SELECT extra_buffer, quan_pin, pin_yin_initial FROM contact WHERE username='gh_sub_1'",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .unwrap();
+    assert_eq!(quan_pin, "");
+    assert_eq!(pin_yin_initial, "");
     assert!(proto_chunks(&saved_extra)
         .unwrap()
         .iter()
@@ -183,9 +185,23 @@ fn preserves_null_and_rejects_corrupt_extra_buffer_or_biz_info_mismatch() {
         [],
     )
     .unwrap();
+    // Service account whose extra_buffer field 13 encodes ServiceType=1 without a biz_info row
+    // preserves ServiceType=1 when refresh creates the missing biz_info row without ServiceType.
+    let service_extra = [0x68u8, 0x01u8]; // field 13 varint = 1
+    conn.execute(
+        "INSERT INTO contact(id,username,local_type,alias,encrypt_username,flag,delete_flag,\
+         verify_flag,remark,remark_quan_pin,remark_pin_yin_initial,nick_name,pin_yin_initial,\
+         quan_pin,big_head_url,small_head_url,head_img_md5,chat_room_notify,is_in_chat_room,\
+         description,extra_buffer,chat_room_type) VALUES \
+         (23,'gh_service_nobiz',1,'snb','',3,0,24,'','','','Service NoBiz','SNB','ServiceNoBiz',\
+          '','','',0,0,'',?1,0)",
+        [&service_extra[..]],
+    )
+    .unwrap();
     drop(conn);
 
-    // Updating nickname only leaves NULL extra_buffer NULL.
+    // Updating nickname only leaves NULL extra_buffer NULL, clears stale pinyin, and creates
+    // biz_info with type 0 when neither reply nor extra_buffer has ServiceType.
     apply_official_account_attributes(
         &location,
         &keys,
@@ -197,15 +213,54 @@ fn preserves_null_and_rejects_corrupt_extra_buffer_or_biz_info_mismatch() {
         &options,
     )
     .unwrap();
+    apply_official_account_attributes(
+        &location,
+        &keys,
+        &OfficialAccountAttributeUpdate {
+            username: "gh_service_nobiz".into(),
+            nickname: Some("Service NoBiz".into()),
+            ..Default::default()
+        },
+        &options,
+    )
+    .unwrap();
     let conn = open_write(&location, "contact/contact.db", &keys, false).unwrap();
-    let extra: Option<Vec<u8>> = conn
+    let (extra, ne_quan, ne_init): (Option<Vec<u8>>, String, String) = conn
         .query_row(
-            "SELECT extra_buffer FROM contact WHERE username='gh_null_extra'",
+            "SELECT extra_buffer, quan_pin, pin_yin_initial FROM contact WHERE username='gh_null_extra'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert!(extra.is_none());
+    assert_eq!(ne_quan, "");
+    assert_eq!(ne_init, "");
+    let ne_biz_type: i64 = conn
+        .query_row(
+            "SELECT type FROM biz_info WHERE id=20 AND username='gh_null_extra'",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert!(extra.is_none());
+    assert_eq!(ne_biz_type, 0);
+    let (snb_quan, snb_init): (String, String) = conn
+        .query_row(
+            "SELECT quan_pin, pin_yin_initial FROM contact WHERE username='gh_service_nobiz'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    // Unchanged nickname preserves existing pinyin.
+    assert_eq!(snb_quan, "ServiceNoBiz");
+    assert_eq!(snb_init, "SNB");
+    let snb_biz_type: i64 = conn
+        .query_row(
+            "SELECT type FROM biz_info WHERE id=23 AND username='gh_service_nobiz'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(snb_biz_type, 1);
     drop(conn);
 
     // Writing an extra_buffer field against a corrupt blob fails instead of wiping it.
@@ -324,4 +379,92 @@ fn official_account_messages_queries_only_requested_chats_with_keyset_pagination
         .iter()
         .chain(page2.iter())
         .all(|m| m.peer.as_deref() != Some("room@chatroom")));
+}
+
+#[test]
+fn official_account_messages_tie_breaks_equal_timestamps_across_tables_and_shards() {
+    let (_dir, location, keys, options) = fixture();
+    let tied_ts = 1_700_000_200;
+    // Equal timestamps within one table (gh_alpha x2 in biz_message_0.db),
+    // across two tables in the same shard (gh_beta in biz_message_0.db),
+    // and across shards (weixin in message_0.db), bracketed by older and newer rows.
+    for (idx, (chat, sid, ts, body)) in [
+        ("gh_alpha", "201", tied_ts - 10, "<msg>older</msg>"),
+        ("gh_alpha", "202", tied_ts, "<msg>alpha-tie-1</msg>"),
+        ("gh_alpha", "203", tied_ts, "<msg>alpha-tie-2</msg>"),
+        ("gh_beta", "204", tied_ts, "<msg>beta-tie</msg>"),
+        ("weixin", "205", tied_ts, "<msg>weixin-tie</msg>"),
+        ("gh_beta", "206", tied_ts + 10, "<msg>newer</msg>"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut opts = options.clone();
+        opts.durable_intent_id = format!("test-oa-tie-{idx}");
+        let sort = choose_message_sort_sequence(&location, &keys, chat, sid, ts, &opts).unwrap();
+        apply_message_projection(
+            &location,
+            &keys,
+            &MessageProjection {
+                peer: chat.into(),
+                sender: chat.into(),
+                from: chat.into(),
+                to: "self".into(),
+                server_message_id: sid.into(),
+                fields: message_fields(49, ts, sort, body),
+                packed_other_fields: Vec::new(),
+            },
+            &opts,
+        )
+        .unwrap();
+    }
+
+    let r = reader(&location, &keys);
+    let chats = vec![
+        "gh_alpha".to_owned(),
+        "gh_beta".to_owned(),
+        "weixin".to_owned(),
+    ];
+    let all = r
+        .official_account_messages(&chats, Some("self"), Some(49), None, 20)
+        .unwrap();
+    assert_eq!(all.len(), 6);
+    let expected: Vec<_> = all
+        .iter()
+        .map(|m| {
+            (
+                m.create_time,
+                m.id.database.clone(),
+                m.id.table.clone(),
+                m.id.local_id.clone(),
+            )
+        })
+        .collect();
+
+    let mut paged = Vec::new();
+    let mut cursor: Option<OfficialAccountMessageCursor> = None;
+    loop {
+        let page = r
+            .official_account_messages(&chats, Some("self"), Some(49), cursor.as_ref(), 1)
+            .unwrap();
+        if page.is_empty() {
+            break;
+        }
+        assert_eq!(page.len(), 1);
+        let msg = &page[0];
+        paged.push((
+            msg.create_time,
+            msg.id.database.clone(),
+            msg.id.table.clone(),
+            msg.id.local_id.clone(),
+        ));
+        cursor = Some(OfficialAccountMessageCursor {
+            create_time: msg.create_time,
+            database: msg.id.database.clone(),
+            table: msg.id.table.clone(),
+            local_id: msg.id.local_id.parse().unwrap(),
+        });
+        assert!(paged.len() <= 6, "cursor failed to terminate");
+    }
+    assert_eq!(paged, expected);
 }

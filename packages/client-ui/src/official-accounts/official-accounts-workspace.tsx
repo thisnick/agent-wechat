@@ -185,29 +185,40 @@ export function OfficialAccountsWorkspace({
   here,
   view,
   officialAccounts,
+  mobileFeedOpen = false,
+  onCloseMobileFeed,
   onOpenChat,
 }: {
   connection: Connection;
   here: { server: string; account: string };
   view: Extract<ViewRoute, { name: "official-accounts" | "official-account" }>;
   officialAccounts: OfficialAccountsState;
+  mobileFeedOpen?: boolean;
+  onCloseMobileFeed?: () => void;
   onOpenChat: (threadId: string) => void;
 }) {
   const [activeArticle, setActiveArticle] = useState<ActiveArticle | null>(null);
   const selectedId = view.name === "official-account" ? view.officialAccount : null;
   const selected = officialAccounts.selectedAccount;
   const refreshingSelected = selectedId != null && officialAccounts.refreshingAccountId === selectedId;
+  const showBack = Boolean(selectedId) || mobileFeedOpen;
 
   return (
     <main className="workspace oa-workspace">
       <header className="oa-topbar">
         <div className="oa-topbar-left">
-          {selectedId && (
+          {showBack && (
             <button
               type="button"
               className="oa-back-btn"
               aria-label={t("officialAccounts.backToList")}
-              onClick={() => router.push({ name: "official-accounts", ...here })}
+              onClick={() => {
+                if (selectedId) {
+                  router.push({ name: "official-accounts", ...here });
+                } else {
+                  onCloseMobileFeed?.();
+                }
+              }}
             >
               <ArrowLeft size={16} aria-hidden="true" />
             </button>

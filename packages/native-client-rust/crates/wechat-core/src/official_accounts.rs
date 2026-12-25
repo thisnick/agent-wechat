@@ -340,11 +340,10 @@ impl Core {
                     continue;
                 };
                 let message_id = crate::message_id(&msg.id)?;
-                if self
-                    .ensure_message_not_recalled(account, &message_id)
-                    .is_err()
-                {
-                    continue;
+                match self.ensure_message_not_recalled_with_reader(account, &message_id, &reader) {
+                    Ok(()) => {}
+                    Err(err) if codes::MESSAGE_RECALLED.is_in(&err) => continue,
+                    Err(err) => return Err(err),
                 }
                 let Some(app) = crate::quotes::message_app(&msg) else {
                     continue;

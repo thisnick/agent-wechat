@@ -218,6 +218,27 @@ mod tests {
             parsed.link.as_ref().unwrap().card.title.as_deref(),
             Some("Lead Story")
         );
+        let body = parsed.summary.as_ref().expect("summary").fallback_body();
+        assert!(
+            body.contains("Lead Story"),
+            "body missing cover title: {body}"
+        );
+        assert!(
+            body.contains("Lead summary"),
+            "body missing cover digest: {body}"
+        );
+        assert!(
+            body.contains("https://mp.weixin.qq.com/s?__biz=a&mid=1&idx=1&sn=s1"),
+            "body missing cover url: {body}"
+        );
+        assert!(
+            body.contains("http://mp.weixin.qq.com/s?__biz=a&mid=1&idx=2&sn=s2"),
+            "body missing secondary url: {body}"
+        );
+        assert!(
+            body.contains("https://example.com/news"),
+            "body missing external url: {body}"
+        );
         let Some(MessageSummary::OfficialAccountArticles {
             account_name,
             account_id,
@@ -291,6 +312,11 @@ mod tests {
             </mmreader>
         </appmsg></msg>"#;
         let parsed = app_message(xml).expect("parsed template");
+        let body = parsed.summary.as_ref().expect("summary").fallback_body();
+        assert!(
+            body.contains("https://example.com/orders/1"),
+            "template body missing url: {body}"
+        );
         let Some(MessageSummary::TemplateNotification {
             title,
             subtitle,

@@ -68,15 +68,23 @@ export function useOfficialAccounts({
   const accountsRequestRef = useRef(0);
   const fallbackRequestRef = useRef(0);
   const feedRequestRef = useRef(0);
+  const silentFeedRequestRef = useRef(0);
+  const feedPagedRef = useRef(false);
   const loadingMoreRef = useRef(false);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const followedIdsRef = useRef<Set<string>>(new Set());
+  followedIdsRef.current = new Set(accounts.map((item) => item.id));
+  const feedItemsRef = useRef<OfficialAccountFeedItem[]>([]);
+  feedItemsRef.current = feedItems;
 
   const resetAll = useCallback(() => {
     generationRef.current += 1;
     accountsRequestRef.current += 1;
     fallbackRequestRef.current += 1;
     feedRequestRef.current += 1;
+    silentFeedRequestRef.current += 1;
+    feedPagedRef.current = false;
     loadingMoreRef.current = false;
     setAccounts([]);
     setAccountsLoading(false);
@@ -144,15 +152,55 @@ export function useOfficialAccounts({
   );
 
   const fetchFeed = useCallback(
-    async (targetAccount: string, generation: number, targetOfficialAccountId: string | null, silent = false) => {
-      const request = ++feedRequestRef.current;
-      loadingMoreRef.current = false;
-      if (!silent) {
-        setFeedLoading(true);
-        setFeedLoadingMore(false);
-        setFeedError(null);
-        setFeedLoadMoreError(null);
+    async (targetAccount: string, generation: number, targetOfficialAccountId: string | null, options: { silent?: boolean; clearExisting?: boolean } = {}) => {
+      const { silent = false, clearExisting = false } = options;
+      if (silent) {
+        const baseFeedRequest = feedRequestRef.current;
+        const silentRequest = ++silentFeedRequestRef.current;
+        try {
+          const reply = await session.client.officialAccountsFeed(targetAccount, {
+            ...(targetOfficialAccountId ? { accountId: targetOfficialAccountId } : {}),
+            limit: FEED_PAGE_LIMIT,
+          });
+          if (generation !== generationRef.current || baseFeedRequest !== feedRequestRef.current || silentRequest !== silentFeedRequestRef.current) {
+            return;
+          }
+          setFeedItems((current) => {
+            if (!feedPagedRef.current && !loadingMoreRef.current && current.length <= reply.items.length) {
+              return reply.items;
+            }
+            const incomingIds = new Set(reply.items.map((item) => item.messageId));
+            return [...reply.items, ...current.filter((item) => !incomingIds.has(item.messageId))];
+          });
+          if (!feedPagedRef.current && !loadingMoreRef.current) {
+            setFeedNextCursor(reply.nextCursor ?? null);
+          }
+          setFeedError(null);
+          setFeedLoading(false);
+        } catch (err) {
+          if (generation !== generationRef.current || baseFeedRequest !== feedRequestRef.current || silentRequest !== silentFeedRequestRef.current) {
+            return;
+          }
+          if (feedItemsRef.current.length === 0) {
+            setFeedError(readableError(err));
+          }
+          setFeedLoading(false);
+        }
+        return;
       }
+
+      const request = ++feedRequestRef.current;
+      silentFeedRequestRef.current += 1;
+      feedPagedRef.current = false;
+      loadingMoreRef.current = false;
+      setFeedLoadingMore(false);
+      if (clearExisting) {
+        setFeedItems([]);
+        setFeedNextCursor(null);
+      }
+      setFeedLoading(true);
+      setFeedError(null);
+      setFeedLoadMoreError(null);
       try {
         const reply = await session.client.officialAccountsFeed(targetAccount, {
           ...(targetOfficialAccountId ? { accountId: targetOfficialAccountId } : {}),
@@ -183,7 +231,7 @@ export function useOfficialAccounts({
     setRefreshNotice(null);
     setRefreshError(null);
     const generation = generationRef.current;
-    void fetchFeed(account, generation, selectedId);
+    void fetchFeed(account, generation, selectedId, { clearExisting: true });
   }, [active, account, selectedId, fetchFeed]);
 
   const inListSelected = selectedId ? (accounts.find((item) => item.id === selectedId) ?? null) : null;
@@ -220,7 +268,11 @@ export function useOfficialAccounts({
     const offEvent = session.onEvent((event, eventAccount) => {
       if (eventAccount !== account || !active) return;
       if (isEventKind(event, "message.committed")) {
-        void fetchFeed(account, generation, selectedIdRef.current, true);
+        const target = selectedIdRef.current;
+        const threadId = event.data.threadId;
+        const relevant = target ? threadId === target : followedIdsRef.current.has(threadId);
+        if (!relevant) return;
+        void fetchFeed(account, generation, target, { silent: true });
       } else if (isEventKind(event, "contact.updated")) {
         void fetchAccounts(account, generation, true);
       }
@@ -228,7 +280,7 @@ export function useOfficialAccounts({
     const offGap = session.onEventGap((gapAccount) => {
       if (gapAccount !== account || !active) return;
       void fetchAccounts(account, generation, true);
-      void fetchFeed(account, generation, selectedIdRef.current, true);
+      void fetchFeed(account, generation, selectedIdRef.current, { silent: true });
     });
     const offSignOut = session.onSignedOut((signedOutAccount) => {
       if (signedOutAccount === account) resetAll();
@@ -255,6 +307,7 @@ export function useOfficialAccounts({
         cursor,
       });
       if (generation !== generationRef.current || request !== feedRequestRef.current) return;
+      feedPagedRef.current = true;
       setFeedItems((current) => {
         const seen = new Set(current.map((item) => item.messageId));
         return [...current, ...page.items.filter((item) => !seen.has(item.messageId))];

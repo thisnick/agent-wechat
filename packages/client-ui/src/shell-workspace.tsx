@@ -67,6 +67,8 @@ export type ShellWorkspaceProps = {
   setRequestSelection: (selection: RequestSelection | null) => void;
   favorites: FavoritesState;
   officialAccounts: OfficialAccountsState;
+  mobileOfficialFeedOpen: boolean;
+  onCloseMobileOfficialFeed: () => void;
   momentNotices: MomentNoticesHandle;
   momentFeedStatus: MomentFeedStatusHandle;
   momentsFeedReloadToken?: number;
@@ -153,6 +155,8 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     setRequestSelection,
     favorites,
     officialAccounts,
+    mobileOfficialFeedOpen,
+    onCloseMobileOfficialFeed,
     momentNotices,
     momentFeedStatus,
     momentsFeedReloadToken,
@@ -264,6 +268,8 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
         here={here}
         view={view}
         officialAccounts={officialAccounts}
+        mobileFeedOpen={mobileOfficialFeedOpen}
+        onCloseMobileFeed={onCloseMobileOfficialFeed}
         onOpenChat={(threadId) => select(threadId, "push", false)}
       />
     );

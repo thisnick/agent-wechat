@@ -102,9 +102,11 @@ async fn list(
     Query(query): Query<OfficialAccountsQuery>,
 ) -> ApiResult<Json<OfficialAccountList>> {
     c.require(Some(&a), "read")?;
-    let core = app.core.clone();
+    let account = a.clone();
     Ok(Json(
-        work(move || core.official_accounts(&a, &query)).await?,
+        app.core
+            .read(&a, move |core| core.official_accounts(&account, &query))
+            .await?,
     ))
 }
 
@@ -114,8 +116,12 @@ async fn get_one(
     Path((a, id)): Path<(String, String)>,
 ) -> ApiResult<Json<OfficialAccount>> {
     c.require(Some(&a), "read")?;
-    let core = app.core.clone();
-    Ok(Json(work(move || core.official_account(&a, &id)).await?))
+    let account = a.clone();
+    Ok(Json(
+        app.core
+            .read(&a, move |core| core.official_account(&account, &id))
+            .await?,
+    ))
 }
 
 async fn refresh(
@@ -134,9 +140,13 @@ async fn feed(
     Query(query): Query<OfficialAccountFeedQuery>,
 ) -> ApiResult<Json<OfficialAccountFeed>> {
     c.require(Some(&a), "read")?;
-    let core = app.core.clone();
+    let account = a.clone();
     Ok(Json(
-        work(move || core.official_accounts_feed(&a, &query)).await?,
+        app.core
+            .read(&a, move |core| {
+                core.official_accounts_feed(&account, &query)
+            })
+            .await?,
     ))
 }
 

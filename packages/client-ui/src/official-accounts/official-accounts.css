@@ -743,6 +743,11 @@
     padding: 16px 14px 32px;
   }
 
+  .oa-push-head {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
   .oa-article-row {
     flex-direction: column;
     gap: 10px;
