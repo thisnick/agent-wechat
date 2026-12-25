@@ -117,6 +117,14 @@ Over HTTP, `GET /accounts/$ACCOUNT/groups/GROUP_ID/qr-code` returns the image, u
 
 Make a member an administrator, or take the role away. They stay in the group either way. You can also choose whether new members need approval before they join. WeChat normally lets only the group's owner change administrators.
 
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Open the group's **Conversation details** panel. **Owner** and **Admin** labels appear beside those members in the member list, and **Join approval** shows whether new members need approval. If you own the group, toggle **Join approval** or choose **Administrators** to add or remove up to three administrators.
+
+</TabItem>
+<TabItem label="CLI">
+
 ```bash
 wx groups admins add '123456@chatroom' MEMBER_ID
 wx groups admins remove '123456@chatroom' MEMBER_ID
@@ -125,13 +133,27 @@ wx groups join-approval '123456@chatroom' on
 
 `wx groups get` shows the current state in `administratorIds` and `joinApproval`.
 
-After each change, the daemon reads the group from WeChat again and reports success only if the change shows. If WeChat refuses, you get `group_change_rejected`. If the change doesn't show, or its result is unknown, you get `group_change_uncertain`: run the same command again, which sends nothing if the change was made after all.
+</TabItem>
+<TabItem label="HTTP API">
 
-Over HTTP, use `PUT` and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`, and `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval` with `{"required": true}` or `{"required": false}`.
+Use `PUT` and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/administrators/MEMBER_ID`, and `PUT /accounts/$ACCOUNT/groups/GROUP_ID/join-approval` with `{"required": true}` or `{"required": false}`.
+
+</TabItem>
+</Tabs>
+
+After each change, the daemon reads the group from WeChat again and reports success only if the change shows. If WeChat refuses, you get `group_change_rejected`. If the change doesn't show, or its result is unknown, you get `group_change_uncertain`: run the same command again, which sends nothing if the change was made after all.
 
 ### Pinned messages
 
 Pin a message to keep it at the top of a group for every member. WeChat decides who can pin, normally the group's owner and admins. When it refuses, you get `group_pin_rejected`. The list is read live from WeChat each time.
+
+<Tabs syncKey="client">
+<TabItem label="App">
+
+Pinned messages appear in a dismissible bar under the group header and under **Pinned messages** in **Conversation details**; select a pin to jump to its message when it is in the chat. If you are the group owner or an administrator, open a message's **More** menu and choose **Pin in group**, or unpin from **Pinned messages** or the message menu. When the group already has five pins, confirming lets you replace the oldest pin.
+
+</TabItem>
+<TabItem label="CLI">
 
 ```bash
 wx groups pins list '123456@chatroom'
@@ -140,6 +162,14 @@ wx groups pins remove '123456@chatroom' PIN_ID
 ```
 
 Get `MESSAGE_ID` from `wx messages list`, and `PIN_ID` from the `id` in the pin list. Pinning a message that is already pinned returns its pin, so after a lost response, run the same command again. You can pin most messages, including photos, voice messages, files and links.
+
+</TabItem>
+<TabItem label="HTTP API">
+
+Use `GET` and `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins` with `{"messageId": ..., "replaceEarliest": true}` (`replaceEarliest` is optional), and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`.
+
+</TabItem>
+</Tabs>
 
 Each pin carries a short text: an emoji for the message's type, followed by its own text, such as `📎 trip.pdf` or `🎤 3"`. This is what the API and CLI show, and what is sent to WeChat for the group. A member's WeChat app can show its own label instead, such as `[文件] trip.pdf`. A text message, a quote, a Group Note entry and a group announcement have just their text. The emoji are 📷 photo, 🎬 video, 😀 sticker, 🎤 voice, 📍 location, 📞 voice call, 📹 video call, 📇 account card, 🎵 music, 🔗 link, 📎 file, 💬 chat history, 📝 note, 📱 mini program, 📺 Channels post and 🔴 Channels live.
 
@@ -152,8 +182,6 @@ These are refused with `group_pin_unsupported_message` or `message_recalled`:
 A group holds five pins. A sixth is refused with `group_pin_limit_reached`, which names the earliest pin. To replace that one, add `--replace-earliest`.
 
 When someone pins or unpins a message, the group's history shows a notice. It doesn't count as unread.
-
-Over HTTP, use `GET` and `POST /accounts/$ACCOUNT/groups/GROUP_ID/pins` with `{"messageId": ..., "replaceEarliest": true}` (`replaceEarliest` is optional), and `DELETE /accounts/$ACCOUNT/groups/GROUP_ID/pins/PIN_ID`.
 
 ### Notifications
 

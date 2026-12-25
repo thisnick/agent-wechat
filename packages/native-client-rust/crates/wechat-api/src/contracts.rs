@@ -77,6 +77,12 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub summary: Option<wechat_core::MessageSummary>,
+    /// Read-only Mini Program card (`49/33` and `49/36`) page link metadata. Populated only on
+    /// single-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists,
+    /// search, exports, events, quoted/combined cards, and other messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mini_program: Option<wechat_core::MiniProgramCard>,
     /// Target chat and message for a due message reminder delivered on the reminders or service
     /// notifications chat. Omitted for other messages and when recalled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -985,6 +991,7 @@ pub fn typescript() -> String {
         wechat_core::OfficialAccountArticleItem::decl(),
         wechat_core::TemplateNotificationField::decl(),
         wechat_core::MessageSummary::decl(),
+        wechat_core::MiniProgramCard::decl(),
         wechat_core::DueMessageReminder::decl(),
         NativeRecallInfo::decl(),
         NativeMediaGroup::decl(),

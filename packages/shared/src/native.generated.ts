@@ -2610,6 +2610,26 @@ fields?: Array<TemplateNotificationField>,
  * Destination `http` or `https` URL when carried on the card.
  */
 url?: string, };
+export type MiniProgramCard = {
+/**
+ * Mini Program AppID from `<weappinfo><appid>`. Omitted when absent or invalid.
+ */
+appId?: string,
+/**
+ * Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Omitted when
+ * absent or invalid.
+ */
+appUsername?: string,
+/**
+ * Mini Program page path including its query string as stored in
+ * `<weappinfo><pagepath>`. Omitted when absent, invalid, or over 8,192 bytes.
+ */
+pagePath?: string,
+/**
+ * Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token
+ * is never returned.
+ */
+hasShareToken: boolean, };
 export type DueMessageReminder = {
 /**
  * ID of the chat the reminded message belongs to.
@@ -2718,6 +2738,12 @@ location?: LocationCard,
  * for other messages.
  */
 summary?: MessageSummary,
+/**
+ * Read-only Mini Program card (`49/33` and `49/36`) page link metadata. Populated only on
+ * single-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists,
+ * search, exports, events, quoted/combined cards, and other messages.
+ */
+miniProgram?: MiniProgramCard,
 /**
  * Target chat and message for a due message reminder delivered on the reminders or service
  * notifications chat. Omitted for other messages and when recalled.

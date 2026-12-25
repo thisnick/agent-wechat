@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "6949d347b3e3"
+sourceHash: "65565c66e744"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -327,7 +327,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </TabItem>
 </Tabs>
 
-文本、图片、视频、文件、表情、位置、链接、引用回复、聊天记录、视频号卡片和联系人名片都可以逐条转发。语音留言、通话记录、付款、系统通知、企业微信名片和已撤回的消息无法转发。联系人名片只能逐条转发，不能合并转发。
+文本、图片、视频、文件、表情、位置、链接、引用回复、聊天记录、视频号卡片和联系人名片都可以逐条转发。语音留言、通话记录、付款、系统通知、企业微信名片和已撤回的消息无法转发。联系人名片只能逐条转发，不能合并转发。逐条转发照片时，如果源消息有原图，会自动保留原图；只有标准图可用时，则以标准画质转发。
 
 ## 收款或退还转账 \{#accept-or-send-back-a-transfer}
 

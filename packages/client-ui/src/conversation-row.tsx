@@ -8,6 +8,7 @@ import { Spinner } from "./primitives/spinner.tsx";
 import { FoldFeedback } from "./thread-folding.tsx";
 import { PinFeedback } from "./thread-pinning.tsx";
 import { threadBadgeCount, threadPreview } from "./thread-preview.ts";
+import { UnreadFeedback } from "./thread-unread.tsx";
 import { Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 
@@ -38,9 +39,13 @@ export function ConversationRow({
   const mute = useSyncExternalStore(muteModel.subscribe, muteModel.snapshot);
   const foldModel = connection.threadFolding(account, thread.id);
   const fold = useSyncExternalStore(foldModel.subscribe, foldModel.snapshot);
+  const unreadModel = connection.threadUnread(account, thread.id);
+  const unreadState = useSyncExternalStore(unreadModel.subscribe, unreadModel.snapshot);
   const [open, setOpen] = useState(false);
+  const [contextPoint, setContextPoint] = useState<{ x: number; y: number } | null>(null);
   const [info, setInfo] = useState(false);
   const frame = useRef<HTMLDivElement>(null);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -75,10 +80,19 @@ export function ConversationRow({
   });
   const close = (restore = false) => {
     setOpen(false);
-    if (restore) (trigger.current?.disabled ? frame.current?.querySelector<HTMLButtonElement>(".chat-row") : trigger.current)?.focus({ preventScroll: true });
+    setContextPoint(null);
+    if (restore) {
+      const target =
+        moreTrigger.current && !moreTrigger.current.disabled
+          ? moreTrigger.current
+          : trigger.current && !trigger.current.disabled
+            ? trigger.current
+            : frame.current?.querySelector<HTMLButtonElement>(".chat-row");
+      target?.focus({ preventScroll: true });
+    }
   };
   useDismissableLayer(open, {
-    isInside: (target) => Boolean(menu.current?.contains(target) || trigger.current?.contains(target)),
+    isInside: (target) => Boolean(menu.current?.contains(target) || moreTrigger.current?.contains(target) || trigger.current?.contains(target)),
     onDismiss: () => close(false),
     onEscapeDismiss: () => close(true),
   });
@@ -129,7 +143,7 @@ export function ConversationRow({
       window.removeEventListener("resize", dismiss);
     };
   }, [info]);
-  const anchor = trigger.current?.getBoundingClientRect();
+  const anchor = (moreTrigger.current ?? trigger.current)?.getBoundingClientRect();
   const displayedPin = pin.preview ?? pin.pinned;
   const label = displayedPin ? t("conversationRow.unpinChat") : t("conversationRow.pinChat");
   const muteLabel = mute.muted ? t("conversationRow.unmuteNotifications") : t("conversationRow.muteNotifications");
@@ -144,7 +158,7 @@ export function ConversationRow({
       {divider && <div className="pinned-divider" aria-hidden="true" />}
       <div
         ref={frame}
-        className={`chat-row-frame ${showUnfoldAction ? "has-three-actions" : ""}`}
+        className={`chat-row-frame ${showUnfoldAction ? "has-four-actions" : "has-three-actions"}`}
         data-menu-open={open}
         onPointerEnter={(event) => {
           if (event.pointerType === "mouse") showInfo();
@@ -157,6 +171,7 @@ export function ConversationRow({
         onContextMenu={(event) => {
           event.preventDefault();
           hideInfo();
+          setContextPoint({ x: event.clientX, y: event.clientY });
           setOpen(true);
         }}
         onKeyDown={(event) => {
@@ -167,6 +182,7 @@ export function ConversationRow({
           if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
             event.preventDefault();
             hideInfo();
+            setContextPoint(null);
             setOpen(true);
           }
         }}
@@ -210,6 +226,24 @@ export function ConversationRow({
           {thread.muted === true && <Icon name="bell-off" />}
         </span>
         <div className="thread-row-actions">
+          <button
+            ref={moreTrigger}
+            type="button"
+            className="thread-row-more icon-btn"
+            aria-label={t("conversationRow.moreActions")}
+            title={t("conversationRow.moreActions")}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={open ? menuId : undefined}
+            onClick={(event) => {
+              event.stopPropagation();
+              hideInfo();
+              setContextPoint(null);
+              setOpen((was) => !was);
+            }}
+          >
+            {unreadState.busy ? <Spinner size="xs" className="pin-spinner" /> : <Icon name="more" />}
+          </button>
           {showUnfoldAction && (
             <button
               type="button"
@@ -268,6 +302,7 @@ export function ConversationRow({
       <PinFeedback model={model} />
       <PinFeedback model={muteModel} kind="notification" />
       <FoldFeedback model={foldModel} />
+      <UnreadFeedback model={unreadModel} />
       {info && !open && (
         <ThreadInfoCard
           card={card}
@@ -286,7 +321,10 @@ export function ConversationRow({
           menuId={menuId}
           name={name}
           anchor={anchor}
+          contextPoint={contextPoint}
           isGroup={thread.id.endsWith("@chatroom")}
+          unread={unreadState}
+          unreadModel={unreadModel}
           pin={pin}
           pinModel={model}
           pinLabel={label}

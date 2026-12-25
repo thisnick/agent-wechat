@@ -29,7 +29,7 @@ async function openMessageSelection(page, messageId) {
   const more = msg.locator('summary[aria-label="More message actions"]');
   await more.focus();
   await more.click();
-  await msg.getByRole("button", { name: "Select messages" }).click();
+  await msg.getByRole("menuitem", { name: "Select messages" }).click();
 }
 
 export const downloadScenes = [

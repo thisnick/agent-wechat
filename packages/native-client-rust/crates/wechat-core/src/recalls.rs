@@ -920,7 +920,7 @@ impl Core {
         quoted_status: Option<bool>,
         payments: Option<&crate::payments::PaymentStatuses>,
         marker_absent: bool,
-        include_card_recipient_ref: bool,
+        single_message_read: bool,
     ) -> Result<Value> {
         let recalled = if marker_absent {
             None
@@ -959,13 +959,20 @@ impl Core {
         } else {
             None
         };
-        let enrich = (recalled.is_none() && crate::message_enrichment::needs_enrichment(&msg))
-            .then(|| msg.clone());
+        let enrich = (recalled.is_none()
+            && crate::message_enrichment::needs_enrichment(&msg, single_message_read))
+        .then(|| msg.clone());
         let mut value = crate::profile::normalized_message(account, msg, own, reader.generation())?;
         if let Some(original) = enrich {
             crate::payments::add_saved_status(reader, payments, &original, &mut value);
-            let card_ref = include_card_recipient_ref;
-            self.enrich_normalized(account, reader, &original, own, card_ref, &mut value);
+            self.enrich_normalized(
+                account,
+                reader,
+                &original,
+                own,
+                single_message_read,
+                &mut value,
+            );
         }
         if let Some(marker) = recalled {
             value["threadId"] = json!(marker.thread_id);
@@ -987,6 +994,7 @@ impl Core {
             if let Some(object) = value.as_object_mut() {
                 object.remove("location");
                 object.remove("summary");
+                object.remove("miniProgram");
                 object.remove("reminder");
                 object.remove("chatHistory");
                 for field in crate::runtime::message_results::RESULT_FIELDS {
