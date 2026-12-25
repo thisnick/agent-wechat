@@ -92,13 +92,13 @@ export async function consultCallSession(params: CallConsultation): Promise<{ te
   let completed = false;
   let startChecked = false;
   const handleRunStart = () => {
-    if (startChecked) return;
     try {
       params.assertCurrent();
     } catch (error) {
       authority.abort(error);
       throw error;
     }
+    if (startChecked) return;
     startChecked = true;
     params.onRunStarted();
   };

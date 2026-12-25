@@ -806,7 +806,54 @@ test("consultCallSession falls back to onAgentRunStart on OpenClaw 2026.10.9 and
     await session.close();
   }
 
-  // 3. Modern host (2026.10.10+ / 2026.12.20): does not pass onAgentRunStart, and fails closed if onPreparedAgentRunStart never fires.
+  // 3. Repeated run-start hook calls recheck authority every time (e.g. 2026.10.9 early lifecycle call then actual run, or fallback),
+  //    while invoking onRunStarted at most once.
+  {
+    let ownerActive = true;
+    let runStartedCalls = 0;
+    let secondCallExecuted = false;
+    let capturedAbort: AbortSignal | undefined;
+    const repeatedReply = {
+      finalizeInboundContext: (ctx: unknown) => ctx,
+      dispatchReplyWithBufferedBlockDispatcher: async (params: LegacyDispatchParams) => {
+        capturedAbort = params.replyOptions.abortSignal;
+        assert.equal(typeof params.replyOptions.onAgentRunStart, "function");
+        params.replyOptions.onAgentRunStart?.(params.replyOptions.runId);
+        // Valid second call must not double-notify onRunStarted.
+        params.replyOptions.onAgentRunStart?.(params.replyOptions.runId);
+        assert.equal(runStartedCalls, 1);
+        // Revoke owner before a subsequent run-start call; it must throw and abort authority.
+        ownerActive = false;
+        params.replyOptions.onAgentRunStart?.(params.replyOptions.runId);
+        secondCallExecuted = true;
+      },
+    };
+    await assert.rejects(
+      consultCallSession({
+        cfg: {} as OpenClawConfig,
+        reply: repeatedReply as unknown as PluginRuntime["channel"]["reply"],
+        runtime: { version: "2026.10.9" } as unknown as PluginRuntime,
+        sessionKey: "agent:agent:wechat-call:owner",
+        senderId: "owner",
+        accountId: "default",
+        question: "Run privileged action",
+        instructions: "Test instructions",
+        signal: new AbortController().signal,
+        assertCurrent: () => {
+          if (!ownerActive) throw Error("Calling consultation authority changed");
+        },
+        onRunStarted: () => {
+          runStartedCalls++;
+        },
+      }),
+      /Calling consultation authority changed/,
+    );
+    assert.equal(runStartedCalls, 1);
+    assert.equal(secondCallExecuted, false);
+    assert.equal(capturedAbort?.aborted, true);
+  }
+
+  // 4. Modern host (2026.10.10+ / 2026.12.20): does not pass onAgentRunStart, and fails closed if onPreparedAgentRunStart never fires.
   {
     let capturedAbort: AbortSignal | undefined;
     const silentReply = {
