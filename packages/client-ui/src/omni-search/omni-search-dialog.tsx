@@ -1,0 +1,382 @@
+import { Command } from "cmdk";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { NativeContactRequest, NativeContactSearch, OfficialAccountSearchResult } from "@agent-wechat/shared";
+import { webAddress } from "../article-markdown.ts";
+import type { Connection } from "../connection.ts";
+import { requestLabel, type RequestSelection } from "../contact-requests.tsx";
+import { compareContactLabels, mergeOmniHits } from "../contact-sort.ts";
+import { t } from "../i18n.ts";
+import { HorizontalScroller } from "../primitives/horizontal-scroller.tsx";
+import { CloseButton } from "../primitives/icon-button.tsx";
+import { Spinner } from "../primitives/spinner.tsx";
+import { router } from "../router.ts";
+import { Icon } from "../ui.tsx";
+import { OmniLocalSections } from "./omni-local-sections.tsx";
+import {
+  classifyWechatLookupTargets,
+  LOCAL_SECTION_ORDER,
+  normalizeOmniScope,
+  OmniWechatCache,
+  SCROLLABLE_OMNI_SCOPES,
+  SECTION_SOURCES,
+  type LocalHit,
+  type LocalSectionKind,
+  type OmniArticleSelection,
+  type OmniScope,
+} from "./omni-search-types.ts";
+import { OmniWechatSection } from "./omni-wechat-section.tsx";
+import { useOmniLocalSearch } from "./use-omni-local-search.ts";
+import { useOmniWechatLookup } from "./use-omni-wechat-lookup.ts";
+import "./omni-search.css";
+
+function scopeLabel(scope: OmniScope): string {
+  switch (scope) {
+    case "all":
+      return t("contactsUi.all");
+    case "contacts":
+      return t("contactsUi.friends");
+    case "groups":
+      return t("contactsUi.groups");
+    case "messages":
+      return t("contactsUi.messages");
+    case "favorites":
+      return t("favorites.title");
+    case "moments":
+      return t("moments.title");
+    case "officialAccounts":
+      return t("omniSearch.scopeOfficialAccounts");
+    case "articles":
+      return t("omniSearch.scopeArticles");
+    case "otherPeople":
+      return t("contactsUi.otherPeople");
+  }
+}
+
+const scopeScrollStep = (viewportWidth: number) => Math.max(120, viewportWidth * 0.75);
+
+export function OmniSearchDialog({
+  connection,
+  account,
+  here,
+  initialScope,
+  requests,
+  suspended,
+  wechatCache,
+  close,
+  open,
+  review,
+  openArticle,
+  previewOfficialAccount,
+}: {
+  connection: Connection;
+  account: string;
+  here: { server: string; account: string };
+  initialScope: string;
+  requests: NativeContactRequest[];
+  suspended: boolean;
+  wechatCache: OmniWechatCache;
+  close: () => void;
+  open: (thread: string, message?: string) => void;
+  review: (selection: RequestSelection) => void;
+  openArticle: (selection: OmniArticleSelection) => void;
+  previewOfficialAccount: (result: OfficialAccountSearchResult) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState<OmniScope>(() => normalizeOmniScope(initialScope));
+  const [composing, setComposing] = useState(false);
+  const [requestLimits, setRequestLimits] = useState({ contacts: 15, otherPeople: 15 });
+  const prevRequestsRef = useRef(requests);
+
+  const trimmed = query.trim();
+
+  useEffect(() => {
+    setRequestLimits({ contacts: 15, otherPeople: 15 });
+  }, [account, query, scope]);
+
+  const local = useOmniLocalSearch({ connection, account, query, scope, composing });
+  const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache });
+  const { invalidateAccountCache, cancel: cancelWechatLookup } = wechat;
+  const personFound = wechat.entries.person.status === "found";
+
+  // If contact requests changed (for example after sending or accepting a request in
+  // ContactDetailDialog), invalidate cached person lookups so stale Add contact buttons clear.
+  useEffect(() => {
+    if (prevRequestsRef.current !== requests) {
+      prevRequestsRef.current = requests;
+      invalidateAccountCache();
+      if (personFound) {
+        cancelWechatLookup("person");
+      }
+    }
+  }, [requests, invalidateAccountCache, cancelWechatLookup, personFound]);
+
+  const filteredRequests = useMemo(() => {
+    const folded = trimmed.toLowerCase();
+    return requests.filter(
+      (request) =>
+        (scope === "all" || (scope === "contacts" && request.isContact) || (scope === "otherPeople" && !request.isContact)) &&
+        (!folded || `${request.displayName} ${request.peerId} ${request.history.map((entry) => entry.message).join(" ")}`.toLowerCase().includes(folded)),
+    );
+  }, [requests, scope, trimmed]);
+
+  const requestKind = (request: NativeContactRequest): "contacts" | "otherPeople" => (request.isContact ? "contacts" : "otherPeople");
+
+  const visibleRequests = useMemo(
+    () =>
+      (["contacts", "otherPeople"] as const).flatMap((kind) =>
+        filteredRequests.filter((request) => requestKind(request) === kind).slice(0, requestLimits[kind]),
+      ),
+    [filteredRequests, requestLimits],
+  );
+
+  const merged = useMemo(
+    () =>
+      mergeOmniHits(
+        local.hits,
+        visibleRequests,
+        (request): LocalHit => ({
+          id: request.peerId,
+          name: request.displayName,
+          subtitle: requestLabel(request),
+          kind: requestKind(request),
+          request,
+        }),
+      ),
+    [local.hits, visibleRequests],
+  );
+
+  const wechatTargets = useMemo(() => (composing ? [] : classifyWechatLookupTargets(query, scope)), [composing, query, scope]);
+
+  function sectionHits(kind: LocalSectionKind): LocalHit[] {
+    const items = merged.filter((hit) => hit.kind === kind);
+    return kind === "otherPeople" ? [...items].sort((a, b) => compareContactLabels(a.name, b.name, a.id, b.id)) : items;
+  }
+
+  function sectionHasMore(kind: LocalSectionKind): boolean {
+    return (
+      SECTION_SOURCES[kind].some((source) => Boolean(local.pages[source]?.nextCursor || local.pages[source]?.error)) ||
+      ((kind === "contacts" || kind === "otherPeople") &&
+        filteredRequests.filter((request) => requestKind(request) === kind).length > requestLimits[kind])
+    );
+  }
+
+  function sectionLoading(kind: LocalSectionKind): boolean {
+    return SECTION_SOURCES[kind].some((source) => Boolean(local.pages[source]?.loading));
+  }
+
+  function sectionNeedsScanOlder(kind: LocalSectionKind): boolean {
+    return SECTION_SOURCES[kind].some((source) => local.pages[source]?.scanComplete === false && Boolean(local.pages[source]?.nextCursor));
+  }
+
+  function loadMoreSection(kind: LocalSectionKind) {
+    for (const source of SECTION_SOURCES[kind]) {
+      if (local.pages[source]?.nextCursor || local.pages[source]?.error) {
+        local.readMore(source);
+      }
+    }
+    if (kind === "contacts" || kind === "otherPeople") {
+      setRequestLimits((current) => ({ ...current, [kind]: current[kind] + 15 }));
+    }
+  }
+
+  const openContactDetails = (hit: LocalHit) => {
+    if (hit.request) review({ request: hit.request });
+    else review({ contact: { id: hit.id, displayName: hit.name } });
+  };
+
+  const activateLocalHit = (hit: LocalHit) => {
+    if (hit.request && !hit.request.isContact) {
+      review({ request: hit.request });
+      return;
+    }
+    if (hit.kind === "otherPeople") {
+      openContactDetails(hit);
+      return;
+    }
+    if (hit.kind === "favorites" && hit.favorite) {
+      close();
+      router.push({ name: "favorite", ...here, favorite: String(hit.favorite.id) });
+      return;
+    }
+    if (hit.kind === "moments" && hit.moment) {
+      close();
+      router.push({ name: "moment-detail", ...here, postId: hit.moment.id });
+      return;
+    }
+    if (hit.kind === "officialAccounts") {
+      close();
+      router.push({ name: "official-account", ...here, officialAccount: hit.id });
+      return;
+    }
+    if (hit.kind === "articles" && hit.article) {
+      const selected = hit.article;
+      close();
+      if (selected.item.articleReadable) {
+        openArticle(selected);
+      } else {
+        const safeUrl = selected.item.url ? webAddress(selected.item.url) : null;
+        if (safeUrl) {
+          window.open(safeUrl, "_blank", "noopener,noreferrer");
+        } else {
+          open(selected.accountId, selected.messageId);
+        }
+      }
+      return;
+    }
+    close();
+    open(hit.thread ?? hit.id, hit.kind === "messages" ? hit.id : undefined);
+  };
+
+  const selectWechatPerson = (result: NativeContactSearch) => {
+    if (result.contactId) {
+      close();
+      open(result.contactId);
+    } else if (result.request) {
+      review({ request: result.request });
+    } else {
+      review({ discovery: result });
+    }
+  };
+
+  const selectWechatOfficialAccount = (result: OfficialAccountSearchResult) => {
+    if (result.followed && result.existingAccountId) {
+      close();
+      router.push({ name: "official-account", ...here, officialAccount: result.existingAccountId });
+      return;
+    }
+    close();
+    previewOfficialAccount(result);
+  };
+
+  const visibleSections = LOCAL_SECTION_ORDER.filter((kind) => {
+    if (scope !== "all" && scope !== kind) return false;
+    return sectionHits(kind).length > 0 || sectionLoading(kind) || sectionHasMore(kind);
+  });
+
+  const hasAnyError = Object.values(local.pages).some((page) => Boolean(page?.error));
+  const needsQueryForScope = !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments");
+  const showLocalEmptyAboveWechat = !merged.length && !local.anyLoading && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
+  const showFullEmpty = !merged.length && !local.anyLoading && !hasAnyError && wechatTargets.length === 0;
+
+  return (
+    <Command.Dialog
+      open={!suspended}
+      onOpenChange={(value) => {
+        if (!value) close();
+      }}
+      label={t("contactsUi.searchEverything")}
+      contentClassName="omni-search"
+      overlayClassName="omni-overlay"
+      shouldFilter={false}
+    >
+      <div className="omni-input">
+        <Icon name="search" />
+        <Command.Input
+          aria-label={t("contactsUi.searchEverything")}
+          placeholder={t("contactsUi.searchPlaceholder")}
+          value={query}
+          onValueChange={setQuery}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && (composing || event.nativeEvent.isComposing || event.keyCode === 229)) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+        />
+        {local.anyLoading && <Spinner size="xs" />}
+        {query.length > 0 && (
+          <CloseButton size="xs" shape="circle" label={t("omniSearch.clearQuery")} title={false} onClick={() => setQuery("")} />
+        )}
+        <button type="button" className="omni-esc-btn" onClick={close} aria-label={t("contactsUi.close")}>
+          Esc
+        </button>
+      </div>
+
+      <div className="omni-scopes-bar" role="toolbar" aria-label={t("omniSearch.filterScope")}>
+        <button type="button" className="omni-scope-pill" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
+          {scopeLabel("all")}
+        </button>
+        <HorizontalScroller
+          className="filter-track"
+          scrollLeftLabel={t("omniSearch.scrollScopesLeft")}
+          scrollRightLabel={t("omniSearch.scrollScopesRight")}
+          scrollStep={scopeScrollStep}
+        >
+          {SCROLLABLE_OMNI_SCOPES.map((item) => (
+            <button key={item} type="button" className="omni-scope-pill" aria-pressed={scope === item} onClick={() => setScope(item)}>
+              {scopeLabel(item)}
+            </button>
+          ))}
+        </HorizontalScroller>
+      </div>
+
+      <Command.List aria-busy={local.anyLoading || undefined}>
+        <OmniLocalSections
+          connection={connection}
+          account={account}
+          here={here}
+          scope={scope}
+          trimmed={trimmed}
+          visibleSections={visibleSections}
+          scopeLabel={scopeLabel}
+          sectionHits={sectionHits}
+          sectionHasMore={sectionHasMore}
+          sectionLoading={sectionLoading}
+          sectionNeedsScanOlder={sectionNeedsScanOlder}
+          pages={local.pages}
+          favoritesCoverage={local.favoritesCoverage}
+          momentsCoverage={local.momentsCoverage}
+          onSelectScope={setScope}
+          onActivateHit={activateLocalHit}
+          onDetailsHit={openContactDetails}
+          onOpenChat={(id) => {
+            close();
+            open(id);
+          }}
+          onOpenOfficialAccount={(id) => {
+            close();
+            router.push({ name: "official-account", ...here, officialAccount: id });
+          }}
+          onLoadMoreSection={loadMoreSection}
+          onRetrySource={local.readMore}
+          onClose={close}
+        />
+
+        {showLocalEmptyAboveWechat && <div className="omni-local-empty">{t("omniSearch.noSavedMatches")}</div>}
+
+        <OmniWechatSection
+          query={trimmed}
+          targets={wechatTargets}
+          entries={wechat.entries}
+          cooldownRemaining={wechat.cooldownRemaining}
+          onLookup={wechat.lookup}
+          onCancel={wechat.cancel}
+          onSelectPerson={selectWechatPerson}
+          onSelectOfficialAccount={selectWechatOfficialAccount}
+        />
+
+        {showFullEmpty && (
+          <Command.Empty>
+            {needsQueryForScope ? t("omniSearch.typeToSearchScope", { scope: scopeLabel(scope) }) : t("main.noMatches")}
+          </Command.Empty>
+        )}
+      </Command.List>
+
+      <div className="omni-foot" aria-hidden="true">
+        <span className="omni-foot-keys">
+          <span>
+            <kbd>↑↓</kbd> {t("omniSearch.keyNavigate")}
+          </span>
+          <span>
+            <kbd>↵</kbd> {t("omniSearch.keyOpen")}
+          </span>
+          <span>
+            <kbd>Esc</kbd> {t("contactsUi.close")}
+          </span>
+        </span>
+      </div>
+    </Command.Dialog>
+  );
+}

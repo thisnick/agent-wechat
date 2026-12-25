@@ -1,7 +1,7 @@
 import { contactSelectionKey, useContactRequests, type ContactCardTarget, type RequestSelection } from "./contact-requests.tsx";
 import { ContactDetailDialog } from "./contact-detail-dialog.tsx";
 import { useContactLabels } from "./contact-labels-queries.ts";
-import { OmniSearch } from "./omni-search.tsx";
+import { OmniSearchHost } from "./omni-search.tsx";
 import "./contact-requests.css";
 import "./contact-details.css";
 import "./contact-labels.css";
@@ -1260,14 +1260,16 @@ function Chats({
           onCloseInvite={closeCallInvite}
         />
       )}
-      {omniScope !== null && (
-        <OmniSearch
+      {state.account && (
+        <OmniSearchHost
           key={state.account}
           connection={connection}
-          account={state.account!}
-          initialScope={omniScope}
+          account={state.account}
+          here={here}
+          scope={omniScope}
           suspended={requestSelection !== null}
           requests={requests.items}
+          onFollowOfficialAccount={officialAccounts.followAccount}
           close={() => setOmniScope(null)}
           review={setRequestSelection}
           open={(thread, message) => {

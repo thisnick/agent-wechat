@@ -43,6 +43,7 @@ import { partialQuoteScenes } from "./partial-quote-scenes.mjs";
 import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
 import { officialAccountsScenes } from "./official-accounts-scenes.mjs";
+import { omniSearchScenes } from "./omni-search-scenes.mjs";
 import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { sendRetryScenes } from "./send-retry-scenes.mjs";
@@ -1438,6 +1439,7 @@ export const scenes = [
   ...articleScenes,
   ...momentsScenes,
   ...officialAccountsScenes,
+  ...omniSearchScenes,
   ...patScenes,
   ...contactDetailsScenes,
   ...favoritesScenes,
