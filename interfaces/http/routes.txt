@@ -76,6 +76,9 @@ request FavoriteTagsUpdate.removeTags[] | integer | A tag named in a change: a s
 request FavoriteTagsUpdate.removeTags[]<variant1> | integer, min 0, format uint32 | The ID of a stored tag, from `GET /favorite-tags`.
 request FavoriteTagsUpdate.removeTags[]<variant2> | string | A tag name, matched exactly. Adding a name no stored tag has creates a tag; it may have at most 28 characters.
 request FavoriteTagsUpdate.starred | boolean, nullable, default null | True to star the favorite, false to take its star away.
+request FollowOfficialAccountRequest | object, rejects unknown fields | Request body for following an Official Account by direct ID (`gh_…`) or search `targetRef`.
+request FollowOfficialAccountRequest.id | string, nullable | Direct Official Account username (for example `gh_…`). Mutually exclusive with `targetRef`.
+request FollowOfficialAccountRequest.targetRef | string, nullable | Opaque `targetRef` returned by `POST /official-accounts/search`. Mutually exclusive with `id`.
 request ForwardKeyQuery | object, rejects unknown fields | Query parameters for looking up a message-forward operation by its idempotency key.
 request ForwardKeyQuery.key | string, required | The `Idempotency-Key` originally supplied when creating the forward operation, up to 200 characters.
 request GroupJoinApproval | object, rejects unknown fields | Whether new members of a group need approval from its owner or an administrator.
@@ -401,6 +404,10 @@ request OfficialAccountFeedQuery | object, rejects unknown fields | Query parame
 request OfficialAccountFeedQuery.accountId | string, nullable, default null | Restrict the feed to one Official Account username. Omit for all followed Official Accounts.
 request OfficialAccountFeedQuery.cursor | string, nullable, default null | Opaque pagination cursor from an earlier page's `nextCursor`.
 request OfficialAccountFeedQuery.limit | integer, nullable, min 0, format uint32, default null | Maximum number of pushes to return (1 to 200; default 50).
+request OfficialAccountSearchRequest | object, rejects unknown fields | Request body for searching an Official Account by exact public WeChat ID / alias.
+request OfficialAccountSearchRequest.query | string, required | Exact public WeChat ID / alias of the Official Account to look up.
+request OfficialAccountStarRequest | object, rejects unknown fields | Request body for starring or unstarring a followed Official Account.
+request OfficialAccountStarRequest.starred | boolean, required | True to star the Official Account; false to remove the star.
 request OfficialAccountsQuery | object, rejects unknown fields | Query parameters for listing followed Official Accounts.
 request OfficialAccountsQuery.cursor | string, nullable, default null | Opaque pagination cursor from an earlier page's `nextCursor`.
 request OfficialAccountsQuery.kind | string, nullable, values subscription|service|other, default null | Filter by Official Account kind (`subscription`, `service`, `other`).
@@ -3060,6 +3067,21 @@ response OfficialAccountList.items[].verified | boolean, required | True when We
 response OfficialAccountList.items[].verifyInfo | string, nullable | Verification authority or organization description when available.
 response OfficialAccountList.nextCursor | string, nullable | Opaque continuation token for the next page, when more accounts match.
 response OfficialAccountList.total | integer, required, min 0, format uint32 | Total number of followed Official Accounts matching the filter.
+response OfficialAccountSearchResult | object | Public profile and opaque follow handle returned by exact-ID Official Account search.
+response OfficialAccountSearchResult.alias | string, nullable | Public WeChat alias when returned.
+response OfficialAccountSearchResult.displayName | string, required | Display name returned by WeChat (nickname, alias, or query).
+response OfficialAccountSearchResult.existingAccountId | string, nullable | Existing local Official Account username (`gh_…`) when `followed` is true.
+response OfficialAccountSearchResult.expiresAt | integer, required, format int64 | Unix timestamp in seconds when `targetRef` expires.
+response OfficialAccountSearchResult.followed | boolean, required | True when this Official Account already matches a followed account in the profile.
+response OfficialAccountSearchResult.hasMenu | boolean, required | True when the account advertises custom menu buttons.
+response OfficialAccountSearchResult.kind | string, required, values subscription|service|other | Category of the Official Account (`subscription`, `service`, `other`).
+response OfficialAccountSearchResult.menuItemCount | integer, required, min 0, format uint32 | Total count of advertised custom menu buttons.
+response OfficialAccountSearchResult.nickname | string, nullable | Account nickname when returned.
+response OfficialAccountSearchResult.query | string, required | Submitted discovery query.
+response OfficialAccountSearchResult.signature | string, nullable | Account introduction / signature when returned.
+response OfficialAccountSearchResult.targetRef | string, nullable | Account- and session-bound opaque token to pass to `POST /official-accounts` to follow. Omitted if WeChat did not issue a follow ticket.
+response OfficialAccountSearchResult.verified | boolean, required | True when WeChat's Official Account verification bit is set (`verify_flag & 8`).
+response OfficialAccountSearchResult.verifyInfo | string, nullable | Verification authority or organization description when returned.
 response OfficialProfileSelection | object | The account an official profile is attached to.
 response OfficialProfileSelection.accountId | string, required | ID of the account that uses the profile.
 response OfficialProfileSelection.profilePath | string, required | Path of the attached profile on the daemon's host.
@@ -3513,6 +3535,7 @@ route DELETE /v1/accounts/{a}/messages/{id}/translation | scope read, response M
 route DELETE /v1/accounts/{a}/moments/{id} | scope send, response MomentDeletion, sdk response MomentDeletion | Delete this account's own post; deleting it again leaves it deleted.
 route DELETE /v1/accounts/{a}/moments/{id}/comments/{comment} | scope send, response Moment, sdk response Moment | Delete one of this account's comments and return the post. Takes no idempotency key: repeating it leaves the same state.
 route DELETE /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Take this account's like back and return the post. Takes no idempotency key: repeating it leaves the same state.
+route DELETE /v1/accounts/{a}/official-accounts/{id} | scope admin, response NativeOperation, status 202, sdk response NativeOperation | Unfollow a saved Official Account while retaining its local chat history.
 route DELETE /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of DELETE /v1/accounts/{a}/account-operations/{id}. Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment and moment_post need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove account membership and reconcile canonical pack storage asynchronously.
 route DELETE /v1/accounts/{a}/uploads/{id} | scope send, response NativeUploadRelease, sdk response NativeUploadRelease | Delete an upload you have finished with, such as the source of an added sticker. Returns `released: false` when it is already gone; an upload a pending send or preparation needs is kept (409 `upload_in_use`).
@@ -3665,6 +3688,8 @@ route POST /v1/accounts/{a}/moment-notices/read | scope read-state, response Mom
 route POST /v1/accounts/{a}/moments | scope send, idempotency key optional, request MomentPostRequest, response MomentPostJob, status 202, sdk response MomentPostJob | Publish a post as a job; a post whose outcome is unknown is never sent again. The Idempotency-Key is optional: the same key and body return the same job, and each request without one starts a new post.
 route POST /v1/accounts/{a}/moments/read | scope read-state, request MomentFeedReadRequest (optional), response MomentFeedRead, sdk request MomentFeedReadRequest, sdk response MomentFeedRead | Mark the stored Moments feed indicator read locally in the profile. Takes no idempotency key: repeating it leaves the same state.
 route POST /v1/accounts/{a}/moments/{id}/comments | scope send, idempotency key optional, request MomentCommentBody, response MomentCommentOperation, status 202, sdk request MomentCommentBody, sdk response MomentCommentOperation | Comment on a post or reply to one of its comments, once; poll the returned operation. When the outcome is unknown it stops at needs_review and is never sent again. An Idempotency-Key is optional: the same key returns the same operation for 7 days, when the operation and its key are removed. Without a key, or with one reused after that, a repeated request may post the comment twice.
+route POST /v1/accounts/{a}/official-accounts | scope admin, idempotency key required, request FollowOfficialAccountRequest, response NativeOperation, status 202, sdk request FollowOfficialAccountRequest, sdk response NativeOperation | Follow an Official Account using either an opaque search targetRef or a direct Official Account ID.
+route POST /v1/accounts/{a}/official-accounts/search | scope read, request OfficialAccountSearchRequest, response OfficialAccountSearchResult, sdk request OfficialAccountSearchRequest, sdk response OfficialAccountSearchResult | Search for an Official Account by exact public WeChat ID or alias and return a session-bound follow handle.
 route POST /v1/accounts/{a}/official-accounts/{id}/refresh | scope read, response OfficialAccount, sdk response OfficialAccount | Fetch the latest public attributes and menu metadata for one followed Official Account from WeChat and update the saved profile.
 route POST /v1/accounts/{a}/profile/qr-code/reset | scope admin, query OwnQrCodeQuery, response image/* | Revoke the logged-in account's previous personal QR code link and return the newly issued QR code image with updated x-qr-code-url header.
 route POST /v1/accounts/{a}/projection/recover | scope admin, response untyped | Repair the account profile from records the daemon already holds. It never resends messages or starts transfers.
@@ -3687,6 +3712,7 @@ route PUT /v1/accounts/{a}/groups/{id}/announcement | scope admin, idempotency k
 route PUT /v1/accounts/{a}/groups/{id}/join-approval | scope admin, request GroupJoinApproval, response GroupJoinApproval, sdk request GroupJoinApproval, sdk response GroupJoinApproval | Set whether new members of a joined group need approval, and return the setting WeChat then has. Repeating it changes nothing, so no Idempotency-Key is needed; after `group_change_uncertain`, send the request again. The group's `joinApproval` shows the saved setting.
 route PUT /v1/accounts/{a}/groups/{id}/my-name | scope admin, request NativeGroupMyNameRequest, response NativeOperation, status 202, sdk response NativeOperation | Set your own display name in a group. Repeating it sets the same name, so no Idempotency-Key is needed.
 route PUT /v1/accounts/{a}/moments/{id}/like | scope send, response Moment, sdk response Moment | Like a post and return it. Takes no idempotency key: repeating it leaves the same state.
+route PUT /v1/accounts/{a}/official-accounts/{id}/star | scope admin, request OfficialAccountStarRequest, response NativeOperation, status 202, sdk request OfficialAccountStarRequest, sdk response NativeOperation | Star or unstar a followed Official Account.
 route PUT /v1/accounts/{a}/profile/avatar | scope admin, request image/*, response OwnProfileView, sdk response OwnProfileView | Upload a new profile avatar image (JPEG, PNG, WebP or GIF, up to 10 MiB; prepared as metadata-free PNG or JPEG up to 2560px) and return the refreshed personal profile.
 route PUT /v1/accounts/{a}/profile/cover | scope admin, request image/*, query OwnCoverUploadQuery, response OwnProfileView, sdk response OwnProfileView | Upload a new Moments cover photo (JPEG, PNG, WebP or GIF, up to 10 MiB) with optional vertical crop offset and return the refreshed personal profile.
 route PUT /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, request StickerPackMembershipRequest, response MediaJob, status 202, sdk response MediaJob | Establish eligible-free pack membership, independently of content acquisition.

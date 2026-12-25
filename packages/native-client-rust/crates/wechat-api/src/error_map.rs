@@ -175,6 +175,8 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("no_own_profile_change", StatusCode::BAD_REQUEST),
     ("official_account_not_found", StatusCode::NOT_FOUND),
     ("official_account_reply_invalid", StatusCode::BAD_GATEWAY),
+    ("official_account_target_invalid", StatusCode::BAD_REQUEST),
+    ("official_account_target_stale", StatusCode::CONFLICT),
     (
         "official_account_upstream_rejected",
         StatusCode::BAD_GATEWAY,

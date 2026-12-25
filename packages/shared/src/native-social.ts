@@ -1,4 +1,5 @@
 import type {
+  FollowOfficialAccountRequest,
   MessageArticle,
   MessageTranscript,
   MiniProgram,
@@ -32,6 +33,9 @@ import type {
   OfficialAccountFeed,
   OfficialAccountFeedQuery,
   OfficialAccountList,
+  OfficialAccountSearchRequest,
+  OfficialAccountSearchResult,
+  OfficialAccountStarRequest,
   OfficialAccountsQuery,
   RedPacketOpenResult,
   RedPacketQuery,
@@ -222,6 +226,44 @@ export class NativeSocialMethods extends NativeImageMethods {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
     return this.request(`v1/accounts/${id(accountId)}/official-accounts/feed${params.size ? `?${params}` : ""}`, { signal });
+  }
+  /** Look up one Official Account by exact public WeChat ID or alias and return a session-bound follow handle. */
+  searchOfficialAccounts(accountId: string, query: string, signal?: AbortSignal): Promise<OfficialAccountSearchResult> {
+    const body: OfficialAccountSearchRequest = { query };
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/search`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal,
+    });
+  }
+  /**
+   * Follow an Official Account using either an opaque search `targetRef` or a direct Official Account username (`gh_…`).
+   * Requires a stable `idempotencyKey`; poll the returned operation until it completes.
+   */
+  followOfficialAccount(accountId: string, input: FollowOfficialAccountRequest, idempotencyKey: string, signal?: AbortSignal): Promise<NativeOperation> {
+    if (!/^[\x20-\x7e]{1,200}$/.test(idempotencyKey)) throw new Error("Invalid Official Account follow idempotency key");
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(input),
+      signal,
+    });
+  }
+  /** Unfollow a saved Official Account while retaining its local chat history. Poll the returned operation. */
+  unfollowOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}`, {
+      method: "DELETE",
+      signal,
+    });
+  }
+  /** Star or unstar a followed Official Account. Repeating the request leaves the same state. Poll the returned operation. */
+  setOfficialAccountStarred(accountId: string, officialAccountId: string, starred: boolean, signal?: AbortSignal): Promise<NativeOperation> {
+    const body: OfficialAccountStarRequest = { starred };
+    return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/star`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      signal,
+    });
   }
   /**
    * Read the Official Account article a saved link favorite points to, as Markdown and optional

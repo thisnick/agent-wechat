@@ -381,6 +381,8 @@ codes! {
     NOT_FOUND = "not_found",
     OFFICIAL_ACCOUNT_NOT_FOUND = "official_account_not_found",
     OFFICIAL_ACCOUNT_REPLY_INVALID = "official_account_reply_invalid",
+    OFFICIAL_ACCOUNT_TARGET_INVALID = "official_account_target_invalid",
+    OFFICIAL_ACCOUNT_TARGET_STALE = "official_account_target_stale",
     OFFICIAL_ACCOUNT_UPSTREAM_REJECTED = "official_account_upstream_rejected",
     OFFICIAL_PROFILE_AMBIGUOUS = "official_profile_ambiguous",
     OFFICIAL_PROFILE_IN_USE = "official_profile_in_use",

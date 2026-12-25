@@ -363,14 +363,14 @@ pub(crate) fn parse_menu_items(external_info: Option<&str>) -> Vec<OfficialAccou
         .collect()
 }
 
-fn count_menu_items(items: &[OfficialAccountMenuItem]) -> u32 {
+pub(crate) fn count_menu_items(items: &[OfficialAccountMenuItem]) -> u32 {
     items
         .iter()
         .map(|item| 1 + u32::try_from(item.sub_items.len()).unwrap_or(0))
         .sum()
 }
 
-fn verify_source_from_external(external_info: Option<&str>) -> Option<String> {
+pub(crate) fn verify_source_from_external(external_info: Option<&str>) -> Option<String> {
     let raw = external_info?;
     let serde_json::Value::Object(root) = serde_json::from_str::<serde_json::Value>(raw).ok()?
     else {
@@ -390,7 +390,7 @@ fn verify_source_from_external(external_info: Option<&str>) -> Option<String> {
         .and_then(|s| clean_text(s, 1024))
 }
 
-fn service_type_from_external(external_info: Option<&str>) -> Option<i32> {
+pub(crate) fn service_type_from_external(external_info: Option<&str>) -> Option<i32> {
     let raw = external_info?;
     let serde_json::Value::Object(root) = serde_json::from_str::<serde_json::Value>(raw).ok()?
     else {

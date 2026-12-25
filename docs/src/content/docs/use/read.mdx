@@ -141,14 +141,14 @@ The daemon opens the page the way WeChat does, signed in as your account, and re
 - **In the app, pictures load directly over HTTPS from WeChat's image hosts (`mmbiz.qpic.cn`, `mmbiz.qlogo.cn`)**, without sending a referrer. Pictures on other hosts in the desktop app, or any picture that doesn't load, are shown as links to open in your browser.
 </Aside>
 
-## Read Official Accounts
+## Read and manage Official Accounts
 
-Browse followed Official Accounts, refresh their public profile and menu metadata from WeChat, and read their saved multi-article pushes in one feed.
+Browse followed Official Accounts, search by exact public WeChat ID, follow or unfollow accounts, star them, refresh their public profile and menu metadata from WeChat, and read their saved multi-article pushes in one feed. Followed Official Accounts also support `wx chats pin` and `wx chats mute`.
 
 <Tabs syncKey="client">
 <TabItem label="App">
 
-Open the **Official** tab in the navigation rail to see the combined feed of saved articles across followed accounts. Filter by Subscriptions, Service or Starred in the sidebar, select one account to view its profile and articles, select **Refresh profile** to fetch the latest attributes from WeChat, or select **Open chat** to jump to its conversation. Multi-article pushes and template notification cards render all items and fields directly in chat, and every readable article opens in the built-in reader.
+Open the **Official** tab in the navigation rail to see the combined feed of saved articles across followed accounts. Filter by Subscriptions, Service or Starred in the sidebar, select **+** to look up an Official Account by exact WeChat ID (or enter a `gh_` ID directly) and follow it, select one account to view its profile, star or unstar it, refresh its profile from WeChat, unfollow it, or open its chat. Multi-article pushes and template notification cards render all items and fields directly in chat, and every readable article opens in the built-in reader.
 
 </TabItem>
 <TabItem label="CLI">
@@ -160,6 +160,14 @@ wx official-accounts get gh_example
 wx official-accounts refresh gh_example
 wx official-accounts feed --limit 20
 wx official-accounts feed --account-id gh_example
+wx official-accounts search exact_wechat_id
+wx official-accounts follow --target-ref TARGET_REF
+wx official-accounts follow gh_example
+wx official-accounts star gh_example
+wx official-accounts unstar gh_example
+wx official-accounts unfollow gh_example
+wx chats pin gh_example
+wx chats mute gh_example
 ```
 
 </TabItem>
@@ -170,9 +178,18 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
 curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/refresh"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?limit=20"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"query":"exact_wechat_id"}' "$WX/accounts/$ACCOUNT/official-accounts/search"
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: follow-1" \
+  -H "Content-Type: application/json" -d '{"targetRef":"TARGET_REF"}' \
+  "$WX/accounts/$ACCOUNT/official-accounts"
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"starred":true}' "$WX/accounts/$ACCOUNT/official-accounts/gh_example/star"
+curl -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
 ```
 
-All four routes need `read` scope. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
+Read and search routes need `read` scope; follow, unfollow and star need `admin` scope. Following requires an `Idempotency-Key` header and accepts either an opaque `targetRef` returned by `search` or a direct `gh_` `id`. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
 
 </TabItem>
 </Tabs>

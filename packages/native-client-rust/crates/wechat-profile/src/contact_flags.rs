@@ -39,7 +39,10 @@ pub fn apply_contact_flag_patch(
     check_known_table(&tx, "contact")?;
     let existing = tx
         .query_row(
-            "SELECT id,flag FROM contact WHERE username=?1 AND local_type=1 AND (delete_flag IS NULL OR delete_flag=0)",
+            "SELECT id,flag FROM contact WHERE username=?1 \
+             AND (local_type=1 OR (username NOT LIKE '%@%' AND coalesce(local_type,0) BETWEEN 0 AND 4 \
+                  AND (coalesce(verify_flag,0) & 8) != 0)) \
+             AND (delete_flag IS NULL OR delete_flag=0)",
             [username],
             |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
         )

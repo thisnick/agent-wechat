@@ -297,6 +297,7 @@ enum wechat_protocol::moments::SnsEncryption | enum | Which bytes of a reply are
 enum wechat_protocol::moments::SnsMediaKind | enum | Whether a download is a photo or thumbnail, or a video.
 enum wechat_protocol::moments::SnsUploadKind | #[non_exhaustive] enum | Whether an upload is a photo or a video.
 enum wechat_protocol::moments::UserPageStatus | enum | How the official Linux client classifies an album reply, from its code and whether it holds posts. Every status but [`UserPageStatus::More`] ends the album; the client tells them apart only by the server's footer text.
+enum wechat_protocol::official_accounts::FollowOfficialAccountTarget | enum | Resolved target for following an Official Account via CGI 137 (`verifyuser`, `OpCode = 1`).
 enum wechat_protocol::openim::ContactSyncScene | enum | Why a ReliableSync request is sent, for the contact drain (CGI 8674) and WeCom contact sync (CGI 15031); each maps to the scene Linux sends.
 enum wechat_protocol::openim::OpenImAddOutcome | enum | What an accepted CGI 667 reply means.
 enum wechat_protocol::openim::OpenImCommand | enum | One decoded WeCom sync command.
@@ -1889,6 +1890,24 @@ field wechat_protocol::official_accounts::BizAttrEntry::key | alloc::string::Str
 field wechat_protocol::official_accounts::BizAttrEntry::value | alloc::string::String | UTF-8 attribute value (plain text or JSON depending on `key`).
 field wechat_protocol::official_accounts::BizAttrSyncReply::attributes | alloc::vec::Vec<wechat_protocol::official_accounts::BizAttrEntry> | Key/value attribute entries in wire order.
 field wechat_protocol::official_accounts::BizAttrSyncReply::last_attr_version | alloc::vec::Vec<u8> | Opaque attribute version token returned by WeChat (`LastAttrVersion`).
+field wechat_protocol::official_accounts::FollowOfficialAccountReply::service_code | i32 | Authenticated service response code (`0` when accepted).
+field wechat_protocol::official_accounts::FollowOfficialAccountReply::username | core::option::Option<alloc::string::String> | Canonical username returned by WeChat in `VerifyUserResponse` field 2, when present.
+field wechat_protocol::official_accounts::FollowOfficialAccountTarget::DirectId::username | alloc::string::String | Canonical Official Account username (for example `gh_…`).
+field wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch::ticket | alloc::string::String | Private antispam ticket returned by search (`v4_…@stranger`).
+field wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch::username | alloc::string::String | Opaque identity returned by search (`v3_…@stranger`).
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::alias | core::option::Option<alloc::string::String> | Public WeChat alias (`Alias`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::big_head_url | core::option::Option<alloc::string::String> | Large avatar URL when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::brand_flag | u32 | Brand flag from `CustomizedInfo.BrandFlag`.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::brand_icon_url | core::option::Option<alloc::string::String> | Brand icon URL (`CustomizedInfo.BrandIconURL`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::brand_info | core::option::Option<alloc::string::String> | Brand info JSON (`CustomizedInfo.BrandInfo`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::external_info | core::option::Option<alloc::string::String> | JSON external metadata (`CustomizedInfo.ExternalInfo`) including `ServiceType` and `MMBizMenu`.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::nickname | core::option::Option<alloc::string::String> | Display name returned by search (`NickName`).
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::signature | core::option::Option<alloc::string::String> | Account introduction (`Signature`) when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::small_head_url | core::option::Option<alloc::string::String> | Small avatar URL when returned.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::ticket | alloc::string::String | Private antispam ticket (`v4_…@stranger`) used with `Scene = 3`. Never expose publicly.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::username | alloc::string::String | Opaque search target identity (`v3_…@stranger`) used for follow submission.
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::verify_flag | u32 | Verification bitmask (`VerifyFlag`; bit `8` marks an Official Account).
+field wechat_protocol::official_accounts::OfficialAccountSearchMatch::verify_info | core::option::Option<alloc::string::String> | Verification description (`VerifyInfo`) when returned.
 field wechat_protocol::openim::OpenImAccountTypeResource::id | alloc::string::String | Field 1: account type ID, such as `wework`.
 field wechat_protocol::openim::OpenImAccountTypeResource::raw | alloc::vec::Vec<u8> | The message as received.
 field wechat_protocol::openim::OpenImAccountTypeResource::urls | alloc::vec::Vec<wechat_protocol::openim::resource::OpenImResourceEntry> | Field 3: URLs.
@@ -3329,6 +3348,10 @@ fn wechat_protocol::music_card::music_card_xml | fn(sender: &str, draft: &wechat
 fn wechat_protocol::music_card::parse_music_card | fn(content: &str) -> core::option::Option<wechat_protocol::music_card::MusicCard> | Read a received `49/3` or `49/76` card from the full `<msg>` XML, after any group sender prefix has been removed. Returns `None` for any other subtype, ambiguous or oversized XML, or a card with no title, singer, address or cover.
 fn wechat_protocol::observed_created_group | fn(raw: &[u8]) -> core::option::Option<alloc::string::String> | Recover a valid create identity even when another success field is malformed. This is evidence for review, never permission to repeat the creation.
 fn wechat_protocol::official_accounts::BizAttrSyncReply::get | fn(&self, name: &str) -> core::option::Option<&str> | Look up the first attribute with the exact key `name`.
+fn wechat_protocol::official_accounts::decode_follow_official_account | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::FollowOfficialAccountReply> | Decode a `verifyuser` reply for following an Official Account, preserving the server-returned canonical username (field 2) when present.
+fn wechat_protocol::official_accounts::decode_official_account_search | fn(reply: &[u8]) -> anyhow::Result<wechat_protocol::official_accounts::OfficialAccountSearchMatch> | Decode an Official Account `searchcontact` reply.
+fn wechat_protocol::official_accounts::follow_official_account_request | fn(state: &wechat_protocol::client::AccountState, target: &wechat_protocol::official_accounts::FollowOfficialAccountTarget) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an Official Account follow request (CGI 137 `/cgi-bin/micromsg-bin/verifyuser`, `OpCode = 1`).
+fn wechat_protocol::official_accounts::search_official_account_request | fn(state: &wechat_protocol::client::AccountState, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | Build an exact-ID Official Account discovery request (CGI 106 `/cgi-bin/micromsg-bin/searchcontact`).
 fn wechat_protocol::openim::ContactSyncScene::wire | fn(self) -> u64 | The request's scene number.
 fn wechat_protocol::openim::OpenImChatroomRecord::local_type | fn(&self) -> u32 | The `contact.local_type` Linux stores: 1 for a group saved to contacts, 2 otherwise.
 fn wechat_protocol::openim::OpenImContactRecord::is_friend | fn(&self) -> bool | Whether field 3 marks this person as a saved contact.
@@ -3840,6 +3863,9 @@ impl core::clone::Clone for wechat_protocol::music_card::MusicCardDraft | impl |
 impl core::clone::Clone for wechat_protocol::official_accounts::BizAttrEntry | impl | -
 impl core::clone::Clone for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
 impl core::clone::Clone for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::clone::Clone for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
 impl core::clone::Clone for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::clone::Clone for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4162,6 +4188,9 @@ impl core::cmp::Eq for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::cmp::Eq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
 impl core::cmp::Eq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
 impl core::cmp::Eq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::cmp::Eq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::Eq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4462,6 +4491,9 @@ impl core::cmp::PartialEq for wechat_protocol::music_card::MusicCardDraft | impl
 impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
 impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::cmp::PartialEq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::cmp::PartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -4891,6 +4923,9 @@ impl core::fmt::Debug for wechat_protocol::music_card::MusicCardDraft | impl | -
 impl core::fmt::Debug for wechat_protocol::official_accounts::BizAttrEntry | impl | -
 impl core::fmt::Debug for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
 impl core::fmt::Debug for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::fmt::Debug for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::fmt::Debug for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5342,6 +5377,9 @@ impl core::marker::StructuralPartialEq for wechat_protocol::music_card::MusicCar
 impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizAttrEntry | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::BizReplyInvalid | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::ContactSyncScene | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -5584,6 +5622,9 @@ impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::Transl
 impl serde_core::de::Deserialize<'de> for wechat_protocol::msg_translate::TranslatedText | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::BizAttrEntry | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::BizAttrSyncReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl<'de> | -
+impl serde_core::de::Deserialize<'de> for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::ContactSyncScene | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAccountTypeResource | impl<'de> | -
 impl serde_core::de::Deserialize<'de> for wechat_protocol::openim::OpenImAddOutcome | impl<'de> | -
@@ -5787,6 +5828,9 @@ impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TranslateRep
 impl serde_core::ser::Serialize for wechat_protocol::msg_translate::TranslatedText | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrEntry | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::official_accounts::BizAttrSyncReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::FollowOfficialAccountReply | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::FollowOfficialAccountTarget | impl | -
+impl serde_core::ser::Serialize for wechat_protocol::official_accounts::OfficialAccountSearchMatch | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::ContactSyncScene | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAccountTypeResource | impl | -
 impl serde_core::ser::Serialize for wechat_protocol::openim::OpenImAddOutcome | impl | -
@@ -6215,6 +6259,8 @@ struct wechat_protocol::music_card::MusicCardDraft | struct { public fields } | 
 struct wechat_protocol::official_accounts::BizAttrEntry | struct { public fields } | One key/value attribute returned by `bizattrsync`.
 struct wechat_protocol::official_accounts::BizAttrSyncReply | struct { public fields } | Decoded `bizattrsync` reply for one Official Account.
 struct wechat_protocol::official_accounts::BizReplyInvalid | struct unit | WeChat's reply about an Official Account could not be decoded.
+struct wechat_protocol::official_accounts::FollowOfficialAccountReply | struct { public fields } | Decoded reply to a `verifyuser` Official Account follow request.
+struct wechat_protocol::official_accounts::OfficialAccountSearchMatch | struct { public fields } | Public profile and private verification handle returned by Official Account search (CGI 106).
 struct wechat_protocol::openim::OpenImAccountTypeResource | struct { public fields } | Reply field 3 (`AcctTypeResource`).
 struct wechat_protocol::openim::OpenImAppResource | struct { public fields } | Reply field 2 (`AppIdResource`).
 struct wechat_protocol::openim::OpenImChatroomRecord | struct { public fields } | The fields of one `OpenIMChatRoomContact` that Linux writes to the group's `contact` row. The other fields (2, 4, 5, 7, 11, and data fields 1, 4 and 8 to 11) are not used.
@@ -6659,6 +6705,8 @@ variant wechat_protocol::moments::UserPageStatus::End | - | The album ends: code
 variant wechat_protocol::moments::UserPageStatus::EndAfter203 | - | The album ends: code 203.
 variant wechat_protocol::moments::UserPageStatus::Limited | - | The album ends: codes 2001, 2003, 2004 and 2005, which the server sends for an album the author limits (inferred from its footer text).
 variant wechat_protocol::moments::UserPageStatus::More | - | More posts may follow: code 0 with posts, or 2002.
+variant wechat_protocol::official_accounts::FollowOfficialAccountTarget::DirectId | { public fields } | Follow a known Official Account username directly (`Scene = 33`, no ticket).
+variant wechat_protocol::official_accounts::FollowOfficialAccountTarget::SearchMatch | { public fields } | Follow an account found via `searchcontact` (`Scene = 3`, ticket in `VerifyUser.3`).
 variant wechat_protocol::openim::ContactSyncScene::AutoAuth | - | The sync after automatic authentication (scene 1).
 variant wechat_protocol::openim::ContactSyncScene::Continuation | - | The next page while a continue flag is set (scene 4).
 variant wechat_protocol::openim::ContactSyncScene::Login | - | The sync after login (scene 7).

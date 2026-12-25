@@ -6822,6 +6822,83 @@ limit?: number,
  * Opaque pagination cursor from an earlier page's `nextCursor`.
  */
 cursor?: string, };
+export type OfficialAccountSearchRequest = {
+/**
+ * Exact public WeChat ID / alias of the Official Account to look up.
+ */
+query: string, };
+export type OfficialAccountSearchResult = {
+/**
+ * Submitted discovery query.
+ */
+query: string,
+/**
+ * Display name returned by WeChat (nickname, alias, or query).
+ */
+displayName: string,
+/**
+ * Account nickname when returned.
+ */
+nickname?: string,
+/**
+ * Public WeChat alias when returned.
+ */
+alias?: string,
+/**
+ * Category of the Official Account (`subscription`, `service`, `other`).
+ */
+kind: OfficialAccountKind,
+/**
+ * True when WeChat's Official Account verification bit is set (`verify_flag & 8`).
+ */
+verified: boolean,
+/**
+ * Verification authority or organization description when returned.
+ */
+verifyInfo?: string,
+/**
+ * Account introduction / signature when returned.
+ */
+signature?: string,
+/**
+ * True when the account advertises custom menu buttons.
+ */
+hasMenu: boolean,
+/**
+ * Total count of advertised custom menu buttons.
+ */
+menuItemCount: number,
+/**
+ * True when this Official Account already matches a followed account in the profile.
+ */
+followed: boolean,
+/**
+ * Existing local Official Account username (`gh_…`) when `followed` is true.
+ */
+existingAccountId?: string,
+/**
+ * Account- and session-bound opaque token to pass to `POST /official-accounts` to follow.
+ * Omitted if WeChat did not issue a follow ticket.
+ */
+targetRef?: string,
+/**
+ * Unix timestamp in seconds when `targetRef` expires.
+ */
+expiresAt: number, };
+export type FollowOfficialAccountRequest = {
+/**
+ * Direct Official Account username (for example `gh_…`). Mutually exclusive with `targetRef`.
+ */
+id?: string,
+/**
+ * Opaque `targetRef` returned by `POST /official-accounts/search`. Mutually exclusive with `id`.
+ */
+targetRef?: string, };
+export type OfficialAccountStarRequest = {
+/**
+ * True to star the Official Account; false to remove the star.
+ */
+starred: boolean, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
 export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";

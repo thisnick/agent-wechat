@@ -4,18 +4,27 @@ use super::*;
 #[cfg(test)]
 use crate::http_route_types::{Body as Payload, Idempotency, Route, Scope};
 use wechat_core::{
-    OfficialAccount, OfficialAccountFeed, OfficialAccountFeedQuery, OfficialAccountList,
-    OfficialAccountsQuery,
+    FollowOfficialAccountRequest, OfficialAccount, OfficialAccountFeed, OfficialAccountFeedQuery,
+    OfficialAccountList, OfficialAccountSearchRequest, OfficialAccountSearchResult,
+    OfficialAccountStarRequest, OfficialAccountsQuery,
 };
 
 pub(super) fn routes() -> Router<App> {
     Router::new()
-        .api_route("/v1/accounts/{a}/official-accounts", get(list))
+        .api_route("/v1/accounts/{a}/official-accounts", get(list).post(follow))
         .api_route("/v1/accounts/{a}/official-accounts/feed", get(feed))
-        .api_route("/v1/accounts/{a}/official-accounts/{id}", get(get_one))
+        .api_route("/v1/accounts/{a}/official-accounts/search", post(search))
+        .api_route(
+            "/v1/accounts/{a}/official-accounts/{id}",
+            get(get_one).delete(unfollow),
+        )
         .api_route(
             "/v1/accounts/{a}/official-accounts/{id}/refresh",
             post(refresh),
+        )
+        .api_route(
+            "/v1/accounts/{a}/official-accounts/{id}/star",
+            axum::routing::put(set_star),
         )
 }
 
@@ -77,9 +86,74 @@ pub(crate) const ROUTES: &[Route] = &[
         sdk: &[("response", "OfficialAccount")],
         summary: "Fetch the latest public attributes and menu metadata for one followed Official Account from WeChat and update the saved profile.",
     },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/official-accounts/search",
+        id: "searchOfficialAccounts",
+        tag: "official-accounts",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Payload::Type("OfficialAccountSearchRequest"),
+        query: Payload::None,
+        response: Payload::Type("OfficialAccountSearchResult"),
+        status: 200,
+        sdk: &[
+            ("request", "OfficialAccountSearchRequest"),
+            ("response", "OfficialAccountSearchResult"),
+        ],
+        summary: "Search for an Official Account by exact public WeChat ID or alias and return a session-bound follow handle.",
+    },
+    Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/official-accounts",
+        id: "followOfficialAccount",
+        tag: "official-accounts",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::Required,
+        request: Payload::Type("FollowOfficialAccountRequest"),
+        query: Payload::None,
+        response: Payload::Type("NativeOperation"),
+        status: 202,
+        sdk: &[
+            ("request", "FollowOfficialAccountRequest"),
+            ("response", "NativeOperation"),
+        ],
+        summary: "Follow an Official Account using either an opaque search targetRef or a direct Official Account ID.",
+    },
+    Route {
+        method: "DELETE",
+        path: "/v1/accounts/{a}/official-accounts/{id}",
+        id: "unfollowOfficialAccount",
+        tag: "official-accounts",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::No,
+        request: Payload::None,
+        query: Payload::None,
+        response: Payload::Type("NativeOperation"),
+        status: 202,
+        sdk: &[("response", "NativeOperation")],
+        summary: "Unfollow a saved Official Account while retaining its local chat history.",
+    },
+    Route {
+        method: "PUT",
+        path: "/v1/accounts/{a}/official-accounts/{id}/star",
+        id: "setOfficialAccountStarred",
+        tag: "official-accounts",
+        scope: Scope::One("admin"),
+        idempotency: Idempotency::No,
+        request: Payload::Type("OfficialAccountStarRequest"),
+        query: Payload::None,
+        response: Payload::Type("NativeOperation"),
+        status: 202,
+        sdk: &[
+            ("request", "OfficialAccountStarRequest"),
+            ("response", "NativeOperation"),
+        ],
+        summary: "Star or unstar a followed Official Account.",
+    },
 ];
 
-pub(crate) fn declarations() -> [String; 10] {
+pub(crate) fn declarations() -> [String; 14] {
     use ts_rs::TS;
     [
         wechat_core::OfficialAccountKind::decl(),
@@ -92,6 +166,10 @@ pub(crate) fn declarations() -> [String; 10] {
         wechat_core::OfficialAccountFeedItem::decl(),
         OfficialAccountFeed::decl(),
         OfficialAccountFeedQuery::decl(),
+        OfficialAccountSearchRequest::decl(),
+        OfficialAccountSearchResult::decl(),
+        FollowOfficialAccountRequest::decl(),
+        OfficialAccountStarRequest::decl(),
     ]
 }
 
@@ -150,6 +228,63 @@ async fn feed(
     ))
 }
 
+async fn search(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    Json(input): Json<OfficialAccountSearchRequest>,
+) -> ApiResult<Json<OfficialAccountSearchResult>> {
+    c.require(Some(&a), "read")?;
+    Ok(Json(
+        app.core.search_official_account(&a, &input.query).await?,
+    ))
+}
+
+async fn follow(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path(a): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<FollowOfficialAccountRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    c.require(Some(&a), "admin")?;
+    let key = idempotency_key(&headers)?;
+    let op = app.core.follow_official_account(&a, input, key).await?;
+    crate::contact_requests::accepted(op)
+}
+
+async fn unfollow(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    c.require(Some(&a), "admin")?;
+    let op = app
+        .core
+        .unfollow_official_account(&a, &id, &crate::contact_requests::attempt_key())
+        .await?;
+    crate::contact_requests::accepted(op)
+}
+
+async fn set_star(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    Json(input): Json<OfficialAccountStarRequest>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    c.require(Some(&a), "admin")?;
+    let op = app
+        .core
+        .set_official_account_starred(
+            &a,
+            &id,
+            input.starred,
+            &crate::contact_requests::attempt_key(),
+        )
+        .await?;
+    crate::contact_requests::accepted(op)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,15 +315,96 @@ mod tests {
                 }],
             })
         }
+        fn lookup_contacts_raw(
+            &self,
+            _state: &mut AccountState,
+            usernames: &[String],
+        ) -> Result<Vec<u8>> {
+            use wechat_protocol::protobuf as p;
+            let user = usernames.first().map(String::as_str).unwrap_or("gh_demo");
+            let record = p::message(&[
+                p::bytes(1, &p::bytes(1, user.as_bytes())),
+                p::bytes(2, &p::bytes(1, b"Demo OA")),
+                p::bytes(3, &p::bytes(1, b"DO")),
+                p::bytes(4, &p::bytes(1, b"DemoOA")),
+                p::uint(5, 0),
+                p::bytes(6, &p::buffer(b"")),
+                p::uint(7, u64::from(u32::MAX)),
+                p::uint(8, 3),
+                p::uint(9, 0),
+                p::bytes(10, &p::bytes(1, b"")),
+                p::bytes(11, &p::bytes(1, b"")),
+                p::bytes(12, &p::bytes(1, b"")),
+                p::uint(13, 0),
+                p::uint(14, 0),
+            ])?;
+            p::message(&[
+                p::bytes(1, &p::uint(1, 0)),
+                p::uint(2, 1),
+                p::bytes(3, &record),
+                p::uint(4, 0),
+            ])
+        }
+        fn contact_rpc_raw(
+            &self,
+            _state: &mut AccountState,
+            rpc: &wechat_protocol::ContactRpc,
+        ) -> Result<Vec<u8>> {
+            use wechat_protocol::protobuf as p;
+            match rpc.cgi {
+                106 => {
+                    let custom =
+                        p::message(&[p::uint(1, 0), p::bytes(2, br#"{"ServiceType":1}"#)])?;
+                    p::message(&[
+                        p::bytes(1, &p::int32(1, 0)),
+                        p::bytes(2, &p::bytes(1, b"v3_demo@stranger")),
+                        p::bytes(3, &p::bytes(1, b"Lookup OA")),
+                        p::bytes(10, b"Bio"),
+                        p::uint(12, 24),
+                        p::bytes(24, &custom),
+                        p::bytes(26, b"lookup-oa"),
+                        p::bytes(30, b"v4_demo@stranger"),
+                    ])
+                }
+                137 => p::message(&[p::bytes(1, &p::int32(1, 0)), p::bytes(2, b"gh_lookup")]),
+                681 => p::message(&[
+                    p::int32(1, 0),
+                    p::bytes(
+                        2,
+                        &p::message(&[
+                            p::uint(1, 1),
+                            p::bytes(2, &p::varint(0)),
+                            p::bytes(3, b""),
+                        ])?,
+                    ),
+                ]),
+                _ => anyhow::bail!("unexpected cgi {}", rpc.cgi),
+            }
+        }
     }
 
-    async fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, Value) {
-        let req = axum::http::Request::builder()
+    async fn send_json(
+        app: &Router,
+        token: &str,
+        method: &str,
+        uri: &str,
+        idempotency_key: Option<&str>,
+        payload: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let mut builder = axum::http::Request::builder()
             .method(method)
             .uri(uri)
-            .header("authorization", format!("Bearer {OWNER}"))
-            .body(Body::empty())
-            .unwrap();
+            .header("authorization", format!("Bearer {token}"));
+        if let Some(key) = idempotency_key {
+            builder = builder.header("idempotency-key", key);
+        }
+        let body = if let Some(value) = payload {
+            builder = builder.header("content-type", "application/json");
+            Body::from(serde_json::to_vec(&value).unwrap())
+        } else {
+            Body::empty()
+        };
+        let req = builder.body(body).unwrap();
         let res = app.clone().oneshot(req).await.unwrap();
         let status = res.status();
         let bytes = to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
@@ -196,8 +412,11 @@ mod tests {
         (status, body)
     }
 
-    #[tokio::test]
-    async fn official_account_routes_list_get_refresh_and_feed() {
+    async fn send(app: &Router, method: &str, uri: &str) -> (StatusCode, Value) {
+        send_json(app, OWNER, method, uri, None, None).await
+    }
+
+    fn oa_test_router() -> (tempfile::TempDir, Router) {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&dir.path().join("data")).unwrap());
         store.create_account("one").unwrap();
@@ -210,6 +429,14 @@ mod tests {
         let state_bytes = store.runtime("one", "account-state").unwrap().unwrap();
         store
             .save_accepted_authorization("one", &state_bytes)
+            .unwrap();
+        store.put_runtime("one", "desired", b"connected").unwrap();
+        store
+            .put_runtime(
+                "one",
+                "validated-generation",
+                core.ownership_generation.as_bytes(),
+            )
             .unwrap();
 
         let fields = wechat_profile::RawFields::from([
@@ -266,8 +493,12 @@ mod tests {
             &options,
         )
         .unwrap();
+        (dir, router(core, OWNER))
+    }
 
-        let app = router(core, OWNER);
+    #[tokio::test]
+    async fn official_account_routes_list_get_refresh_and_feed() {
+        let (_dir, app) = oa_test_router();
 
         let (status, list) = send(&app, "GET", "/v1/accounts/one/official-accounts").await;
         assert_eq!(status, StatusCode::OK, "{list}");
@@ -296,5 +527,122 @@ mod tests {
         let (status, feed) = send(&app, "GET", "/v1/accounts/one/official-accounts/feed").await;
         assert_eq!(status, StatusCode::OK, "{feed}");
         assert_eq!(feed["items"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn official_account_management_routes_enforce_scope_idempotency() {
+        let (_dir, app) = oa_test_router();
+
+        // Create a read-only token to verify management routes enforce admin scope.
+        let (status, issued) = send_json(
+            &app,
+            OWNER,
+            "POST",
+            "/v1/tokens",
+            None,
+            Some(serde_json::json!({
+                "name": "readonly-oa-test",
+                "scopes": ["read"],
+                "accounts": ["one"]
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{issued}");
+        let read_token = issued["token"].as_str().unwrap().to_owned();
+
+        // POST /search succeeds with read scope and returns opaque targetRef + numeric expiresAt.
+        let (status, searched) = send_json(
+            &app,
+            &read_token,
+            "POST",
+            "/v1/accounts/one/official-accounts/search",
+            None,
+            Some(serde_json::json!({ "query": "lookup-oa" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{searched}");
+        assert_eq!(searched["displayName"], "Lookup OA");
+        assert!(searched["expiresAt"].is_i64());
+        let target_ref = searched["targetRef"].as_str().unwrap().to_owned();
+
+        // POST /official-accounts rejects read-only tokens (403) and missing Idempotency-Key (400).
+        let (status, forbidden) = send_json(
+            &app,
+            &read_token,
+            "POST",
+            "/v1/accounts/one/official-accounts",
+            Some("oa-follow-forbidden"),
+            Some(serde_json::json!({ "targetRef": target_ref })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{forbidden}");
+
+        let (status, missing_key) = send_json(
+            &app,
+            OWNER,
+            "POST",
+            "/v1/accounts/one/official-accounts",
+            None,
+            Some(serde_json::json!({ "targetRef": target_ref })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{missing_key}");
+
+        let (status, followed) = send_json(
+            &app,
+            OWNER,
+            "POST",
+            "/v1/accounts/one/official-accounts",
+            Some("oa-follow-ok-1"),
+            Some(serde_json::json!({ "targetRef": target_ref })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{followed}");
+        assert_eq!(followed["kind"], "contact_mutation");
+
+        // PUT /star and DELETE /official-accounts/{id} require admin scope and take no idempotency key.
+        let (status, _) = send_json(
+            &app,
+            &read_token,
+            "PUT",
+            "/v1/accounts/one/official-accounts/gh_demo/star",
+            None,
+            Some(serde_json::json!({ "starred": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, starred) = send_json(
+            &app,
+            OWNER,
+            "PUT",
+            "/v1/accounts/one/official-accounts/gh_demo/star",
+            None,
+            Some(serde_json::json!({ "starred": true })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{starred}");
+
+        let (status, _) = send_json(
+            &app,
+            &read_token,
+            "DELETE",
+            "/v1/accounts/one/official-accounts/gh_demo",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        let (status, unfollowed) = send_json(
+            &app,
+            OWNER,
+            "DELETE",
+            "/v1/accounts/one/official-accounts/gh_demo",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{unfollowed}");
     }
 }
