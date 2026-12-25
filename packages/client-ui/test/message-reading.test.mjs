@@ -724,7 +724,7 @@ test("language picker menu supports keyboard focus, arrow/Home/End navigation, E
     assert.equal(doc.activeElement, trigger);
 
     // In the "Already in…" notice (no prior translation), choosing a language moves focus
-    // onto the newly rendered footer translation picker once the request resolves.
+    // onto the newly rendered footer translation picker when focus was lost to document.body.
     const untranslatedMsg = makeMessage({ id: "msg-notice-focus", serverId: "1009" });
     mode = "not_needed";
     await store.translate(untranslatedMsg, "en", false);
@@ -733,7 +733,7 @@ test("language picker menu supports keyboard focus, arrow/Home/End navigation, E
     });
     const noticeTrigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
     assert.ok(noticeTrigger);
-    mode = "resolve";
+    mode = "pending";
     await act(async () => {
       clickNode(noticeTrigger);
     });
@@ -743,11 +743,78 @@ test("language picker menu supports keyboard focus, arrow/Home/End navigation, E
     assert.ok(esOption);
     await act(async () => {
       clickNode(esOption);
+    });
+    // Simulate the browser dropping focus to document.body when the notice picker unmounts.
+    doc.activeElement = doc.body;
+    await act(async () => {
+      pendingResolve();
       await new Promise((r) => setTimeout(r, 0));
     });
     const footerTrigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
     assert.ok(footerTrigger);
     assert.equal(doc.activeElement, footerTrigger);
+
+    // If the user moves focus into another control (e.g. composer) while the translation is
+    // running, resolving the request must NOT steal focus away from that control.
+    const movedFocusMsg = makeMessage({ id: "msg-notice-focus-moved", serverId: "1010" });
+    mode = "not_needed";
+    await store.translate(movedFocusMsg, "en", false);
+    await act(async () => {
+      root.render(createElement(MessageTranslationPanel, { message: movedFocusMsg, connection }));
+    });
+    const movedNoticeTrigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
+    assert.ok(movedNoticeTrigger);
+    mode = "pending";
+    await act(async () => {
+      clickNode(movedNoticeTrigger);
+    });
+    const movedMenu = findAll(doc.body, (n) => n.getAttribute?.("role") === "menu")[0];
+    assert.ok(movedMenu);
+    const deOption = findAll(movedMenu, (n) => n.getAttribute?.("role") === "menuitemradio" && textContent(n).trim() === "Deutsch")[0];
+    assert.ok(deOption);
+    await act(async () => {
+      clickNode(deOption);
+    });
+    const composer = doc.createElement("textarea");
+    doc.body.appendChild(composer);
+    composer.focus();
+    for (const fn of listeners.get("focusin") ?? []) fn({ target: composer });
+    await act(async () => {
+      pendingResolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    assert.equal(doc.activeElement, composer, "focus must remain in the control the user moved to");
+
+    // Moving focus away and then blurring back to document.body before completion also keeps
+    // focus cleared (focusin already cancelled the pending restore).
+    const blurredFocusMsg = makeMessage({ id: "msg-notice-focus-blurred", serverId: "1011" });
+    mode = "not_needed";
+    await store.translate(blurredFocusMsg, "en", false);
+    await act(async () => {
+      root.render(createElement(MessageTranslationPanel, { message: blurredFocusMsg, connection }));
+    });
+    const blurNoticeTrigger = findAll(container, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
+    assert.ok(blurNoticeTrigger);
+    mode = "pending";
+    await act(async () => {
+      clickNode(blurNoticeTrigger);
+    });
+    const blurMenu = findAll(doc.body, (n) => n.getAttribute?.("role") === "menu")[0];
+    assert.ok(blurMenu);
+    const itOption = findAll(blurMenu, (n) => n.getAttribute?.("role") === "menuitemradio" && textContent(n).trim() === "Italiano")[0];
+    assert.ok(itOption);
+    await act(async () => {
+      clickNode(itOption);
+    });
+    composer.focus();
+    for (const fn of listeners.get("focusin") ?? []) fn({ target: composer });
+    doc.activeElement = doc.body;
+    await act(async () => {
+      pendingResolve();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    assert.equal(doc.activeElement, doc.body, "pending focus restore must stay cleared after user moved focus");
+    composer.parentNode?.removeChild(composer);
   } finally {
     store.close();
     await act(async () => {
