@@ -199,7 +199,10 @@ pub(crate) async fn run(r: &Remote, command: OfficialAccountsCommand) -> Result<
                     Some(&key),
                 )
                 .await?;
-            wait_operation(r, op, if detach { 0 } else { wait }).await
+            wait::wait_operation_until(r, op, if detach { 0 } else { wait }, |op| {
+                wait::is_active_operation(op) || wait::is_awaiting_contact_sync(op)
+            })
+            .await
         }
         OfficialAccountsCommand::Unfollow { id, wait, detach } => {
             let op = r
@@ -210,7 +213,10 @@ pub(crate) async fn run(r: &Remote, command: OfficialAccountsCommand) -> Result<
                     None,
                 )
                 .await?;
-            wait_operation(r, op, if detach { 0 } else { wait }).await
+            wait::wait_operation_until(r, op, if detach { 0 } else { wait }, |op| {
+                wait::is_active_operation(op) || wait::is_awaiting_contact_sync(op)
+            })
+            .await
         }
         OfficialAccountsCommand::Star { id, wait, detach } => {
             let op = r
