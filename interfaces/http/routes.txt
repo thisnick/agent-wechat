@@ -62,6 +62,7 @@ request FavoriteNoteInput.text | string, nullable | Plain text for the note. Whe
 request FavoriteQuery | object, rejects unknown fields | Filters and paging for the Favorites list.
 request FavoriteQuery.cursor | string, nullable | `nextCursor` from the previous page of the same filters.
 request FavoriteQuery.limit | integer, nullable, min 0, format uint | Page size, from 1 to 200. The default is 50.
+request FavoriteQuery.search | string, nullable | Search saved favorites locally without syncing from WeChat (up to 256 bytes; whitespace-separated terms must all match). The name `query` is accepted too.
 request FavoriteQuery.starred | boolean, nullable | Only starred favorites (`true`), or only unstarred favorites (`false`). Items whose star status is unknown (`starred: null`) are left out.
 request FavoriteQuery.tag | integer, nullable, min 0, format uint32 | Only favorites with this tag ID, from `GET /favorite-tags`.
 request FavoriteQuery.type | string, nullable, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | Only favorites of this type, such as `link` or `chat_history`. `other` is refused.
@@ -294,8 +295,9 @@ request MomentsQuery | object, rejects unknown fields | Which page of Moments to
 request MomentsQuery.author | string, nullable | List this WeChat ID's album (the account's own included) instead of the feed.
 request MomentsQuery.before | string, nullable | Continue below this post ID: the previous page's `next`.
 request MomentsQuery.limit | integer, nullable, min 0, format uint | Return at most this many posts, 1 to 100 (default 20).
-request MomentsQuery.pinned | boolean, nullable | List only the posts `author` pinned to the top of their album, newest first. The first page is read from WeChat. Needs `author`.
-request MomentsQuery.refresh | boolean, nullable | Read this page from WeChat again even when its posts are stored. The first page is always read from WeChat.
+request MomentsQuery.pinned | boolean, nullable | List only the posts `author` pinned to the top of their album, newest first. The first page is read from WeChat. Needs `author` and cannot be combined with `search`.
+request MomentsQuery.refresh | boolean, nullable | Read this page from WeChat again even when its posts are stored. The first page is always read from WeChat. Cannot be combined with `search`.
+request MomentsQuery.search | string, nullable | Search saved Moments locally in `sns.db` without contacting WeChat (up to 256 bytes; whitespace-separated terms must all match). Cannot be combined with `refresh` or `pinned`. The name `query` is accepted too.
 request MoveCustomStickerRequest | object, rejects unknown fields | Move one Saved sticker using a collection revision precondition.
 request MoveCustomStickerRequest.position | object, required, rejects unknown fields | Requested relative placement.
 request MoveCustomStickerRequest.position.afterId | string, nullable | Place immediately after this identity; null places the item first.
@@ -833,6 +835,9 @@ response FavoriteList.items[].type | string, required, values text|image|voice|v
 response FavoriteList.items[].typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
 response FavoriteList.items[].updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
 response FavoriteList.nextCursor | string, required, nullable | Cursor of the next page. Null on the last page.
+response FavoriteList.pendingDetailsCount | integer, nullable, min 0, format uint64 | Set on `search` responses: count of stored favorites whose details are still pending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits refreshed details while its previously stored body remains searchable). Omitted on unfiltered listings.
+response FavoriteList.scanComplete | boolean, nullable | Set on `search` responses: `true` when the scan exhausted stored favorites or filled the page with an exact `nextCursor`, `false` when it hit the per-page row scan budget so `nextCursor` continues scanning older rows. Omitted on unfiltered listings.
+response FavoriteList.synced | boolean, nullable | Set on `search` responses: whether Favorites has completed at least one sync pass (`fav_sync_key` exists in `favorite.db`). Omitted on unfiltered listings.
 response FavoriteList.usage | object, required, nullable | Storage usage, once WeChat has reported it since the daemon started. Null before that.
 response FavoriteList.usage.totalBytes | integer, required, min 0, format uint64 | Bytes available in total.
 response FavoriteList.usage.usedBytes | integer, required, min 0, format uint64 | Bytes in use.
@@ -1259,6 +1264,9 @@ response MomentPage.items[].share.url | string, required, nullable | The page ad
 response MomentPage.items[].text | string, required | Post text; empty when the post has none.
 response MomentPage.next | string, required, nullable | The `before` value for the next page, or null at the end.
 response MomentPage.notice | string, required, nullable | The server's footer text for an album that ends on this page, such as a limit on what the author shows; null otherwise.
+response MomentPage.partial | boolean, nullable | Set on `search` responses: `true` when local Moments storage may be incomplete — always `true` when `author` is omitted; with `author`, `true` when `sns.db` is missing, has break-flag gaps, or has not reached the end of that album. Omitted on unfiltered listings.
+response MomentPage.savedCount | integer, nullable, min 0, format uint64 | Set on `search` responses: count of stored listed posts in `sns.db` within the requested scope (posts listed in `SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes any deleted post whose album row awaits refresh). Omitted on unfiltered listings.
+response MomentPage.scanComplete | boolean, nullable | Set on `search` responses: `true` when the scan exhausted stored posts or filled the page with an exact `next` cursor, `false` when it hit the per-page row scan budget so `next` continues scanning older stored posts. Omitted on unfiltered listings.
 response MomentPostJob | object | A Moments post job as the API returns it: its operation, typed.
 response MomentPostJob.accountId | string, required | The account posting.
 response MomentPostJob.createdAt | string, required | When it was created, as an RFC 3339 time.
@@ -3701,7 +3709,7 @@ route GET /v1/accounts/{a}/downloads/{id}/content | scope varies, response appli
 route GET /v1/accounts/{a}/events | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.
 route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, response sse NativeEvent, sdk response NativeEvent | Stream events as server-sent events, resuming after a cursor or Last-Event-ID.
 route GET /v1/accounts/{a}/favorite-tags | scope read, response FavoriteTags, sdk response FavoriteTags | List the saved Favorites tags with how many favorites carry each.
-route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.
+route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first, or search saved favorites locally with search without syncing from WeChat. Without search, reading the first page also starts reading changes from WeChat in the background.
 route GET /v1/accounts/{a}/favorites/{id} | scope read, response Favorite, sdk response Favorite | Read one saved favorite with the fields of its type. Attachments are described, not downloaded.
 route GET /v1/accounts/{a}/favorites/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
 route GET /v1/accounts/{a}/favorites/{id}/channels/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
@@ -3730,7 +3738,7 @@ route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacke
 route GET /v1/accounts/{a}/mini-programs/{app} | scope read, response MiniProgram, sdk response MiniProgram | Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.
 route GET /v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package} | scope media, response application/octet-stream | Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
-route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.
+route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, one person's album or the posts they pinned to it, newest first, or locally search saved posts in sns.db with search without contacting WeChat. Without search, the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/status | scope read, response MomentsStatus, sdk response MomentsStatus | Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
 route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.

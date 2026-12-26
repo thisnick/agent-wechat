@@ -21,7 +21,7 @@ pub enum MomentNoticesCommand {
 
 #[derive(Subcommand)]
 pub enum MomentsCommand {
-    /// List the Moments feed, or one person's album, newest first.
+    /// List the Moments feed, or one person's album, newest first, or search saved Moments locally with --search without contacting WeChat.
     List {
         /// List this WeChat ID's album (your own included) instead of the feed.
         #[arg(long)]
@@ -29,6 +29,9 @@ pub enum MomentsCommand {
         /// List only the posts this person pinned to the top of their album.
         #[arg(long, requires = "author")]
         pinned: bool,
+        /// Search only saved Moments on this computer without contacting WeChat (whitespace-separated terms must all match).
+        #[arg(long, value_name = "TEXT", conflicts_with_all = ["refresh", "pinned"])]
+        search: Option<String>,
         /// Continue below this post ID: the previous page's `next`.
         #[arg(long)]
         before: Option<String>,
@@ -388,6 +391,7 @@ pub(super) async fn run(
         MomentsCommand::List {
             author,
             pinned,
+            search,
             before,
             limit,
             refresh,
@@ -397,6 +401,7 @@ pub(super) async fn run(
                 &[
                     ("author", author),
                     ("pinned", pinned.then(|| "true".to_owned())),
+                    ("search", search),
                     ("before", before),
                     ("limit", limit.map(|n| n.to_string())),
                     ("refresh", refresh.then(|| "true".to_owned())),
