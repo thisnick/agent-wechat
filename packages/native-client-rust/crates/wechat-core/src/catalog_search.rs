@@ -153,7 +153,11 @@ fn group_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
 /// empty and the name has Hanzi. A name without Hanzi derives nothing: its
 /// own text already matches, and joined words would match across spaces.
 /// Derivation takes each character's most common reading only.
-fn name_keys(name: Option<&str>, full: Option<&str>, initials: Option<&str>) -> Vec<String> {
+pub(crate) fn name_keys(
+    name: Option<&str>,
+    full: Option<&str>,
+    initials: Option<&str>,
+) -> Vec<String> {
     let Some(name) = non_empty(name) else {
         return Vec::new();
     };

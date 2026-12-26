@@ -990,6 +990,7 @@ wx official-accounts feed | - | Read saved Official Account article pushes in ne
 wx official-accounts feed --account-id | takes <ACCOUNT_ID> | Show only pushes from this Official Account username
 wx official-accounts feed --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
 wx official-accounts feed --limit | takes <LIMIT> | Maximum number of pushes to return (1 to 200)
+wx official-accounts feed --search | takes <SEARCH>, alias --q | Local text search over saved article titles, digests, URLs and publisher names or pinyin (also accepts --q)
 wx official-accounts follow | - | Follow an Official Account by direct ID (gh_...) or by --target-ref from `search`
 wx official-accounts follow --detach | switch | Return the queued operation immediately without waiting
 wx official-accounts follow --idempotency-key | takes <IDEMPOTENCY_KEY> | Stable idempotency key for this follow request. Generated automatically if omitted
@@ -1002,7 +1003,7 @@ wx official-accounts list | - | List followed Official Accounts from the saved p
 wx official-accounts list --cursor | takes <CURSOR> | Continuation cursor from the previous page's nextCursor
 wx official-accounts list --kind | takes <KIND>, values subscription|service|other | Filter by Official Account category
 wx official-accounts list --limit | takes <LIMIT> | Maximum number of accounts to return (1 to 200)
-wx official-accounts list --q | takes <Q> | Filter by case-insensitive text matching name, alias, ID, intro or verification info
+wx official-accounts list --q | takes <Q>, alias --search | Filter locally by text or Chinese pinyin matching name, remark, alias, ID, intro or verification info (also accepts --search)
 wx official-accounts list --starred | switch | Show only starred Official Accounts
 wx official-accounts menu | - | Show an Official Account's custom menu, or click one of its menu buttons
 wx official-accounts menu <ID> | position 1, required | Official Account username to inspect

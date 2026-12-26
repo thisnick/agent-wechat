@@ -27,8 +27,8 @@ impl OfficialAccountKindArg {
 pub(crate) enum OfficialAccountsCommand {
     /// List followed Official Accounts from the saved profile.
     List {
-        /// Filter by case-insensitive text matching name, alias, ID, intro or verification info.
-        #[arg(long)]
+        /// Filter locally by text or Chinese pinyin matching name, remark, alias, ID, intro or verification info (also accepts --search).
+        #[arg(long, alias = "search")]
         q: Option<String>,
         /// Filter by Official Account category.
         #[arg(long, value_enum)]
@@ -58,6 +58,9 @@ pub(crate) enum OfficialAccountsCommand {
         /// Show only pushes from this Official Account username.
         #[arg(long = "account-id")]
         account_id: Option<String>,
+        /// Local text search over saved article titles, digests, URLs and publisher names or pinyin (also accepts --q).
+        #[arg(long, alias = "q")]
+        search: Option<String>,
         /// Maximum number of pushes to return (1 to 200).
         #[arg(long)]
         limit: Option<u32>,
@@ -199,6 +202,7 @@ pub(crate) async fn run(r: &Remote, command: OfficialAccountsCommand) -> Result<
         }
         OfficialAccountsCommand::Feed {
             account_id,
+            search,
             limit,
             cursor,
         } => {
@@ -206,6 +210,7 @@ pub(crate) async fn run(r: &Remote, command: OfficialAccountsCommand) -> Result<
                 r.path("official-accounts/feed")?,
                 &[
                     ("accountId", account_id),
+                    ("search", search),
                     ("limit", limit.map(|n| n.to_string())),
                     ("cursor", cursor),
                 ],
@@ -359,5 +364,30 @@ mod tests {
         }
 
         assert!(Cli::try_parse_from(["wx", "official-accounts", "menu"]).is_err());
+    }
+
+    #[test]
+    fn official_accounts_cli_parses_list_and_feed_search_flags_and_aliases() {
+        for flag in ["--q", "--search"] {
+            let cli =
+                Cli::try_parse_from(["wx", "official-accounts", "list", flag, "sspai"]).unwrap();
+            match cli.command {
+                Command::OfficialAccounts {
+                    command: OfficialAccountsCommand::List { q, .. },
+                } => assert_eq!(q.as_deref(), Some("sspai"), "flag={flag}"),
+                _ => panic!("expected list command for {flag}"),
+            }
+        }
+
+        for flag in ["--search", "--q"] {
+            let cli =
+                Cli::try_parse_from(["wx", "official-accounts", "feed", flag, "coffee"]).unwrap();
+            match cli.command {
+                Command::OfficialAccounts {
+                    command: OfficialAccountsCommand::Feed { search, .. },
+                } => assert_eq!(search.as_deref(), Some("coffee"), "flag={flag}"),
+                _ => panic!("expected feed command for {flag}"),
+            }
+        }
     }
 }

@@ -6918,7 +6918,10 @@ nextCursor?: string,
 total: number, };
 export type OfficialAccountsQuery = {
 /**
- * Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.
+ * Optional local text filter matched case-insensitively (with full-width
+ * folding and Chinese pinyin matching) against name, remark, alias, ID,
+ * signature and verification text. Also accepts `search` and `query` as
+ * aliases.
  */
 q?: string,
 /**
@@ -6970,12 +6973,26 @@ items: Array<OfficialAccountFeedItem>,
 /**
  * Opaque continuation token for the next page, when older pushes exist.
  */
-nextCursor?: string, };
+nextCursor?: string,
+/**
+ * Populated when `search` is set: `true` if every saved push was scanned or
+ * the page filled cleanly, `false` if the per-request scan limit was reached
+ * before filling `limit` so `nextCursor` continues scanning older pushes.
+ * Omitted when `search` is absent.
+ */
+scanComplete?: boolean, };
 export type OfficialAccountFeedQuery = {
 /**
  * Restrict the feed to one Official Account username. Omit for all followed Official Accounts.
  */
 accountId?: string,
+/**
+ * Optional local text filter matched case-insensitively (with full-width
+ * folding and publisher pinyin matching) against saved article titles,
+ * digests, URLs and publisher metadata. Whitespace-separated terms use AND
+ * semantics. Also accepts `q` and `query` as aliases.
+ */
+search?: string,
 /**
  * Maximum number of pushes to return (1 to 200; default 50).
  */

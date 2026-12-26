@@ -155,11 +155,13 @@ Open the **Official** tab in the navigation rail to see the combined feed of sav
 
 ```bash
 wx official-accounts list
+wx official-accounts list --search "shaoshupai"
 wx official-accounts list --kind subscription --starred
 wx official-accounts get gh_example
 wx official-accounts refresh gh_example
 wx official-accounts feed --limit 20
 wx official-accounts feed --account-id gh_example
+wx official-accounts feed --search "coffee"
 wx official-accounts search exact_wechat_id
 wx official-accounts follow --target-ref TARGET_REF
 wx official-accounts follow gh_example
@@ -178,9 +180,11 @@ wx chats mute gh_example
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts?search=shaoshupai"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
 curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/refresh"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?limit=20"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?search=coffee"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"query":"exact_wechat_id"}' "$WX/accounts/$ACCOUNT/official-accounts/search"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: follow-1" \
@@ -197,7 +201,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: click-1" \
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/notices"
 ```
 
-Read, search, menu and notices routes need `read` scope; clicking a menu button needs `send` scope and an `Idempotency-Key`; follow, unfollow and star need `admin` scope. Following requires an `Idempotency-Key` header and accepts either an opaque `targetRef` returned by `search` or a direct `gh_` `id`. Notification settings (`notices`) are read-only. Each item in `feed` lists every article in the push with its zero-based `index`, which you pass to `GET /messages/{id}/article?item=<index>`.
+Read, search, menu and notices routes need `read` scope; clicking a menu button needs `send` scope and an `Idempotency-Key`; follow, unfollow and star need `admin` scope. Following requires an `Idempotency-Key` header and accepts either an opaque `targetRef` returned by `search` or a direct `gh_` `id`. Notification settings (`notices`) are read-only. Filtering followed accounts (`list --search` / `--q`, or `GET /official-accounts?search=...`) runs locally and matches Chinese names by full pinyin, pinyin initials, remark pinyin, alias and full-width text. Searching saved articles (`feed --search` / `--q`, or `GET /official-accounts/feed?search=...`) runs locally without contacting WeChat, keeps only matching articles in multi-article pushes with each article's original zero-based `index` for `GET /messages/{id}/article?item=<index>`, returns `nextCursor` whenever older pushes remain to scan, and returns `scanComplete: false` when the per-request scan limit is reached before filling `limit`.
 
 </TabItem>
 </Tabs>

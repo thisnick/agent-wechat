@@ -405,6 +405,7 @@ request OfficialAccountFeedQuery | object, rejects unknown fields | Query parame
 request OfficialAccountFeedQuery.accountId | string, nullable, default null | Restrict the feed to one Official Account username. Omit for all followed Official Accounts.
 request OfficialAccountFeedQuery.cursor | string, nullable, default null | Opaque pagination cursor from an earlier page's `nextCursor`.
 request OfficialAccountFeedQuery.limit | integer, nullable, min 0, format uint32, default null | Maximum number of pushes to return (1 to 200; default 50).
+request OfficialAccountFeedQuery.search | string, nullable, default null | Optional local text filter matched case-insensitively (with full-width folding and publisher pinyin matching) against saved article titles, digests, URLs and publisher metadata. Whitespace-separated terms use AND semantics. Also accepts `q` and `query` as aliases.
 request OfficialAccountMenuClickRequest | object, rejects unknown fields | Request body for clicking a custom menu button on a followed Official Account.
 request OfficialAccountMenuClickRequest.buttonId | integer, required, min 0, format uint32 | Server-assigned button identifier from `GET /official-accounts/{id}/menu`.
 request OfficialAccountMenuClickRequest.key | string, required | Event key of the `click` button from `GET /official-accounts/{id}/menu`.
@@ -416,7 +417,7 @@ request OfficialAccountsQuery | object, rejects unknown fields | Query parameter
 request OfficialAccountsQuery.cursor | string, nullable, default null | Opaque pagination cursor from an earlier page's `nextCursor`.
 request OfficialAccountsQuery.kind | string, nullable, values subscription|service|other, default null | Filter by Official Account kind (`subscription`, `service`, `other`).
 request OfficialAccountsQuery.limit | integer, nullable, min 0, format uint32, default null | Maximum number of accounts to return (1 to 200; default 50).
-request OfficialAccountsQuery.q | string, nullable, default null | Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.
+request OfficialAccountsQuery.q | string, nullable, default null | Optional local text filter matched case-insensitively (with full-width folding and Chinese pinyin matching) against name, remark, alias, ID, signature and verification text. Also accepts `search` and `query` as aliases.
 request OfficialAccountsQuery.starred | boolean, nullable, default null | Filter by starred state when provided.
 request OfficialProfileRequest | object, rejects unknown fields | Where to find the stopped official WeChat profile to attach as an account.
 request OfficialProfileRequest.accountId | string, nullable | ID of the account expected to own this profile. The request is refused if the profile is not already attached to that account.
@@ -3076,6 +3077,7 @@ response OfficialAccountFeed.items[].articles[].url | string, nullable | Validat
 response OfficialAccountFeed.items[].createdAt | string, nullable | When the push message was created, as an RFC 3339 timestamp.
 response OfficialAccountFeed.items[].messageId | string, required | Message ID to pass to `GET /messages/{id}/article?item=<N>` to read an article.
 response OfficialAccountFeed.nextCursor | string, nullable | Opaque continuation token for the next page, when older pushes exist.
+response OfficialAccountFeed.scanComplete | boolean, nullable | Populated when `search` is set: `true` if every saved push was scanned or the page filled cleanly, `false` if the per-request scan limit was reached before filling `limit` so `nextCursor` continues scanning older pushes. Omitted when `search` is absent.
 response OfficialAccountList | object | Paginated list of followed Official Accounts.
 response OfficialAccountList.items | array of object, required | Followed Official Accounts on this page.
 response OfficialAccountList.items[] | object | Public profile and local state of one Official Account.
@@ -3708,7 +3710,7 @@ route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, respons
 route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
 route GET /v1/accounts/{a}/moments/{id}/media/{index}/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a post's photo, video or thumbnail with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
 route GET /v1/accounts/{a}/official-accounts | scope read, query OfficialAccountsQuery, response OfficialAccountList, sdk response OfficialAccountList | List followed Official Accounts from the saved profile, with optional kind, star and search filters.
-route GET /v1/accounts/{a}/official-accounts/feed | scope read, query OfficialAccountFeedQuery, response OfficialAccountFeed, sdk response OfficialAccountFeed | Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes.
+route GET /v1/accounts/{a}/official-accounts/feed | scope read, query OfficialAccountFeedQuery, response OfficialAccountFeed, sdk response OfficialAccountFeed | Read saved Official Account article pushes in newest-first order, with optional local text search and per-item expansion for multi-article pushes.
 route GET /v1/accounts/{a}/official-accounts/{id} | scope read, response OfficialAccount, sdk response OfficialAccount | Show one followed Official Account's profile, flags and menu summary from the saved profile.
 route GET /v1/accounts/{a}/official-accounts/{id}/menu | scope read, response OfficialAccountMenu, sdk response OfficialAccountMenu | Read the parsed custom menu tree for one saved Official Account from the profile.
 route GET /v1/accounts/{a}/official-accounts/{id}/notices | scope read, response OfficialAccountNotices, sdk response OfficialAccountNotices | Read subscribe-message notification settings for one saved Official Account from WeChat (read-only).

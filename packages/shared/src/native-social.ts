@@ -224,7 +224,10 @@ export class NativeSocialMethods extends NativeImageMethods {
   refreshOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
     return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/refresh`, { method: "POST", signal });
   }
-  /** Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes. */
+  /**
+   * Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article
+   * pushes, or filtering locally to matching articles while preserving each item's original `index` when `search` is set.
+   */
   officialAccountsFeed(accountId: string, query: OfficialAccountFeedQuery = {}, signal?: AbortSignal): Promise<OfficialAccountFeed> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
