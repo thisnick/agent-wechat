@@ -402,9 +402,9 @@ impl Core {
     }
 
     /// The address of a stored Moments post's shared article or link.
-    fn moment_article_link(&self, account: &str, id: u64) -> Result<String> {
+    pub(crate) fn moment_article_link(&self, account: &str, id: u64) -> Result<String> {
         ensure!(
-            !self.has_deletion_receipt(account, id)?,
+            !self.is_moment_deleted(account, id)?,
             codes::MOMENT_NOT_FOUND
         );
         let reader = self.profile_reader_owned(account)?;

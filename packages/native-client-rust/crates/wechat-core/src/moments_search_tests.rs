@@ -14,6 +14,7 @@ const BIG: u64 = 1 << 63;
 #[derive(Default)]
 struct CountingMomentsUpstream {
     calls: AtomicUsize,
+    replies: std::sync::Mutex<std::collections::VecDeque<Result<MomentsReply>>>,
 }
 
 impl crate::upstream::Upstream for CountingMomentsUpstream {
@@ -22,6 +23,9 @@ impl crate::upstream::Upstream for CountingMomentsUpstream {
     }
     fn moments(&self, _: &mut AccountState, _: &MomentsRequest) -> Result<MomentsReply> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(reply) = self.replies.lock().unwrap().pop_front() {
+            return reply;
+        }
         bail!("local moments search must never contact upstream");
     }
 }
@@ -638,7 +642,9 @@ async fn moments_search_excludes_sync_deleted_friend_posts_and_prunes_tombstone(
             "lantern festival live",
         )],
     );
-    f.core.prune_cleared_deleted_listed("one").unwrap();
+    f.core
+        .prune_cleared_deleted_listed("one", &[friend_live])
+        .unwrap();
     assert!(f
         .core
         .store
@@ -727,6 +733,378 @@ async fn moments_search_excludes_own_deleted_posts_after_receipt_expires() {
         [live_id.as_str()]
     );
     assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_listed_tombstone_clears_when_friend_post_returns_live() {
+    use wechat_protocol::moments::{SnsObject, UserPage};
+
+    let f = MomentsFixture::new();
+    let friend_page_tid = BIG + 401;
+    let friend_detail_tid = BIG + 402;
+    let friend_page_post = text_post(
+        friend_page_tid,
+        "wxid_friend",
+        "Alice",
+        "lantern restored via page",
+    );
+    let friend_detail_post = text_post(
+        friend_detail_tid,
+        "wxid_friend",
+        "Alice",
+        "lantern restored via refresh",
+    );
+    f.store_feed(vec![friend_page_post.clone(), friend_detail_post.clone()]);
+    f.store_album(
+        "wxid_friend",
+        vec![friend_page_post.clone(), friend_detail_post.clone()],
+    );
+    for tid in [friend_page_tid, friend_detail_tid] {
+        wechat_profile::apply_moment_deleted(&f.location, &f.keys, tid, &f.write_options())
+            .unwrap();
+        f.core.sync_deleted_listed("one", tid).await.unwrap();
+        assert!(f
+            .core
+            .store
+            .runtime("one", &format!("moment-deleted-listed:{tid}"))
+            .unwrap()
+            .is_some());
+    }
+
+    let to_sns_object = |p: &MomentObject| SnsObject {
+        id: p.id,
+        username: "wxid_friend".into(),
+        nickname: p.nickname.clone(),
+        create_time: p.create_time,
+        object_desc: p.object_desc.clone(),
+        ..Default::default()
+    };
+    // 1. WeChat returns `friend_page_tid` live in a friend album refresh -> tombstone clears.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(MomentsReply::UserPage(
+            UserPage {
+                objects: vec![to_sns_object(&friend_page_post)],
+                ..Default::default()
+            },
+            Default::default(),
+        )));
+    let album_page = f
+        .core
+        .moments_page(
+            "one",
+            MomentQuery::new(Some("wxid_friend"), None, Some(20))
+                .unwrap()
+                .with_refresh(true),
+        )
+        .await
+        .unwrap();
+    let page_id = friend_page_tid.to_string();
+    assert_eq!(ids(&album_page), [page_id.as_str()]);
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{friend_page_tid}"))
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        ids(&f.search(Some("wxid_friend"), "lantern").await),
+        [page_id.as_str()]
+    );
+    assert!(
+        !f.core
+            .moment_post("one", friend_page_tid, false)
+            .await
+            .unwrap()
+            .deleted
+    );
+
+    // 2. Direct detail read with `refresh=true` asks WeChat even while tombstoned; when WeChat
+    // returns the friend's post live (`delete_flag = 0`), the tombstone clears.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(MomentsReply::ObjectDetail(Some(Box::new(
+            to_sns_object(&friend_detail_post),
+        )))));
+    let refreshed = f
+        .core
+        .moment_post("one", friend_detail_tid, true)
+        .await
+        .unwrap();
+    assert!(!refreshed.deleted);
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{friend_detail_tid}"))
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_listed_tombstone_survives_stale_album_while_own_receipt_active() {
+    use wechat_protocol::moments::{SnsObject, UserPage};
+
+    let f = MomentsFixture::new();
+    let own_tid = BIG + 403;
+    let own_post = text_post(own_tid, "wxid_self", "Self", "lantern own deleted");
+    f.store_feed(vec![own_post.clone()]);
+    f.store_album("wxid_self", vec![own_post.clone()]);
+
+    f.core
+        .store
+        .put_runtime(
+            "one",
+            &format!("moment-deleted:{own_tid}"),
+            br#"{"deletedAt":1790000902,"createTime":1790000000}"#,
+        )
+        .unwrap();
+    wechat_profile::apply_moment_deleted(&f.location, &f.keys, own_tid, &f.write_options())
+        .unwrap();
+    f.core.sync_deleted_listed("one", own_tid).await.unwrap();
+
+    // A stale self-album page returning an own post that still has an active `moment-deleted:`
+    // receipt MUST keep `moment-deleted-listed:` so it stays hidden even after receipt expiry.
+    let own_sns = SnsObject {
+        id: own_post.id,
+        username: "wxid_self".into(),
+        nickname: own_post.nickname.clone(),
+        create_time: own_post.create_time,
+        object_desc: own_post.object_desc.clone(),
+        ..Default::default()
+    };
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(MomentsReply::UserPage(
+            UserPage {
+                objects: vec![own_sns],
+                ..Default::default()
+            },
+            Default::default(),
+        )));
+    let own_album = f
+        .core
+        .moments_page(
+            "one",
+            MomentQuery::new(Some("wxid_self"), None, Some(20))
+                .unwrap()
+                .with_refresh(true),
+        )
+        .await
+        .unwrap();
+    assert!(own_album.items.is_empty());
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{own_tid}"))
+        .unwrap()
+        .is_some());
+
+    // Expire the 30-day receipt: the kept tombstone still hides `own_tid`.
+    let now = chrono::Utc::now().timestamp();
+    settle_store_retention(&f.core.store, now);
+    settle_store_retention(&f.core.store, now + 32 * 86_400);
+    assert!(f
+        .search(Some("wxid_self"), "lantern")
+        .await
+        .items
+        .is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_listed_post_blocks_live_post_cached_media_stream_and_shared_article() {
+    use crate::moments_sync::tests::{group, item};
+    use wechat_protocol::moments::{SyncReply, SYNC_CMD_ACTION_GROUP};
+
+    let f = MomentsFixture::new();
+    let tid = BIG + 501;
+    let article_url = "https://mp.weixin.qq.com/s/test-deleted-listed-article";
+    let xml = format!(
+        "<TimelineObject><username>wxid_friend</username>\
+         <contentDesc>lantern shared story</contentDesc>\
+         <ContentObject><type>3</type><title>Lantern Article</title>\
+         <contentUrl>{article_url}</contentUrl><mediaList><media><id>m501</id><type>2</type>\
+         <url>https://mmsns.qpic.cn/sns/m501/0</url></media></mediaList>\
+         </ContentObject></TimelineObject>"
+    );
+    let post = MomentObject {
+        id: tid,
+        nickname: "Alice".into(),
+        create_time: 1_790_000_500,
+        object_desc: xml.into_bytes(),
+        ..Default::default()
+    };
+    f.store_feed(vec![post.clone()]);
+    f.store_album("wxid_friend", vec![post.clone()]);
+
+    // Cache valid 1x1 PNG bytes for media index 0 so cached-hit paths run before `moment_post`.
+    let png_hex = "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489\
+                   0000000d49444154789c63606060f80f00010401005fe5c34b0000000049454e44ae426082";
+    let png: Vec<u8> = (0..png_hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&png_hex[i..i + 2], 16).unwrap())
+        .collect();
+    let stored = f.core.stored_moment("one", tid).await.unwrap().unwrap();
+    wechat_profile::apply_moment_media(
+        &f.location,
+        &f.keys,
+        &stored,
+        0,
+        wechat_profile::MomentMediaVariant::Full,
+        &png,
+        &f.write_options(),
+    )
+    .unwrap();
+
+    let id_str = tid.to_string();
+    // Baseline before deletion: live post, cached media, cached stream, and article link all work.
+    assert_eq!(f.core.live_moment_post("one", tid).await.unwrap().id, tid);
+    assert_eq!(
+        f.core
+            .moment_media("one", &id_str, 0, false)
+            .await
+            .unwrap()
+            .bytes,
+        png
+    );
+    assert!(f
+        .core
+        .moment_media_stream("one", &id_str, 0, false, Default::default())
+        .await
+        .is_ok());
+    assert_eq!(f.core.moment_article_link("one", tid).unwrap(), article_url);
+
+    // Apply friend's sync DeletePost (type 11) while album row remains -> writes tombstone.
+    let delete_reply = SyncReply {
+        commands: vec![item(
+            SYNC_CMD_ACTION_GROUP,
+            group(tid, 11, "del-friend-media", 0, 0, 1_790_000_950),
+        )],
+        ..Default::default()
+    };
+    f.core.stage_moments_reply("one", &delete_reply).unwrap();
+    f.core.apply_staged_moments("one").await.unwrap();
+
+    // All four readers + unfiltered album list refuse/hide the deleted post with 0 upstream calls.
+    let live_err = f
+        .core
+        .live_moment_post("one", tid)
+        .await
+        .err()
+        .expect("deleted post must fail live_moment_post");
+    assert!(codes::MOMENT_NOT_FOUND.is(&live_err));
+    assert!(codes::MOMENT_NOT_FOUND.is(&f
+        .core
+        .moment_media("one", &id_str, 0, false)
+        .await
+        .unwrap_err()));
+    let stream_err = match f
+        .core
+        .moment_media_stream("one", &id_str, 0, false, Default::default())
+        .await
+    {
+        Ok(_) => panic!("cached media stream must not be served for a deleted post"),
+        Err(err) => err,
+    };
+    assert!(codes::MOMENT_NOT_FOUND.is(&stream_err));
+    assert!(codes::MOMENT_NOT_FOUND.is(&f.core.moment_article_link("one", tid).unwrap_err()));
+    assert!(codes::MOMENT_NOT_FOUND.is(&f.core.moment_article("one", &id_str).await.unwrap_err()));
+    let stored_album = super::super::page::stored_page(
+        &f.core,
+        "one",
+        &MomentTimeline::Album("wxid_friend".into()),
+        None,
+        20,
+        None,
+        false,
+    )
+    .unwrap();
+    assert!(stored_album.items.is_empty());
+    assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
+
+    // Once WeChat returns the friend's post live again, clearing the tombstone restores all reads.
+    f.core.prune_cleared_deleted_listed("one", &[tid]).unwrap();
+    assert_eq!(f.core.live_moment_post("one", tid).await.unwrap().id, tid);
+    assert_eq!(
+        f.core
+            .moment_media("one", &id_str, 0, false)
+            .await
+            .unwrap()
+            .bytes,
+        png
+    );
+    assert!(f
+        .core
+        .moment_media_stream("one", &id_str, 0, false, Default::default())
+        .await
+        .is_ok());
+    assert_eq!(f.core.moment_article_link("one", tid).unwrap(), article_url);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_of_deleted_listed_post_handles_refusal_empty_and_transport_error() {
+    let f = MomentsFixture::new();
+    let tid = BIG + 551;
+    let post = text_post(tid, "wxid_friend", "Alice", "lantern refresh check");
+    f.store_feed(vec![post.clone()]);
+    f.store_album("wxid_friend", vec![post]);
+    wechat_profile::apply_moment_deleted(&f.location, &f.keys, tid, &f.write_options()).unwrap();
+    f.core.sync_deleted_listed("one", tid).await.unwrap();
+    let key = format!("moment-deleted-listed:{tid}");
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
+
+    // 1. WeChat refuses lookup as deleted (-2): returns stored post with deleted=true and keeps marker.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(wechat_protocol::ServiceRejected::new(
+            wechat_protocol::Service::Moments,
+            -2,
+        )
+        .into()));
+    let refused = f.core.moment_post("one", tid, true).await.unwrap();
+    assert!(refused.deleted);
+    assert_eq!(refused.post.id, tid);
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
+
+    // 2. WeChat returns no post (empty detail reply): returns stored post with deleted=true and keeps marker.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(MomentsReply::ObjectDetail(None)));
+    let empty = f.core.moment_post("one", tid, true).await.unwrap();
+    assert!(empty.deleted);
+    assert_eq!(empty.post.id, tid);
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
+
+    // 3. Transport failure propagates as an error rather than pretending the post was checked.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "transport reset",
+        )
+        .into()));
+    let err = f
+        .core
+        .moment_post("one", tid, true)
+        .await
+        .err()
+        .expect("transport error on refresh must not be swallowed");
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+        Some(std::io::ErrorKind::ConnectionReset)
+    );
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
 }
 
 #[test]

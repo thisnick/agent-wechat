@@ -36,10 +36,15 @@ pub(crate) struct FavoriteSearchStats {
     pub(crate) xml_parsed: usize,
 }
 
-fn cursor_query_hash(item_type: Option<i32>, tag: Option<u32>, terms: &[String]) -> String {
+fn cursor_query_hash(
+    item_type: Option<i32>,
+    tag: Option<u32>,
+    starred: Option<bool>,
+    terms: &[String],
+) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"favorites-search|");
-    hasher.update(format!("{item_type:?}|{tag:?}|").as_bytes());
+    hasher.update(format!("{item_type:?}|{tag:?}|{starred:?}|").as_bytes());
     for term in terms {
         hasher.update(term.as_bytes());
         hasher.update(b"\0");
@@ -219,7 +224,7 @@ impl Core {
         let limit = filter.limit.unwrap_or(DEFAULT_LIMIT);
         ensure!((1..=MAX_LIMIT).contains(&limit), codes::INVALID_REQUEST);
         ensure!(max_scan_rows > 0, codes::INVALID_REQUEST);
-        let hash = cursor_query_hash(item_type, filter.tag, terms);
+        let hash = cursor_query_hash(item_type, filter.tag, filter.starred, terms);
         let mut after = filter
             .cursor
             .as_deref()
@@ -258,6 +263,12 @@ impl Core {
                     &contacts,
                     &mut stats,
                 ) {
+                    if filter
+                        .starred
+                        .is_some_and(|want| summary.starred != Some(want))
+                    {
+                        continue;
+                    }
                     if items.len() == limit {
                         has_more_matches = true;
                         break;
