@@ -107,7 +107,7 @@ export function MomentsAlbum({
 
   const effectiveMode = isOwnAlbum ? viewMode : "feed";
   const monthGroups = effectiveMode === "grid" ? groupMomentsByMonth(unpinnedPosts) : [];
-  const datedAnchorRef = useRef<HTMLDivElement | null>(null);
+  const datedAnchorRef = useRef<HTMLElement | null>(null);
   const getScrollContainer = useCallback(() => scrollRef.current, []);
   const pinnedKey = pinnedPosts.map((post) => post.id).join(",");
   useAlbumScrollAnchor({
@@ -248,20 +248,16 @@ export function MomentsAlbum({
                   </div>
                 </section>
               )}
-              {monthGroups.length > 0 && (
-                <div ref={datedAnchorRef} className="moments-album-months">
-                  {monthGroups.map((group) => (
-                    <section key={group.key} className="moments-month-group">
-                      <h3 className="moments-month-heading">{group.label}</h3>
-                      <div className="moments-album-grid">
-                        {group.items.map((post) => (
-                          <AlbumGridTile key={post.id} connection={connection} accountId={accountId} post={post} onOpenDetail={onOpenDetail} />
-                        ))}
-                      </div>
-                    </section>
-                  ))}
-                </div>
-              )}
+              {monthGroups.map((group, index) => (
+                <section key={group.key} ref={index === 0 ? datedAnchorRef : undefined} className="moments-month-group">
+                  <h3 className="moments-month-heading">{group.label}</h3>
+                  <div className="moments-album-grid">
+                    {group.items.map((post) => (
+                      <AlbumGridTile key={post.id} connection={connection} accountId={accountId} post={post} onOpenDetail={onOpenDetail} />
+                    ))}
+                  </div>
+                </section>
+              ))}
             </div>
           ) : (
             <div className="moments-feed-list">
@@ -289,7 +285,12 @@ export function MomentsAlbum({
                 </div>
               )}
               {unpinnedPosts.length > 0 && (
-                <div ref={datedAnchorRef} className="moments-feed-list">
+                <div
+                  ref={(node) => {
+                    datedAnchorRef.current = node;
+                  }}
+                  className="moments-feed-list"
+                >
                   {unpinnedPosts.map((post) => (
                     <MomentPostCard
                       key={post.id}
