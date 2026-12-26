@@ -1,7 +1,8 @@
 //! Desktop text (tray, dialogs, notifications) in the user's language.
 //!
-//! The text comes from the UI's catalogs under `desktopShell.*`, compiled in, so the
-//! app and the UI share one source. English is the fallback for a missing key.
+//! The text comes from the UI's catalogs, compiled in, so the app and the UI share one
+//! source: `desktopShell.*`, and keys the UI shows too, such as `messageSummary.*`.
+//! English is the fallback for a missing key.
 //! The UI reports the language it shows through the `desktop_language` command.
 use serde_json::Value;
 use std::sync::{OnceLock, RwLock};
@@ -52,8 +53,13 @@ pub fn language() -> &'static str {
 }
 
 fn lookup(language: &str, key: &str) -> Option<&'static str> {
+    lookup_shared(language, &format!("desktopShell.{key}"))
+}
+
+/// A key from any part of the catalog, such as `messageSummary.transfer`.
+fn lookup_shared(language: &str, key: &str) -> Option<&'static str> {
     let (_, catalog) = catalogs().iter().find(|(tag, _)| *tag == language)?;
-    let mut node = catalog.get("desktopShell")?;
+    let mut node = catalog;
     for part in key.split('.') {
         node = node.get(part)?;
     }
@@ -64,6 +70,15 @@ fn lookup(language: &str, key: &str) -> Option<&'static str> {
 pub fn text_in(language: &str, key: &str) -> String {
     lookup(language, key)
         .or_else(|| lookup("en", key))
+        .unwrap_or(key)
+        .to_owned()
+}
+
+/// Text the UI shows too, by its full key such as `messageSummary.transfer`, so an
+/// alert and the chat list use the same words. Falls back like [`text_in`].
+pub fn shared_text_in(language: &str, key: &str) -> String {
+    lookup_shared(language, key)
+        .or_else(|| lookup_shared("en", key))
         .unwrap_or(key)
         .to_owned()
 }

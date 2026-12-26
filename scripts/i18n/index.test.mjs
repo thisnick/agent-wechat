@@ -70,6 +70,12 @@ test("desktop keys are read from the Rust text functions", () => {
   ]);
 });
 
+test("the desktop app may share the UI's keys, which must exist", () => {
+  const rust = 'text("trayOpen"); shared_text_in(language, "app.items"); shared_text_in(language, "app.gone");';
+  const problems = run({ ...base, "locales/zh-CN.json": "{}", "src/main.ts": 't("app.hello", { name });', "rs/main.rs": rust });
+  assert.deepEqual(problems, ["rs/main.rs: app.gone: used by the desktop app but missing from en.json"]);
+});
+
 test("helpers", () => {
   assert.deepEqual(flatten({ a: { b: "x", c: { d: "y" } } }), { "a.b": "x", "a.c.d": "y" });
   assert.equal(baseKey("a.items_other"), "a.items");

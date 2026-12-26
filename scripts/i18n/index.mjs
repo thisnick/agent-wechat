@@ -33,7 +33,7 @@ export const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 export const ui = {
   locales: "packages/client-ui/locales",
   code: ["packages/client-ui/src"],
-  // The desktop app reads `desktopShell.*` keys from the same catalogs.
+  // The desktop app reads `desktopShell.*` and keys it shares with the UI from the same catalogs.
   desktopCode: ["packages/desktop/src-tauri/src"],
   registries: {
     "packages/client-ui/src/i18n.ts": /tag: "([^"]+)"/g,
@@ -123,6 +123,11 @@ export function desktopKeyLiterals(source) {
   return found;
 }
 
+/** Full keys the desktop app shares with the UI, passed to `shared_text_in(language, key)`. */
+export function sharedKeyLiterals(source) {
+  return new Set([...source.matchAll(/(?<![\w.])shared_text_in\(\s*[^,]+,\s*"([\w.]+)"/g)].map((match) => match[1]));
+}
+
 /**
  * Checks the UI catalogs. `read(path)` returns a file's text, relative to the repository
  * root, and `list(dir, extensions)` lists files; both are swappable for tests.
@@ -176,8 +181,9 @@ export function checkUi({ read, list, config = ui }) {
   }
   // i18n.rs defines the lookup and tests it with made-up keys.
   for (const file of config.desktopCode.flatMap((dir) => list(dir, [".rs"])).filter((file) => !file.endsWith("/i18n.rs"))) {
-    for (const key of desktopKeyLiterals(read(file))) {
-      const full = `desktopShell.${key}`;
+    const source = read(file);
+    const keys = [...[...desktopKeyLiterals(source)].map((key) => `desktopShell.${key}`), ...sharedKeyLiterals(source)];
+    for (const full of keys) {
       used.add(full);
       if (!enBases.has(full)) problems.push({ file, key: full, message: "used by the desktop app but missing from en.json" });
     }
