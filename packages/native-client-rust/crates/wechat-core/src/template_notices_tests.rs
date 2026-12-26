@@ -412,6 +412,54 @@ fn plain_system_notice_updates_preview_without_raising_unread() {
     );
 }
 
+/// A notice with a web link keeps its original content in the message row, and
+/// the body, the stored chat-list summary and the preview are its sentence.
+#[test]
+fn linked_system_notice_stores_and_previews_its_sentence() {
+    let (_temp, core) = joined_fixture();
+    let notice = "Your account has been restricted from chatting in this group. \
+        Tap <a href=\"https://security.wechat.com/security/acct/x?t=unban/index&scene_type=0\">\
+        Learn More</a>.";
+    let sentence = "Your account has been restricted from chatting in this group. Tap Learn More.";
+    core.apply_sync_command(
+        "one",
+        &add(10000, ROOM, OWN, notice.as_bytes(), 980, 450),
+        "projected:linked:notice",
+        "live",
+    )
+    .unwrap();
+    let reader = core.profile_reader("one").unwrap();
+    let rows = reader
+        .messages_by_server_id(ROOM, "980", Some(OWN))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].content.text.as_deref(), Some(notice));
+
+    let id = crate::message_id(&rows[0].id).unwrap();
+    assert_eq!(core.message("one", &id).unwrap()["body"], sentence);
+
+    let threads = reader
+        .threads(&ListQuery {
+            search: Some(ROOM.into()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        threads.items[0].raw_fields.get("summary"),
+        Some(&SqlValue::Text(sentence.into()))
+    );
+    let page = core
+        .catalog_page("one", "threads", None, &Default::default())
+        .unwrap();
+    let preview = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == ROOM)
+        .unwrap();
+    assert_eq!(preview["lastMessage"]["text"], sentence);
+}
+
 #[test]
 fn direct_chat_transfer_and_other_member_group_notices_never_raise_unread() {
     let (_temp, core) = joined_fixture();
