@@ -184,7 +184,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-simulator/src/engine.rs": {
-    "lines": 1610,
+    "lines": 1581,
     "longLines": 1
   },
   "packages/native-client-rust/crates/wechat-store/src/call_actions.rs": {

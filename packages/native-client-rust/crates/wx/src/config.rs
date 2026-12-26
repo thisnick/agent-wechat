@@ -73,6 +73,7 @@ struct FileConfig {
     profile_format_key_file: Option<PathBuf>,
     session_renewal_seconds: Option<u64>,
     computer_name: Option<String>,
+    allow_unsafe_protocol: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,6 +96,38 @@ pub struct ServerConfig {
     pub session_renewal_seconds: Option<u64>,
     /// Device name reported to WeChat for every login and session renewal.
     pub computer_name: String,
+    /// Enable the opt-in `/unsafe/*` routes (file-only, off by default).
+    pub allow_unsafe_protocol: bool,
+}
+
+impl ServerConfig {
+    /// Construct a fallback config used by diagnostics when `server/config.toml` cannot be loaded.
+    pub fn fallback(
+        config_file: PathBuf,
+        config_present: bool,
+        data_dir: PathBuf,
+        token_file: PathBuf,
+        token_explicit: bool,
+        listen: SocketAddr,
+    ) -> Self {
+        Self {
+            schema_version: 1,
+            config_present,
+            config_file,
+            data_dir,
+            token_file,
+            token_explicit,
+            storage_key_file: None,
+            profile_format_key_file: None,
+            listen,
+            network_listen: None,
+            tls_cert_file: None,
+            tls_key_file: None,
+            session_renewal_seconds: None,
+            computer_name: wechat_core::Core::DEFAULT_COMPUTER_NAME.to_owned(),
+            allow_unsafe_protocol: false,
+        }
+    }
 }
 
 fn absolute(path: &Path, base: &Path) -> Result<PathBuf> {
@@ -287,6 +320,7 @@ pub fn resolve_with_source(
             tls_key_file,
             session_renewal_seconds: file.session_renewal_seconds,
             computer_name,
+            allow_unsafe_protocol: file.allow_unsafe_protocol.unwrap_or(false),
         },
         source,
     ))
@@ -464,6 +498,32 @@ mod tests {
             t.path()
         )
         .is_err());
+    }
+    #[test]
+    fn allow_unsafe_protocol_defaults_false_and_reads_from_server_config_only() {
+        let t = tempfile::tempdir().unwrap();
+        let env = Environment {
+            home: Some(t.path().to_owned()),
+            ..Default::default()
+        };
+        assert!(
+            !resolve(&Overrides::default(), &env, t.path())
+                .unwrap()
+                .allow_unsafe_protocol
+        );
+
+        let cfg_path = t.path().join("server.toml");
+        std::fs::write(&cfg_path, "schemaVersion = 1\nallowUnsafeProtocol = true\n").unwrap();
+        let resolved = resolve(
+            &Overrides {
+                server_config: Some(cfg_path),
+                ..Default::default()
+            },
+            &env,
+            t.path(),
+        )
+        .unwrap();
+        assert!(resolved.allow_unsafe_protocol);
     }
 }
 

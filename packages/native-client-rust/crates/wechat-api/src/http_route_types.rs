@@ -8,6 +8,9 @@ pub(crate) enum Scope {
     Owner,
     /// A token with this scope (the `admin` scope passes every check).
     One(&'static str),
+    /// Opt-in unsafe scope: requires `allowUnsafeProtocol = true` in `server/config.toml`
+    /// and this exact scope (refuses the owner token and `admin`).
+    Unsafe(&'static str),
     /// A token with every one of these scopes.
     All(&'static [&'static str]),
     /// The scope depends on the request.

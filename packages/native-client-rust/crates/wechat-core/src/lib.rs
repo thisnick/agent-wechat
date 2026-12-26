@@ -153,6 +153,7 @@ mod own_profile;
 mod own_profile_types;
 mod pagination;
 mod text_status_types;
+mod unsafe_rpc_types;
 pub use own_profile::{
     OwnCoverImage, OwnProfileCover, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion,
     OwnProfileView, OwnQrCodeStyle, OwnQrImage,
@@ -161,6 +162,11 @@ pub use text_status_types::{
     OwnTextStatus, OwnTextStatusClearResult, OwnTextStatusView, SetOwnTextStatusInput,
     TextStatusIcon, TextStatusIconCatalog, TextStatusIconGroup, TextStatusVisibility,
     CUSTOM_TEXT_STATUS_ICON_ID, MAX_CUSTOM_ICON_LABEL_UNITS,
+};
+pub use unsafe_rpc_types::{
+    UnsafeRpcAlreadySubmitted, UnsafeRpcBaseRequestMode, UnsafeRpcEnvelopeRejected,
+    UnsafeRpcPriorState, UnsafeRpcRequest, UnsafeRpcResponse, UnsafeRpcTransport,
+    DEFAULT_UNSAFE_RPC_TIMEOUT_SECONDS,
 };
 /// Prepared Moments cover thumbnail and full-resolution image pair.
 pub use wechat_media::PreparedMomentsCover;

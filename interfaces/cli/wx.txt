@@ -1258,4 +1258,18 @@ wx tokens revoke <ID> | position 1, required | Token ID from wx tokens list
 wx transfers | - | List transfers still waiting for their receiver
 wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
 wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
+wx unsafe | hidden | UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG, with dedicated unsafe-* scopes)
+wx unsafe rpc | - | UNSUPPORTED: Send a raw authenticated short-link request on the active session with no blocklist
+wx unsafe rpc --base-request-scene | takes <BASE_REQUEST_SCENE> | Scene number placed inside the prepended BaseRequest (requires --prepend-base-request; default 0)
+wx unsafe rpc --body-base64 | takes <BASE64> | Standard base64-encoded request payload bytes (max 512 KiB decoded)
+wx unsafe rpc --body-file | takes <PATH> | Read raw request payload bytes from a local regular file (recommended over inline flags; max 512 KiB)
+wx unsafe rpc --body-hex | takes <HEX> | Hexadecimal-encoded request payload bytes (max 512 KiB decoded)
+wx unsafe rpc --cgi | required, takes <CGI> | Non-zero WeChat command number for the authenticated short-link envelope
+wx unsafe rpc --idempotency-key | takes <IDEMPOTENCY_KEY> | Stable idempotency key preventing accidental duplicate submission (auto-generated if omitted)
+wx unsafe rpc --out-file | takes <PATH> | Write raw decrypted reply bytes to a private (0600) file instead of printing them to stdout
+wx unsafe rpc --out-format | takes <OUT_FORMAT>, default base64, values base64|hex | Encoding used when printing reply bytes to stdout (base64 or hex; default base64)
+wx unsafe rpc --path | required, takes <PATH> | Short-link request path starting with `/` (ASCII printable, no query, fragment or `..`, max 256 bytes)
+wx unsafe rpc --prepend-base-request | switch | Ask the daemon to build protobuf field 1 (BaseRequest) from the live session and prepend it ahead of the supplied body bytes
+wx unsafe rpc --timeout | takes <TIMEOUT>, default 30 | Per-request transport timeout in seconds (1..=60; default 30)
+wx unsafe rpc --yes | switch | Confirm that you understand the session, account and financial risks and want to send this raw request
 wx version | - | Show the CLI version, build target and API capabilities

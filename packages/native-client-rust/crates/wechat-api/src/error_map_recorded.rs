@@ -648,6 +648,12 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_quote_reference",
     ),
+    (codes::INVALID_RAW_RPC_BODY, 400, "invalid_raw_rpc_body"),
+    (
+        codes::INVALID_RAW_RPC_REQUEST,
+        400,
+        "invalid_raw_rpc_request",
+    ),
     (
         codes::INVALID_READ_NOTIFICATION_STATE,
         400,

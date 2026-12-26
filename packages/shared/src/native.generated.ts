@@ -3882,7 +3882,7 @@ skippedControls: Array<SkippedControlCount>,
  * Number of retired idempotency key and operation ID digests kept to prevent replay.
  */
 retiredKeys: number, };
-export type TokenScope = "read" | "media" | "send" | "read-state" | "login" | "calls" | "admin";
+export type TokenScope = "read" | "media" | "send" | "read-state" | "login" | "calls" | "admin" | "unsafe-rpc";
 export type NativeTokenKind = "owner" | "scoped";
 export type NativeAuthContext = {
 /**
@@ -3906,7 +3906,8 @@ tokenName?: string,
  */
 accounts: Array<string>,
 /**
- * Permission scopes granted to this token (all scopes for the owner token).
+ * Permission scopes granted to this token (all standard scopes for the owner token,
+ * excluding opt-in `unsafe-*` scopes).
  */
 scopes: Array<TokenScope>,
 /**
@@ -3923,7 +3924,10 @@ name: string,
  */
 accounts: Array<string>,
 /**
- * Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls` or `admin`.
+ * Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,
+ * or the opt-in unsafe scope `unsafe-rpc`. Only the owner token may mint tokens (including
+ * unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather
+ * than a security boundary against a holder of the owner token.
  */
 scopes: Array<TokenScope>,
 /**
@@ -5739,6 +5743,62 @@ sha256: string,
  * When the upload was stored, as an RFC 3339 time.
  */
 createdAt: string, };
+export type UnsafeRpcTransport = "short" | "long";
+export type UnsafeRpcBaseRequestMode = "caller" | "prepend_field_1";
+export type UnsafeRpcRequest = {
+/**
+ * Transport to use (`short` only; `long` returns `400 unsupported_transport`).
+ */
+transport?: UnsafeRpcTransport,
+/**
+ * Non-zero WeChat command number for the authenticated short-link envelope.
+ */
+cgi: number,
+/**
+ * Short-link path starting with `/` (ASCII printable, no query, fragment or `..`, max 256 bytes).
+ */
+path: string,
+/**
+ * Standard base64-encoded request payload bytes (max 512 KiB decoded). Never logged or stored.
+ */
+bodyBase64: string,
+/**
+ * Whether the caller provides protobuf field 1 (`caller`) or asks the daemon to prepend `BaseRequest` (`prepend_field_1`).
+ */
+baseRequest?: UnsafeRpcBaseRequestMode,
+/**
+ * Scene number placed inside the prepended `BaseRequest` when `baseRequest` is `prepend_field_1`. Defaults to `0`.
+ */
+baseRequestScene?: number,
+/**
+ * Per-request transport timeout in seconds (`1..=60`, default `30`).
+ */
+timeoutSeconds?: number, };
+export type UnsafeRpcResponse = {
+/**
+ * Transport that carried the exchange.
+ */
+transport: UnsafeRpcTransport,
+/**
+ * Command number echoed from the request.
+ */
+cgi: number,
+/**
+ * Short-link path echoed from the request.
+ */
+path: string,
+/**
+ * Standard base64-encoded decrypted reply payload bytes (max 4 MiB decoded). Never logged or stored.
+ */
+replyBase64: string,
+/**
+ * Byte length of the decoded reply payload.
+ */
+replyBytes: number,
+/**
+ * True when the verified outer envelope carried a non-empty updated session cookie that was saved.
+ */
+cookieUpdated: boolean, };
 export type MomentPostRequest = {
 /**
  * What the post holds.

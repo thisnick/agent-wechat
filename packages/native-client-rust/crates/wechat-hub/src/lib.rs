@@ -71,6 +71,7 @@ pub struct Options {
     network: Option<NetworkListener>,
     session_renewal: Option<Duration>,
     computer_name: Option<String>,
+    allow_unsafe_protocol: bool,
 }
 
 #[derive(Clone)]
@@ -93,6 +94,7 @@ impl Options {
             network: None,
             session_renewal: Some(Core::DEFAULT_SESSION_RENEWAL),
             computer_name: None,
+            allow_unsafe_protocol: false,
         }
     }
 
@@ -160,6 +162,14 @@ impl Options {
     /// When omitted, the daemon reports `agent-wechat`.
     pub fn computer_name(mut self, name: impl Into<String>) -> Self {
         self.computer_name = Some(name.into());
+        self
+    }
+
+    /// Enable the opt-in `/v1/accounts/{account}/unsafe/*` routes. Off by default; even when
+    /// enabled, those routes refuse the owner token and require a dedicated unsafe-scoped token
+    /// (such as `unsafe-rpc`).
+    pub fn allow_unsafe_protocol(mut self, allow: bool) -> Self {
+        self.allow_unsafe_protocol = allow;
         self
     }
 }
@@ -358,6 +368,7 @@ async fn open(options: &Options, token: &str) -> Result<Opened> {
         if let Some(name) = &options.computer_name {
             core.configure_computer_name(name)?;
         }
+        core.configure_allow_unsafe_protocol(options.allow_unsafe_protocol);
         let (listener, address, network) = if options.listen.port() == 0 {
             // Bind the explicit network port first so an OS-assigned ephemeral
             // local port cannot land on the network listener's port.

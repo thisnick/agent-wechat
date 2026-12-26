@@ -742,6 +742,21 @@ impl AsyncAccountRequest {
             .await
     }
 
+    /// Execute one raw authenticated short-link request with a final check right before
+    /// transport handoff.
+    pub async fn raw_authenticated_rpc_guarded<F>(
+        &mut self,
+        request: crate::RawRpcRequest,
+        before_submit: F,
+    ) -> Result<crate::RawRpcReply>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        self.client
+            .raw_authenticated_rpc_guarded_impl(request, before_submit)
+            .await
+    }
+
     /// Execute one call request, retaining the verified reply before its
     /// cookie is adopted. See [`NativeClient::call_rpc_observed`].
     pub async fn call_rpc<F, O>(

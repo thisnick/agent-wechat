@@ -733,6 +733,7 @@ pub(crate) async fn dispatch(
             return messages(r, settings, command, output, count_send).await
         }
         Command::Tokens { command } => return tokens(r, command, output).await,
+        Command::Unsafe { command } => return unsafe_cli::run(r, command, output).await,
         Command::Events {
             command,
             after,

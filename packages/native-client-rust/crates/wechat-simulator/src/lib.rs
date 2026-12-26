@@ -18,5 +18,7 @@ mod official_accounts_search_tests;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod test_hub;
+#[cfg(test)]
+mod unsafe_rpc_tests;
 pub mod workspace;
 pub use contract::{Control, SendFault};
