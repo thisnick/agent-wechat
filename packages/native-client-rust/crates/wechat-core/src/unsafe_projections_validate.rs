@@ -171,6 +171,23 @@ fn resolve_identities_and_content(
     if is_pat {
         return resolve_pat_identities_and_content(input, own_username, group, outgoing);
     }
+    if input.message_type == crate::system_notices::STORED_TYPE as u32 {
+        if let Some(given) = input.sender_id.as_deref().filter(|s| !s.is_empty()) {
+            validate_identity_field(given)?;
+        }
+        let (from, to) = if outgoing {
+            (own_username.to_owned(), input.thread_id.clone())
+        } else {
+            (input.thread_id.clone(), own_username.to_owned())
+        };
+        return Ok((
+            String::new(),
+            from,
+            to,
+            input.content.clone(),
+            input.content.clone(),
+        ));
+    }
     let sender = if outgoing {
         if let Some(given) = input.sender_id.as_deref() {
             validate_identity_field(given)?;
@@ -294,8 +311,7 @@ fn default_summary(
 ) -> String {
     match message_type {
         1 => body.to_owned(),
-        10000 => crate::payments::stored_notice(body)
-            .or_else(|| crate::group_pin_notices::stored_notice(body, Some(own_username)))
+        10000 => crate::system_notices::stored_notice(body, Some(own_username))
             .unwrap_or_else(|| body.to_owned()),
         42 | 66 | 67 => {
             crate::contact_cards::session_summary_for_card(i64::from(message_type), body)

@@ -153,6 +153,7 @@ async fn system_notice_and_pat_rows_match_official_fields() {
     let notice_row = read_stored(&core, &notice.message_id);
     assert_eq!(field_str(&notice_row, "status"), "4");
     assert_eq!(field_str(&notice_row, "origin_source"), "2");
+    assert_eq!(notice_row.sender.as_deref(), Some(""));
     assert_eq!(field_str(&notice_row, "WCDB_CT_message_content"), "0");
     assert_eq!(field_str(&notice_row, "WCDB_CT_source"), "0");
     let room_thread = core
