@@ -296,6 +296,7 @@ impl Core {
             };
             // Persist provenance BEFORE writing the official profile row so any crash after
             // profile insert is still recognized as unsafe-projected by real sync and undo.
+            self.mark_unsafe_projections_active(account);
             self.save_sealed_runtime(account, &peer_key, &record)?;
             self.save_sealed_runtime(
                 account,
@@ -648,6 +649,7 @@ impl Core {
         self.save_sealed_runtime(account, &superseded_key(&record.id), &tombstone)?;
         self.store
             .clear_runtime_keys(account, &[id_key.as_str(), index.peer_key.as_str()])?;
+        self.invalidate_unsafe_projections_cache(account);
 
         Ok(UnsafeMessageProjectionUndoResponse {
             projection_id: record.id,
@@ -674,6 +676,38 @@ impl Core {
         Ok(anyhow::anyhow!(codes::UNSAFE_PROJECTION_NOT_FOUND))
     }
 
+    /// Per-account presence cache so normal accounts with zero active unsafe
+    /// projections pay zero extra SQLite statements per incoming sync message.
+    fn account_has_active_unsafe_projections(&self, account: &str) -> Result<bool> {
+        if let Some(&active) = self.unsafe_projections_active.lock().unwrap().get(account) {
+            return Ok(active);
+        }
+        let active = !self
+            .store
+            .runtime_prefix(account, UNSAFE_PROJ_PREFIX, 1)?
+            .is_empty();
+        self.unsafe_projections_active
+            .lock()
+            .unwrap()
+            .entry(account.to_owned())
+            .or_insert(active);
+        Ok(active)
+    }
+
+    fn mark_unsafe_projections_active(&self, account: &str) {
+        self.unsafe_projections_active
+            .lock()
+            .unwrap()
+            .insert(account.to_owned(), true);
+    }
+
+    fn invalidate_unsafe_projections_cache(&self, account: &str) {
+        self.unsafe_projections_active
+            .lock()
+            .unwrap()
+            .remove(account);
+    }
+
     /// Look up the recorded sender of an active unsafe local projection at
     /// `(peer, server_id)`, if one exists.
     pub(crate) fn active_unsafe_projection_sender(
@@ -682,6 +716,9 @@ impl Core {
         peer: &str,
         server_id: &str,
     ) -> Result<Option<String>> {
+        if !self.account_has_active_unsafe_projections(account)? {
+            return Ok(None);
+        }
         Ok(self
             .load_sealed_runtime::<UnsafeProjectionRecord>(
                 account,
@@ -701,6 +738,9 @@ impl Core {
         server_id: &str,
         own: Option<&str>,
     ) -> Result<()> {
+        if !self.account_has_active_unsafe_projections(account)? {
+            return Ok(());
+        }
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, receipt)?;
         let owned = if own.is_none() {
@@ -732,6 +772,9 @@ impl Core {
         server_id: &str,
         own: Option<&str>,
     ) -> Result<Option<UnsafeProjectionRecord>> {
+        if !self.account_has_active_unsafe_projections(account)? {
+            return Ok(None);
+        }
         let key = peer_server_key(peer, server_id);
         let Some(record) = self.load_sealed_runtime::<UnsafeProjectionRecord>(account, &key)?
         else {
@@ -835,6 +878,7 @@ impl Core {
         let peer_key = peer_server_key(&record.thread_id, &record.server_id);
         self.store
             .clear_runtime_keys(account, &[id_key.as_str(), peer_key.as_str()])?;
+        self.invalidate_unsafe_projections_cache(account);
         Ok(())
     }
 }
