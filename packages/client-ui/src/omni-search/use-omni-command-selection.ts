@@ -9,15 +9,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } fr
  * hover over an enabled item still works immediately, and once local results
  * settle the first selectable item is highlighted automatically.
  */
-export function useOmniCommandSelection({
-  queryKey,
-  pending,
-  selectableValues,
-}: {
-  queryKey: string;
-  pending: boolean;
-  selectableValues: readonly string[];
-}) {
+export function useOmniCommandSelection({ queryKey, pending, selectableValues }: { queryKey: string; pending: boolean; selectableValues: readonly string[] }) {
   const [selectedValue, setSelectedValue] = useState("");
   const [userSelectedKey, setUserSelectedKey] = useState<string | null>(null);
   const [pendingBlock, setPendingBlock] = useState(0);
