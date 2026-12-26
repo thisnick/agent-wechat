@@ -821,3 +821,33 @@ fn call_filter_excludes_multitalk_and_malformed_spaced_sysmsg_but_keeps_ordinary
     assert_eq!(listed.items[0].command_id, Some(5));
     assert_eq!(listed.items[0].message_type, Some(10002));
 }
+
+#[test]
+fn call_filter_stays_linear_on_large_repeated_sysmsg_input() {
+    // 512 KiB of repeated `<sysmsg ` tokens would scan tens of gigabytes under
+    // quadratic header slicing; linear scanning finishes in milliseconds.
+    let repeated_tags = "<sysmsg ".repeat(64 * 1024);
+    let started = std::time::Instant::now();
+    assert!(!is_call_signaling_xml(&repeated_tags));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "repeated `<sysmsg ` scan took {:?}",
+        started.elapsed()
+    );
+
+    // Same linear check for repeated ` type='` inside one unclosed `<sysmsg `.
+    let mut repeated_attrs = String::from("<sysmsg ");
+    repeated_attrs.push_str(&" type='".repeat(64 * 1024));
+    let started_attrs = std::time::Instant::now();
+    assert!(!is_call_signaling_xml(&repeated_attrs));
+    assert!(
+        started_attrs.elapsed() < std::time::Duration::from_secs(2),
+        "repeated ` type='` scan took {:?}",
+        started_attrs.elapsed()
+    );
+
+    // Trailing call marker after large repeated `<sysmsg ` noise is still caught.
+    let mut with_tail_call = repeated_tags;
+    with_tail_call.push_str("<sysmsg type=\"multitalk_invite\"><broken");
+    assert!(is_call_signaling_xml(&with_tail_call));
+}
