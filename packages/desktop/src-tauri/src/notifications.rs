@@ -257,6 +257,8 @@ fn live(event: &Value) -> bool {
                     <= 120
             })
 }
+#[path = "card_previews.rs"]
+mod card_previews;
 #[path = "service_notifications.rs"]
 mod service_notifications;
 use self::service_notifications::{
@@ -293,7 +295,8 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
         MSG_TYPE_APP => match message["appMessageType"].as_u64() {
             Some(5) => label("previewSharedLink"),
             Some(6) => label("previewFile"),
-            _ => label("previewAttachment"),
+            _ => card_previews::card_preview(message, language)
+                .unwrap_or_else(|| label("previewAttachment")),
         },
         _ => return None,
     };

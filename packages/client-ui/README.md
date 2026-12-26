@@ -466,7 +466,8 @@ translation lacks shows the English text.
   rather than joining fragments, so a translator can reorder the sentence.
 - Add new English text to `en.json` only; translations follow separately.
 - The desktop app's tray and notification text is under `desktopShell` and is read
-  by `packages/desktop/src-tauri/src/i18n.rs`.
+  by `packages/desktop/src-tauri/src/i18n.rs`. Notifications of cards also use the
+  chat list's `messageSummary` and `threadPreview` text.
 - To add a language, add `locales/<tag>.json` and list the tag in `languages` in
   `src/i18n.ts` and `CATALOGS` in `src-tauri/src/i18n.rs`.
 

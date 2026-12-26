@@ -114,6 +114,14 @@ fn face_aliases_are_displayed_before_notification_truncation() {
     );
 }
 #[test]
+fn a_transfer_alerts_with_its_amount_instead_of_attachment() {
+    let transfer = json!({"type":49,"appMessageType":2000,"direction":"incoming","body":"<msg/>","summary":{"kind":"transfer","status":"pending","amountText":"￥0.01"}});
+    assert_eq!(
+        preview(&transfer).as_deref(),
+        Some("[Transfer] ￥0.01 · Pending confirmation")
+    );
+}
+#[test]
 fn previews_never_show_protocol_xml_recalled_content_or_outgoing_messages() {
     assert_eq!(
         preview(&json!({"type":49,"body":"<msg>private</msg>","direction":"incoming"})),
