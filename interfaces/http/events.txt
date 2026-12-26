@@ -70,7 +70,7 @@ event group.updated.source | string, required | What changed the group: `native_
 event job.updated | consumer, data JobUpdatedEvent | A media job moved to a new state or reported progress.
 event job.updated.accountId | string, required | ID of the account the job belongs to.
 event job.updated.assetId | string, required, nullable | ID of the attachment being downloaded. Null for sends.
-event job.updated.attempts | integer, required, min 0, format uint32 | How many times the job has been started.
+event job.updated.attempts | integer, required, min 0, format uint32 | How many times the job has been started, not counting a batch's automatic retries.
 event job.updated.cancelRequested | boolean, required | True when a cancel has been requested for the job.
 event job.updated.completedBytes | integer, required, nullable, min 0, format uint64 | Bytes transferred so far, when the job reports progress.
 event job.updated.createdAt | string, required | When the job was created, as an RFC 3339 time.
@@ -163,7 +163,7 @@ event send.updated | consumer, data SendUpdatedEvent | A send moved to a new sta
 event send.updated<JobUpdatedEvent> | object | An attachment send, once it reached a final state.
 event send.updated<JobUpdatedEvent>.accountId | string, required | ID of the account the job belongs to.
 event send.updated<JobUpdatedEvent>.assetId | string, required, nullable | ID of the attachment being downloaded. Null for sends.
-event send.updated<JobUpdatedEvent>.attempts | integer, required, min 0, format uint32 | How many times the job has been started.
+event send.updated<JobUpdatedEvent>.attempts | integer, required, min 0, format uint32 | How many times the job has been started, not counting a batch's automatic retries.
 event send.updated<JobUpdatedEvent>.cancelRequested | boolean, required | True when a cancel has been requested for the job.
 event send.updated<JobUpdatedEvent>.completedBytes | integer, required, nullable, min 0, format uint64 | Bytes transferred so far, when the job reports progress.
 event send.updated<JobUpdatedEvent>.createdAt | string, required | When the job was created, as an RFC 3339 time.
@@ -189,6 +189,7 @@ event send.updated<NativeSendIntent>.errorCode | string, required, nullable | Wh
 event send.updated<NativeSendIntent>.id | string, required | ID of the send.
 event send.updated<NativeSendIntent>.localMessageId | string | ID of the saved message that represents this send, once it appears in the profile. Omitted until then.
 event send.updated<NativeSendIntent>.serverId | string, required, nullable | WeChat's ID of the message once it was accepted, as a string. Null until then.
+event send.updated<NativeSendIntent>.serviceCode | integer, format int32 | WeChat's own result code when it refused the send (`service_rejected`), such as -24. Omitted otherwise.
 event send.updated<NativeSendIntent>.state | string, required | `queued`, `submitting`, `accepted`, `failed`, `needs_review` or `cancelled`.
 event sticker-collections.changed | consumer, data StickerCollectionsChangedEvent | The saved stickers or the added sticker packs changed.
 event sticker-collections.changed.collectionId | string, required, values saved|packs | Which collection changed.

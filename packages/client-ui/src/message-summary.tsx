@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Building2, ChevronRight, FileText, Grid2x2, MapPin, Megaphone, Phone, Receipt, UserRound, Video } from "lucide-react";
+import { ArrowLeftRight, Building2, ChevronRight, FileText, MapPin, Megaphone, Phone, Receipt, UserRound, Video } from "lucide-react";
 import type { MessageSummary } from "@agent-wechat/shared";
 import { ChannelsLiveCard } from "./channels-card.tsx";
 import type { Connection } from "./connection.ts";
@@ -10,6 +10,7 @@ import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { emojiText } from "./emoji-text.ts";
 import { contactCardSubline, type ContactCardSummary } from "./contact-card-helpers.ts";
+import { MiniProgramCard } from "./mini-program-dialog.tsx";
 import { OfficialAccountArticlesCard, TemplateNotificationCard } from "./official-accounts/official-account-message-cards.tsx";
 import { RedPacketCard } from "./red-packet-card.tsx";
 import { callOutcomeText, contactCardLabel, splitBillInvolvementText, transferStatusBadge, transferStatusText } from "./message-summary-text.ts";
@@ -243,28 +244,8 @@ export function MessageSummaryCard({
         </div>
       );
 
-    case "mini_program": {
-      const appName = summary.appName?.trim();
-      const title = summary.title?.trim();
-      return (
-        <div className="bubble summary-card summary-miniprogram">
-          <div className="summary-card-stack">
-            {appName && title && (
-              <div className="summary-card-head">
-                <Grid2x2 size={13} aria-hidden="true" />
-                <span>{emojiText(appName)}</span>
-              </div>
-            )}
-            <span className="summary-card-title">{emojiText(title || appName || t("messageSummary.miniProgram"))}</span>
-            {summary.description?.trim() && <span className="summary-card-sub">{emojiText(summary.description.trim())}</span>}
-          </div>
-          <div className="summary-card-foot">
-            <span>{summary.isProfileCard ? t("messageSummary.miniProgramCard") : t("messageSummary.miniProgram")}</span>
-            <span>{t("messageSummary.statusReadOnly")}</span>
-          </div>
-        </div>
-      );
-    }
+    case "mini_program":
+      return <MiniProgramCard summary={summary} connection={connection} account={account} messageId={messageId} />;
 
     case "note":
       return (

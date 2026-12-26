@@ -7,6 +7,10 @@
   overflow: hidden;
 }
 
+.moments-card.is-pinned {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--moments-hairline));
+}
+
 .moments-card-head {
   display: flex;
   align-items: center;
@@ -68,6 +72,27 @@
   min-width: 0;
 }
 
+.moments-pinned-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.moments-pin-updating {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--moments-muted);
+}
+
 .moments-card-menu-wrap {
   position: relative;
   flex-shrink: 0;
@@ -114,8 +139,13 @@
   white-space: nowrap;
 }
 
-.moments-card-menu button:hover {
+.moments-card-menu button:hover:not(:disabled) {
   background: var(--moments-subtle);
+}
+
+.moments-card-menu button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* Post copy */

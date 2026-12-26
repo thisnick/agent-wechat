@@ -9,6 +9,20 @@ const MEDIA_CANCELLED: &str = "media_cancelled";
 const LOGOUT_BEFORE_SUBMISSION: &str = "logout_before_submission";
 const SUBMISSION_OUTCOME_UNKNOWN: &str = "submission_outcome_unknown";
 
+/// Whether `row` already carries any final-submission receipt or malformed payload
+/// shape that disqualifies it from an automatic pre-submission retry.
+fn has_final_submission_receipt(row: &MediaJobRecord) -> bool {
+    !row.data.is_object()
+        || !(row.data["result"].is_null() || row.data["result"].is_object())
+        || !row.data["serverMessageId"].is_null()
+        || !row.data["result"]["nativeReceipt"].is_null()
+        || !row.data["result"]["messageId"].is_null()
+        || !(row.data["result"]["messageIds"].is_null()
+            || row.data["result"]["messageIds"]
+                .as_array()
+                .is_some_and(Vec::is_empty))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum JobState {
@@ -529,6 +543,83 @@ impl Store {
         })
     }
 
+    /// Queue a batch item's failed `send` job for an automatic retry after a pre-submission
+    /// transport drop, without consuming one of its manual attempts. Verifies inside one
+    /// transaction that the account is not logout-fenced, the parent batch is still running
+    /// and uncancelled, and the child job failed before WeChat could have accepted the message.
+    pub fn requeue_batch_item_auto_retry(
+        &self,
+        account: &str,
+        batch_id: &str,
+        child_id: &str,
+        expected_logout_epoch: Option<&[u8]>,
+        max_auto_retries: u32,
+    ) -> Result<MediaJobRecord> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            if logout_fenced(&tx, expected_logout_epoch)? {
+                bail!(codes::AUTH_REQUIRED);
+            }
+            let batch = read_job(&tx, batch_id)?;
+            if batch.kind != SEND_BATCH {
+                bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
+            }
+            if batch.cancel_requested {
+                bail!(codes::MEDIA_CANCELLED);
+            }
+            if JobState::of(&batch.state) != Some(JobState::Running) {
+                bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
+            }
+            let child_key: String = tx.query_row(
+                "SELECT idempotency_key FROM media_jobs WHERE id=?1",
+                [child_id],
+                |r| r.get(0),
+            )?;
+            let expected_prefix = format!("send:__batch:{batch_id}:");
+            if !child_key.starts_with(&expected_prefix) {
+                bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
+            }
+            let old = read_job(&tx, child_id)?;
+            let pre_submission =
+                JobPhase::of(&old.phase).is_some_and(JobPhase::is_before_submission);
+            if old.cancel_requested
+                || JobKind::of(&old.kind) != Some(JobKind::Send)
+                || JobState::of(&old.state) != Some(JobState::Failed)
+                || !old.retryable
+                || old.attempts >= 3
+                || old.run_automatic_retries() >= max_auto_retries
+                || old.error_code.as_deref() != Some(codes::TRANSPORT_UNAVAILABLE.as_str())
+                || !pre_submission
+                || has_final_submission_receipt(&old)
+            {
+                bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
+            }
+            let queued: u32 = tx.query_row(
+                "SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",
+                [],
+                |r| r.get(0),
+            )?;
+            if queued >= 100 {
+                return Err(crate::MediaQueueFullError.into());
+            }
+            let mut data = old.data.clone();
+            projection::clear_profile_projection(&mut data);
+            data[projection::PENDING_AUTO_RETRY_KEY] = Value::Bool(true);
+            let now = projection::monotonic_now(&old.updated_at);
+            tx.execute(
+                "UPDATE media_jobs \
+                 SET state='queued',cancel_requested=0,error_code=NULL,retryable=0,\
+                     data_json=?2,updated_at=?3 \
+                 WHERE id=?1",
+                params![child_id, serde_json::to_string(&data)?, now],
+            )?;
+            let row = read_job(&tx, child_id)?;
+            job_event(&tx, account, &row)?;
+            tx.commit()?;
+            Ok(row)
+        })
+    }
+
     /// Cancel any still-queued or running child `send` jobs of a batch fenced by logout.
     pub fn cancel_batch_children_for_logout(&self, account: &str, id: &str) -> Result<()> {
         self.control(account, |db| {
@@ -604,6 +695,27 @@ mod tests {
             .unwrap();
         assert_eq!(store.open_media_batches("a").unwrap().len(), 1);
         assert!(store.claim_media_job("a", "job_batch").unwrap());
+        assert!(store.claim_media_job("a", "job_child").unwrap());
+        let mut child = store.media_job("a", "job_child").unwrap();
+        child.state = "failed".into();
+        child.phase = "preparing".into();
+        child.retryable = true;
+        child.error_code = Some(codes::TRANSPORT_UNAVAILABLE.as_str().into());
+        store.save_media_job("a", &child).unwrap();
+        let queued = store
+            .requeue_batch_item_auto_retry("a", "job_batch", "job_child", None, 2)
+            .unwrap();
+        assert_eq!(queued.state, "queued");
+        assert_eq!(queued.attempts, 1);
+        assert!(store.claim_media_job("a", "job_child").unwrap());
+        let claimed = store.media_job("a", "job_child").unwrap();
+        assert_eq!(claimed.attempts, 1);
+        assert_eq!(claimed.automatic_retries(), 1);
+        assert_eq!(claimed.run_automatic_retries(), 1);
+        // Reset child back to queued for the cancel/recover path below.
+        let mut reset = claimed;
+        reset.state = "queued".into();
+        store.save_media_job("a", &reset).unwrap();
         assert!(store.pause_media_batch("a", "job_batch", None).unwrap());
         let cancelled = store.cancel_media_job("a", "job_batch").unwrap();
         assert_eq!(cancelled.state, "cancelled");
@@ -638,5 +750,140 @@ mod tests {
             .collect();
         let findings = check_query_plans(&queries).unwrap();
         assert!(findings.is_empty(), "disallowed query plans: {findings:?}");
+    }
+
+    #[test]
+    fn auto_retry_store_enforces_pre_submission_guards_and_preserves_manual_attempts() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).unwrap();
+        store.create_account("a").unwrap();
+        let hash = "0".repeat(64);
+        store
+            .create_media_job("a", "batch", "send:b", &hash, SEND_BATCH, &json!({}), b"p")
+            .unwrap();
+        store
+            .create_media_job(
+                "a",
+                "child",
+                "send:__batch:batch:0",
+                &hash,
+                "send",
+                &json!({}),
+                b"p",
+            )
+            .unwrap();
+        store
+            .create_media_job("a", "other", "send:other", &hash, "send", &json!({}), b"p")
+            .unwrap();
+        assert!(store.claim_media_job("a", "batch").unwrap());
+        assert!(store.claim_media_job("a", "child").unwrap());
+
+        let fail_child = |phase: &str, code: &str, data: Value| {
+            let mut row = store.media_job("a", "child").unwrap();
+            row.state = "failed".into();
+            row.phase = phase.into();
+            row.retryable = true;
+            row.error_code = Some(code.into());
+            row.data = data;
+            store.save_media_job("a", &row).unwrap();
+        };
+
+        // Uncertain or non-transport failures and receipts are refused.
+        for phase in [
+            "reserving",
+            "uploading",
+            "submitting",
+            "rejected",
+            "completed",
+        ] {
+            fail_child(phase, "transport_unavailable", json!({}));
+            let err = store
+                .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+                .err()
+                .unwrap();
+            assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&err), "{phase}: {err:#}");
+        }
+        fail_child("preparing", "media_disconnected", json!({}));
+        assert!(store
+            .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+            .is_err());
+        for receipt in [
+            json!({"serverMessageId": "123"}),
+            json!({"result": {"nativeReceipt": {"status": "needs_review"}}}),
+            json!({"result": {"messageIds": ["m1"]}}),
+            json!({"result": {"messageId": "m1"}}),
+        ] {
+            fail_child("readback", "transport_unavailable", receipt);
+            assert!(store
+                .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+                .is_err());
+        }
+        // Unrelated send job cannot be requeued under this batch.
+        assert!(store
+            .requeue_batch_item_auto_retry("a", "batch", "other", None, 2)
+            .is_err());
+
+        // Preparing and readback both succeed up to max_auto_retries without incrementing attempts.
+        fail_child("preparing", "transport_unavailable", json!({}));
+        store
+            .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+            .unwrap();
+        assert!(store.claim_media_job("a", "child").unwrap());
+        let after_first = store.media_job("a", "child").unwrap();
+        assert_eq!(after_first.attempts, 1);
+        assert_eq!(after_first.automatic_retries(), 1);
+        assert_eq!(after_first.run_automatic_retries(), 1);
+
+        fail_child("readback", "transport_unavailable", after_first.data);
+        store
+            .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+            .unwrap();
+        assert!(store.claim_media_job("a", "child").unwrap());
+        let after_second = store.media_job("a", "child").unwrap();
+        assert_eq!(after_second.attempts, 1);
+        assert_eq!(after_second.automatic_retries(), 2);
+        assert_eq!(after_second.run_automatic_retries(), 2);
+
+        // Exhausted auto retries refuse a 3rd auto retry, but manual retry still succeeds.
+        fail_child("readback", "transport_unavailable", after_second.data);
+        let err = store
+            .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+            .err()
+            .unwrap();
+        assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&err));
+
+        let manual = store.retry_media_job("a", "child").unwrap();
+        assert_eq!(manual.state, "queued");
+        assert_eq!(manual.run_automatic_retries(), 0);
+        assert!(store.claim_media_job("a", "child").unwrap());
+        let after_manual = store.media_job("a", "child").unwrap();
+        assert_eq!(after_manual.attempts, 2);
+        assert_eq!(after_manual.automatic_retries(), 2);
+        assert_eq!(after_manual.run_automatic_retries(), 0);
+
+        // Logout fence and batch cancel refuse auto-retry with specific codes.
+        fail_child("preparing", "transport_unavailable", after_manual.data);
+        let err = store
+            .requeue_batch_item_auto_retry("a", "batch", "child", Some(b"old-epoch"), 2)
+            .err()
+            .unwrap();
+        assert!(codes::AUTH_REQUIRED.is(&err));
+
+        // Direct child cancel returns MEDIA_JOB_NOT_RETRYABLE (not batch-wide MEDIA_CANCELLED).
+        let mut child_cancelled = store.media_job("a", "child").unwrap();
+        child_cancelled.cancel_requested = true;
+        store.save_media_job("a", &child_cancelled).unwrap();
+        let err = store
+            .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+            .err()
+            .unwrap();
+        assert!(codes::MEDIA_JOB_NOT_RETRYABLE.is(&err));
+
+        store.cancel_media_job("a", "batch").unwrap();
+        let err = store
+            .requeue_batch_item_auto_retry("a", "batch", "child", None, 2)
+            .err()
+            .unwrap();
+        assert!(codes::MEDIA_CANCELLED.is(&err));
     }
 }

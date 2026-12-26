@@ -218,8 +218,8 @@ async fn reminders_are_listed_soonest_first_and_removed_by_id() {
     assert_eq!(*upstream.removed.lock().unwrap(), ["7@nrid"]);
 }
 
-/// A due reminder arrives as a template message in the service notifications
-/// chat. Its real XML hasn't been captured; this one has the documented tags.
+/// A due reminder arrives as a template message in the reminders or service
+/// notifications chat; a minimal card without schedule fields stays readable.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_due_reminder_is_a_readable_message() {
     let (_dir, core, _) = fixture(false);

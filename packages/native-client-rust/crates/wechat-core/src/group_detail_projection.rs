@@ -145,10 +145,10 @@ impl Core {
         Ok(())
     }
 
-    /// Whether the profile holds this pin notice from someone other than this
-    /// receipt, such as the official client before a takeover. Its row stays
-    /// as it is.
-    pub(crate) fn pin_notice_already_saved(
+    /// Whether the profile holds this system notice from someone other than
+    /// this receipt, such as the official client before a takeover. Its row
+    /// stays as it is.
+    pub(crate) fn notice_already_saved(
         &self,
         account: &str,
         notice: &wechat_protocol::wire::AddMessage,

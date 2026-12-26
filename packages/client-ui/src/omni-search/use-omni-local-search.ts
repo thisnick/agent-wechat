@@ -1,6 +1,6 @@
-import { NativeApiError } from "@agent-wechat/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
+import { isStaleCursorError } from "../history-search.ts";
 import { readableError } from "../session.ts";
 import { fetchLocalSourcePage } from "./omni-local-fetch.ts";
 import {
@@ -13,11 +13,6 @@ import {
   type OmniScope,
   type SourcePageState,
 } from "./omni-search-types.ts";
-
-const STALE_CURSOR_CODES = new Set(["pagination_cursor_expired", "invalid_cursor"]);
-function isStaleCursorError(error: unknown): boolean {
-  return error instanceof NativeApiError && typeof error.code === "string" && STALE_CURSOR_CODES.has(error.code);
-}
 
 function sourcesForRequest(scope: OmniScope, search: string): LocalSearchSource[] {
   if (scope === "all") {

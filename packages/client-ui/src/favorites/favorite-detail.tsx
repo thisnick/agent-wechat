@@ -1,10 +1,12 @@
-import { useState } from "react";
-import { Check, Copy, Pencil, Share2, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { NativeApiError } from "@agent-wechat/shared";
+import { AlertCircle, Check, Copy, Pencil, Share2, Star, Trash2 } from "lucide-react";
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { InfoPopover } from "../info-popover.tsx";
 import { useMomentComposer } from "../moments/moment-composer-context.tsx";
 import { prefillFromFavorite } from "../moments/moment-composer-state.ts";
+import { Spinner } from "../primitives/spinner.tsx";
 import { router } from "../router.ts";
 import { readableError } from "../session.ts";
 import { CloseButton, Icon, Notice, NoticeAction, NoticeDescription, NoticeTitle } from "../ui.tsx";
@@ -33,9 +35,20 @@ export function FavoriteDetail({
   const momentComposer = useMomentComposer();
   const [copied, setCopied] = useState(false);
   const [tagBusy, setTagBusy] = useState(false);
+  const [starBusy, setStarBusy] = useState(false);
+  const [starError, setStarError] = useState("");
+  const [starPermissionDenied, setStarPermissionDenied] = useState(false);
   const [actionStatus, setActionStatus] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [editing, setEditing] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   if (editing && detail) {
     return (
@@ -64,6 +77,26 @@ export function FavoriteDetail({
   const canEditNote = detail != null && isEditableNote(detail);
   const readOnlyNote = detail?.type === "note" && detail.status === "complete" && !canEditNote;
   const momentPrefill = detail && momentComposer ? prefillFromFavorite(detail) : null;
+
+  async function toggleStar() {
+    if (!detail || starBusy || starPermissionDenied) return;
+    const nextStarred = detail.starred !== true;
+    setStarBusy(true);
+    setStarError("");
+    try {
+      await favorites.setFavoriteStarred(detail.id, nextStarred);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      if (err instanceof NativeApiError && err.status === 403) {
+        setStarPermissionDenied(true);
+        setStarError(t("favorites.starPermissionDenied"));
+      } else {
+        setStarError(readableError(err));
+      }
+    } finally {
+      if (mountedRef.current) setStarBusy(false);
+    }
+  }
 
   async function removeTag(tagId: number) {
     if (!detail || tagBusy) return;
@@ -100,6 +133,13 @@ export function FavoriteDetail({
             </span>
           )}
           {savedDate && <span className="fav-saved-date">{t("favorites.savedOn", { date: savedDate })}</span>}
+          {detail && detail.starred === null && (
+            <span className="fav-star-unknown-note">
+              <InfoPopover label={t("favorites.starUnknownLabel")} placement="bottom" align="start">
+                <p>{t("favorites.starUnknownBody")}</p>
+              </InfoPopover>
+            </span>
+          )}
           {readOnlyNote && (
             <span className="fav-readonly-wrap">
               <span className="fav-readonly-pill">{t("favorites.readOnly")}</span>
@@ -111,8 +151,26 @@ export function FavoriteDetail({
         </div>
         {detail && (
           <div className="fav-detail-actions">
+            <button
+              type="button"
+              className={`fav-action-btn fav-star-btn${!starBusy && detail.starred === true ? " is-starred" : ""}`}
+              aria-label={starBusy ? t("favorites.savingStar") : detail.starred === true ? t("favorites.starred") : t("favorites.star")}
+              aria-pressed={detail.starred === true}
+              disabled={starBusy || starPermissionDenied}
+              title={starPermissionDenied ? t("favorites.starPermissionDenied") : detail.starred === true ? t("favorites.starred") : t("favorites.star")}
+              onClick={() => void toggleStar()}
+            >
+              {starBusy ? <Spinner size="xs" tone="accent" /> : <Star size={14} strokeWidth={1.8} aria-hidden="true" />}
+              <span>{starBusy ? t("favorites.savingStar") : detail.starred === true ? t("favorites.starred") : t("favorites.star")}</span>
+            </button>
             {momentPrefill && momentComposer && (
-              <button type="button" className="fav-action-btn" onClick={() => momentComposer.openComposer(momentPrefill)}>
+              <button
+                type="button"
+                className="fav-action-btn"
+                aria-label={t("moments.shareToMoments")}
+                title={t("moments.shareToMoments")}
+                onClick={() => momentComposer.openComposer(momentPrefill)}
+              >
                 <Share2 size={14} aria-hidden="true" />
                 <span>{t("moments.shareToMoments")}</span>
               </button>
@@ -121,6 +179,8 @@ export function FavoriteDetail({
               <button
                 type="button"
                 className="fav-action-btn"
+                aria-label={t("favorites.edit")}
+                title={t("favorites.edit")}
                 onClick={() => {
                   setActionStatus("");
                   favorites.clearNotice();
@@ -135,6 +195,8 @@ export function FavoriteDetail({
               <button
                 type="button"
                 className="fav-action-btn"
+                aria-label={copied ? t("messageActions.copied") : t("favorites.copy")}
+                title={copied ? t("messageActions.copied") : t("favorites.copy")}
                 onClick={() => {
                   void navigator.clipboard
                     .writeText(copyText)
@@ -149,7 +211,13 @@ export function FavoriteDetail({
                 <span>{copied ? t("messageActions.copied") : t("favorites.copy")}</span>
               </button>
             )}
-            <button type="button" className="fav-action-btn danger" aria-label={t("favorites.deleteItem")} onClick={() => setConfirmDelete(true)}>
+            <button
+              type="button"
+              className="fav-action-btn danger"
+              aria-label={t("favorites.deleteItem")}
+              title={t("favorites.delete")}
+              onClick={() => setConfirmDelete(true)}
+            >
               <Trash2 size={14} aria-hidden="true" />
               <span>{t("favorites.delete")}</span>
             </button>
@@ -194,6 +262,12 @@ export function FavoriteDetail({
           </div>
         ) : detail ? (
           <article className="fav-detail-card">
+            {starError && (
+              <div className="fav-star-error" role="alert">
+                <AlertCircle size={15} strokeWidth={1.8} aria-hidden="true" />
+                <span>{starError}</span>
+              </div>
+            )}
             <h2 className="fav-detail-title">{favoriteDisplayTitle(detail, detail)}</h2>
             <div className="fav-detail-tags">
               {detail.tags.map((tag) => (

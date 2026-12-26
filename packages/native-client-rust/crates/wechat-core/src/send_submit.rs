@@ -3,6 +3,43 @@
 //! the request hash that makes it idempotent. A child of runtime so it uses
 //! the actual `SendPayload` type.
 use super::*;
+use wechat_protocol::{
+    media_send::{MediaSendResult, SendStatus},
+    wire::TextSendResult,
+};
+
+/// How WeChat answered a send.
+pub(super) struct SendReceipt {
+    pub(super) accepted: bool,
+    pub(super) correlated: bool,
+    pub(super) server_message_id: Option<String>,
+    /// WeChat's result code, 0 for an accepted send.
+    pub(super) service_code: i32,
+}
+
+impl From<TextSendResult> for SendReceipt {
+    fn from(result: TextSendResult) -> Self {
+        Self {
+            accepted: result.accepted,
+            correlated: result.returned_destination_matches && result.returned_client_id_matches,
+            server_message_id: result.server_message_id,
+            // The code of the message itself, or of the whole request when
+            // WeChat refused that.
+            service_code: result.item_code.unwrap_or(result.outer_code),
+        }
+    }
+}
+
+impl From<MediaSendResult> for SendReceipt {
+    fn from(result: MediaSendResult) -> Self {
+        Self {
+            accepted: result.status == SendStatus::ServerAccepted,
+            correlated: result.client_id_matches == Some(true),
+            server_message_id: result.server_message_id,
+            service_code: result.service_code,
+        }
+    }
+}
 
 impl SendOptions {
     /// Whether this sends something other than text whose content is sealed when it is queued.
@@ -156,12 +193,7 @@ impl Core {
                     &quote.xml,
                     payload.mentions.as_ref().map(|m| m.source.as_str()),
                 )
-                .map(|result| SendReceipt {
-                    accepted: result.status
-                        == wechat_protocol::media_send::SendStatus::ServerAccepted,
-                    correlated: result.client_id_matches == Some(true),
-                    server_message_id: result.server_message_id,
-                })
+                .map(SendReceipt::from)
         } else if let Some(card) = &payload.contact_card {
             native
                 .send_contact_card(
@@ -172,12 +204,7 @@ impl Core {
                     payload.created_at,
                     payload.client_id,
                 )
-                .map(|result| SendReceipt {
-                    accepted: result.accepted,
-                    correlated: result.returned_destination_matches
-                        && result.returned_client_id_matches,
-                    server_message_id: result.server_message_id,
-                })
+                .map(SendReceipt::from)
         } else if let Some(pin) = &payload.location {
             native
                 .send_location(
@@ -187,12 +214,7 @@ impl Core {
                     payload.created_at,
                     payload.client_id,
                 )
-                .map(|result| SendReceipt {
-                    accepted: result.accepted,
-                    correlated: result.returned_destination_matches
-                        && result.returned_client_id_matches,
-                    server_message_id: result.server_message_id,
-                })
+                .map(SendReceipt::from)
         } else if let Some(pat) = &payload.pat {
             native
                 .send_pat(state, &pat.chat, &pat.patted, &pat.client_id)
@@ -208,12 +230,7 @@ impl Core {
                     payload.created_at,
                     xml,
                 )
-                .map(|result| SendReceipt {
-                    accepted: result.status
-                        == wechat_protocol::media_send::SendStatus::ServerAccepted,
-                    correlated: result.client_id_matches == Some(true),
-                    server_message_id: result.server_message_id,
-                })
+                .map(SendReceipt::from)
         } else if let Some(mentions) = &payload.mentions {
             native
                 .send_text_with_source(
@@ -224,15 +241,31 @@ impl Core {
                     payload.client_id,
                     &mentions.source,
                 )
-                .map(|result| SendReceipt {
-                    accepted: result.accepted,
-                    correlated: result.returned_destination_matches
-                        && result.returned_client_id_matches,
-                    server_message_id: result.server_message_id,
-                })
+                .map(SendReceipt::from)
         } else {
             return Ok(None);
         }))
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::SendReceipt;
+    use wechat_protocol::wire::decode_text_send;
+
+    #[test]
+    fn a_refusal_keeps_the_code_of_the_message_or_of_the_request() {
+        // Written by hand: base code 0, one item with code -24 for `peer`.
+        let item = b"\x0a\x02\x08\x00\x10\x01\x1a\x1d\
+            \x08\xe8\xff\xff\xff\xff\xff\xff\xff\xff\x01\x12\x06\x0a\x04peer\
+            \x18\x00\x20\x05\x28\x00\x30\x00\x38\x00";
+        // Base code -13, and no item.
+        let request = b"\x0a\x0b\x08\xf3\xff\xff\xff\xff\xff\xff\xff\xff\x01\x10\x00";
+        for (reply, code) in [(item.as_slice(), -24), (request.as_slice(), -13)] {
+            let receipt = SendReceipt::from(decode_text_send(reply, "peer", 5).unwrap());
+            assert!(!receipt.accepted);
+            assert_eq!(receipt.service_code, code);
+        }
     }
 }
 

@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import ts from "typescript";
+import { computeMessageMenuPosition } from "../src/message-menu-position.ts";
+import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith(".css")) {
+      return { format: "module", shortCircuit: true, source: "export {};" };
+    }
+    if (url.endsWith(".tsx")) {
+      const sourceText = readFileSync(fileURLToPath(url), "utf8");
+      const transpiled = ts.transpileModule(sourceText, {
+        fileName: fileURLToPath(url),
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", shortCircuit: true, source: transpiled.outputText };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { MessageMenu } = await import("../src/message-menu.tsx");
+
+test("computeMessageMenuPosition opens below when room fits above composer", () => {
+  const pos = computeMessageMenuPosition(
+    { top: 150, left: 600, width: 28, height: 28 },
+    { width: 170, height: 180 },
+    { width: 1280, height: 800 },
+    { preferredBottom: 680 },
+  );
+  assert.equal(pos.side, "bottom");
+  assert.equal(pos.top, 183);
+  assert.equal(pos.left, 458);
+});
+
+test("computeMessageMenuPosition flips upward for the last message above the composer", () => {
+  const pos = computeMessageMenuPosition(
+    { top: 610, left: 600, width: 28, height: 28 },
+    { width: 170, height: 180 },
+    { width: 1280, height: 800 },
+    { preferredBottom: 680 },
+  );
+  assert.equal(pos.side, "top");
+  assert.equal(pos.top, 425);
+  assert.ok(pos.top >= 8);
+  assert.ok(pos.top + 180 <= 680);
+});
+
+test("computeMessageMenuPosition shifts and stays inside a short window above the composer", () => {
+  const shortViewport = { width: 1280, height: 360 };
+  const panel = { width: 170, height: 210 };
+  const pos = computeMessageMenuPosition({ top: 190, left: 500, width: 28, height: 28 }, panel, shortViewport, {
+    preferredBottom: 245,
+  });
+  assert.ok(pos.top >= 8, `menu top (${pos.top}) must stay inside viewport`);
+  assert.ok(pos.top + panel.height <= shortViewport.height - 8, `menu bottom (${pos.top + panel.height}) must stay inside short viewport`);
+});
+
+test("computeMessageMenuPosition clamps horizontally on narrow phone viewports", () => {
+  const nearLeft = computeMessageMenuPosition(
+    { top: 200, left: 40, width: 28, height: 28 },
+    { width: 180, height: 140 },
+    { width: 320, height: 700 },
+    { preferredBottom: 560 },
+  );
+  assert.equal(nearLeft.left, 8);
+  assert.ok(nearLeft.left + 180 <= 320 - 8);
+
+  const nearRight = computeMessageMenuPosition(
+    { top: 200, left: 300, width: 28, height: 28 },
+    { width: 180, height: 140 },
+    { width: 320, height: 700 },
+    { preferredBottom: 560 },
+  );
+  assert.ok(nearRight.left + 180 <= 320 - 8);
+  assert.ok(nearRight.left >= 8);
+});
+
+test("MessageMenu promotes the open menu to top layer via popover and closes cleanly", async () => {
+  const doc = ensureFakeDom();
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
+  const prevWinAdd = globalThis.window.addEventListener;
+  const prevWinRemove = globalThis.window.removeEventListener;
+  globalThis.window.addEventListener = () => {};
+  globalThis.window.removeEventListener = () => {};
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 800;
+  const prevCreateElement = doc.createElement;
+  let showPopoverCalls = 0;
+  let hidePopoverCalls = 0;
+  let openPopover = false;
+
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host);
+
+  doc.createElement = (tag) => {
+    const node = prevCreateElement(tag);
+    node.dataset = {};
+    node.getBoundingClientRect = () => ({ left: 400, top: 620, width: 160, height: 160, right: 560, bottom: 780 });
+    node.closest = () => null;
+    node.matches = (sel) => sel === ":popover-open" && openPopover;
+    node.showPopover = () => {
+      showPopoverCalls += 1;
+      openPopover = true;
+    };
+    node.hidePopover = () => {
+      hidePopoverCalls += 1;
+      openPopover = false;
+    };
+    return node;
+  };
+
+  let clicked = 0;
+  try {
+    await act(async () => {
+      root.render(
+        createElement(MessageMenu, null, (close) =>
+          createElement(
+            "button",
+            {
+              type: "button",
+              role: "menuitem",
+              onClick: () => {
+                clicked += 1;
+                close();
+              },
+            },
+            "Pin in group",
+          ),
+        ),
+      );
+    });
+
+    const details = host.childNodes[0];
+    assert.equal(details.tagName, "DETAILS");
+    assert.equal(details.childNodes.length, 1, "closed menu renders only <summary>");
+
+    const propsKey = Object.keys(details).find((key) => key.startsWith("__reactProps$"));
+    await act(async () => {
+      details.open = true;
+      details[propsKey].onToggle({ currentTarget: details });
+    });
+
+    assert.equal(showPopoverCalls, 1, "opening menu promotes panel with showPopover()");
+    const panel = details.childNodes[1];
+    assert.equal(panel.getAttribute("role"), "menu");
+    assert.equal(panel.getAttribute("popover"), "manual");
+
+    const itemBtn = panel.childNodes[0];
+    assert.equal(itemBtn.getAttribute("role"), "menuitem");
+    const btnPropsKey = Object.keys(itemBtn).find((key) => key.startsWith("__reactProps$"));
+    await act(async () => {
+      itemBtn[btnPropsKey].onClick({ preventDefault() {}, stopPropagation() {} });
+    });
+    assert.equal(clicked, 1);
+    assert.equal(details.open, false);
+    assert.equal(hidePopoverCalls, 1, "closing menu calls hidePopover()");
+  } finally {
+    await act(async () => root.unmount());
+    host.parentNode?.removeChild(host);
+    doc.createElement = prevCreateElement;
+    globalThis.window.addEventListener = prevWinAdd;
+    globalThis.window.removeEventListener = prevWinRemove;
+  }
+});

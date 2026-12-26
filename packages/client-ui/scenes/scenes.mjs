@@ -32,13 +32,17 @@ import { contactScenes } from "./contact-scenes.mjs";
 import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
 import { redPacketScenes } from "./red-packet-scenes.mjs";
+import { remindersAndRecallScenes } from "./reminders-and-recall-scenes.mjs";
+import { locationAndMiniProgramScenes } from "./location-and-miniprogram-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
+import { groupManagementScenes } from "./group-management-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
 import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
 import { mediaGroupScenes } from "./media-group-scenes.mjs";
 import { mediaReplyScenes } from "./media-reply-scenes.mjs";
 import { locationScenes } from "./location-scenes.mjs";
+import { messageReadingScenes } from "./message-reading-scenes.mjs";
 import { partialQuoteScenes } from "./partial-quote-scenes.mjs";
 import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
@@ -46,6 +50,7 @@ import { officialAccountsScenes } from "./official-accounts-scenes.mjs";
 import { omniSearchScenes } from "./omni-search-scenes.mjs";
 import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
+import { historySearchScenes } from "./history-search-scenes.mjs";
 import { sendRetryScenes } from "./send-retry-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
@@ -752,6 +757,7 @@ export const scenes = [
   ...channelsScenes,
   ...contactScenes,
   ...groupExtrasScenes,
+  ...groupManagementScenes,
   ...foldScenes,
   ...markedUnreadScenes,
   {
@@ -1408,8 +1414,8 @@ export const scenes = [
   {
     name: "forward-multiselect",
     route: "chat",
-    description: "Multi-select batch forwarding mode with message checkboxes and bottom selection bar.",
-    viewports: ["desktop"],
+    description: "Multi-select batch forwarding mode with message checkboxes and a single-row desktop selection bar.",
+    viewports: ["desktop", "narrow", "compact"],
     setup: standardWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
     ready: async ({ page, expect, world }) => {
@@ -1419,9 +1425,11 @@ export const scenes = [
     },
     actions: async ({ page, expect, world }) => {
       const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
-      await targetMsg.hover();
-      await targetMsg.locator('summary[aria-label="More message actions"]').click();
-      await targetMsg.getByRole("button", { name: "Select messages" }).click();
+      await targetMsg.scrollIntoViewIfNeeded();
+      const more = targetMsg.locator('summary[aria-label="More message actions"]');
+      await more.focus();
+      await more.click();
+      await targetMsg.getByRole("menuitem", { name: "Select messages" }).click();
       const secondRow = page.locator(".message-select-row", {
         hasText: "Are we still on for lunch tomorrow?",
       });
@@ -1429,7 +1437,37 @@ export const scenes = [
       const bar = page.getByRole("region", { name: "Message selection actions" });
       await expect(bar).toBeVisible();
       await expect(bar.getByText("2 messages selected")).toBeVisible();
+      await expect(bar.locator(".forward-selection-meta small")).toHaveCount(0);
       await expect(bar.getByRole("button", { name: "Combine and forward" })).toBeEnabled();
+      const recallBtn = bar.getByRole("button", { name: "Recall" });
+      await expect(recallBtn).toHaveAttribute("aria-disabled", "true");
+      await expect(recallBtn).toHaveAccessibleDescription(/Recall is only available for your own recent messages\./);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+      // Verify single-row bar layout on desktop.
+      const viewport = page.viewportSize();
+      if (viewport && viewport.width >= 1000) {
+        const rowMetrics = await bar.evaluate((el) => {
+          const meta = el.querySelector(".forward-selection-meta strong");
+          const buttons = [...el.querySelectorAll(".forward-selection-actions button")];
+          const items = [meta, ...buttons].filter(Boolean).map((node) => {
+            const rect = node.getBoundingClientRect();
+            return { text: node.textContent?.trim() ?? "", midY: rect.top + rect.height / 2, top: rect.top, bottom: rect.bottom };
+          });
+          return items;
+        });
+        expect(rowMetrics.map((item) => item.text)).toEqual([
+          "2 messages selected",
+          "Forward one by one",
+          "Combine and forward",
+          "Download",
+          "Recall",
+          "Cancel",
+        ]);
+        const minMidY = Math.min(...rowMetrics.map((item) => item.midY));
+        const maxMidY = Math.max(...rowMetrics.map((item) => item.midY));
+        expect(maxMidY - minMidY, "selection bar stays on one row on desktop").toBeLessThanOrEqual(4);
+      }
     },
   },
   ...downloadScenes,
@@ -1447,8 +1485,12 @@ export const scenes = [
   ...mediaGroupScenes,
   ...mediaReplyScenes,
   ...locationScenes,
+  ...locationAndMiniProgramScenes,
+  ...messageReadingScenes,
+  ...remindersAndRecallScenes,
   ...partialQuoteScenes,
   ...meScenes,
   ...accessKeysScenes,
+  ...historySearchScenes,
   ...sendRetryScenes,
 ];

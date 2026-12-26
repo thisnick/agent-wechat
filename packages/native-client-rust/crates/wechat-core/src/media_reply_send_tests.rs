@@ -45,7 +45,8 @@ struct ReplyTestUpstream {
     objects: Mutex<HashMap<(String, u32), Vec<u8>>>,
     submissions: Mutex<Vec<RecordedSubmission>>,
     next_server_id: AtomicU64,
-    fail_next_route: AtomicBool,
+    /// How many transport route lookups still fail.
+    failing_routes: AtomicUsize,
     public_http_body: Mutex<Option<Vec<u8>>>,
     public_http_calls: AtomicUsize,
 }
@@ -56,7 +57,7 @@ impl ReplyTestUpstream {
             objects: Mutex::new(HashMap::new()),
             submissions: Mutex::new(vec![]),
             next_server_id: AtomicU64::new(9_000_000_000_000_000_200),
-            fail_next_route: AtomicBool::new(false),
+            failing_routes: AtomicUsize::new(0),
             public_http_body: Mutex::new(None),
             public_http_calls: AtomicUsize::new(0),
         })
@@ -309,9 +310,12 @@ impl Upstream for Arc<ReplyTestUpstream> {
         _: &mut wechat_protocol::AccountState,
         _: Option<LargeCdnRoute>,
     ) -> Result<Box<dyn MediaTransport>> {
-        if self.fail_next_route.swap(false, Ordering::SeqCst) {
-            bail!(codes::TRANSPORT_UNAVAILABLE);
-        }
+        let failing =
+            self.failing_routes
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                });
+        ensure!(failing.is_err(), codes::TRANSPORT_UNAVAILABLE);
         Ok(Box::new(ReplyTestTransport(self.clone())))
     }
 
@@ -1185,7 +1189,8 @@ async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
         .unwrap();
 
     // Suspend media workers so item 0 is not created yet when the original is recalled,
-    // and force item 0's first transport route lookup to fail retryably before upload.
+    // and force item 0's first three transport route lookups to fail retryably before upload: the
+    // batch retries it automatically twice before ending partial for manual retry.
     core.store
         .put_runtime("one", "desired", b"disconnected")
         .unwrap();
@@ -1223,7 +1228,7 @@ async fn batch_reply_preserves_item_zero_quote_across_recall_and_retry() {
         .await
         .unwrap();
     recall_message(&core, PEER, QUOTED_SERVER_ID);
-    upstream.fail_next_route.store(true, Ordering::SeqCst);
+    upstream.failing_routes.store(3, Ordering::SeqCst);
     core.store
         .put_runtime("one", "desired", b"connected")
         .unwrap();

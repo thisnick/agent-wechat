@@ -87,7 +87,13 @@ impl Output {
         };
         super::outcome::record(value);
         if items.is_empty() {
-            println!("No messages found.");
+            if value["nextCursor"].is_string() {
+                println!(
+                    "No matches found in this scan window; pass --cursor to scan older messages."
+                );
+            } else {
+                println!("No messages found.");
+            }
         } else {
             print_table(
                 ["Sender", "Message", "Timestamp", "ID"],
@@ -875,5 +881,75 @@ mod tests {
 
         let whole = serde_json::json!({"id": "m1", "quote": {"serverId": "101"}});
         assert!(format_partial_quote_for_human(&whole).is_none());
+    }
+
+    #[test]
+    fn mini_program_single_message_details_print_link_fields_while_list_rows_omit_them() {
+        let message = serde_json::json!({
+            "id": "msg_mp_demo",
+            "type": 49,
+            "appMessageType": 33,
+            "body": "[Mini Program]\nExpress Demo\nParcel delivery status",
+            "summary": {
+                "kind": "mini_program",
+                "appName": "Express Demo",
+                "title": "Parcel delivery status",
+                "isProfileCard": false
+            },
+            "miniProgram": {
+                "appId": "wx0123456789abcdef",
+                "appUsername": "gh_0123456789ab@app",
+                "pagePath": "pages/detail/index.html?waybillCode=DEMO%2F123&from=share",
+                "hasShareToken": true
+            }
+        });
+        let text = details(&message);
+        assert!(text.contains("Mini Program:\n"), "{text}");
+        assert!(text.contains("  App ID: wx0123456789abcdef\n"), "{text}");
+        assert!(
+            text.contains("  App Username: gh_0123456789ab@app\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "  Page Path: pages/detail/index.html?waybillCode=DEMO%2F123&from=share\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("  Has Share Token: Yes\n"), "{text}");
+
+        // List rows never display miniProgram link fields even if present on an object.
+        let row = message_row(&message).join(" ");
+        assert!(row.contains("[Mini Program]"), "{row}");
+        assert!(!row.contains("wx0123456789abcdef"), "{row}");
+        assert!(!row.contains("gh_0123456789ab@app"), "{row}");
+        assert!(!row.contains("DEMO%2F123"), "{row}");
+        assert!(!row.contains("Share Token"), "{row}");
+
+        // Missing appId and pagePath with hasShareToken: false prints cleanly.
+        let minimal = serde_json::json!({
+            "id": "msg_mp_min",
+            "type": 49,
+            "appMessageType": 33,
+            "body": "[Mini Program]\nExpress Demo",
+            "summary": {
+                "kind": "mini_program",
+                "appName": "Express Demo",
+                "isProfileCard": true
+            },
+            "miniProgram": {
+                "appUsername": "gh_only@app",
+                "hasShareToken": false
+            }
+        });
+        let min_text = details(&minimal);
+        assert!(min_text.contains("Mini Program:\n"), "{min_text}");
+        assert!(!min_text.contains("App ID:"), "{min_text}");
+        assert!(!min_text.contains("Page Path:"), "{min_text}");
+        assert!(
+            min_text.contains("  App Username: gh_only@app\n"),
+            "{min_text}"
+        );
+        assert!(min_text.contains("  Has Share Token: No\n"), "{min_text}");
     }
 }

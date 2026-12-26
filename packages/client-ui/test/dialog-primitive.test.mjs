@@ -580,3 +580,69 @@ test("Dialog: peeking prop toggles ui-dialog--peeking class", async () => {
     await harness.unmount();
   }
 });
+
+test("Dialog ignores bubbling cancel events from descendant file inputs and isolates nested Dialog Escape/close", async () => {
+  const harness = createDialogHarness();
+  let outerClose = 0;
+  let outerEscape = 0;
+  let innerClose = 0;
+
+  try {
+    await harness.render(
+      createElement(
+        Dialog,
+        {
+          label: "Outer card",
+          onClose: () => {
+            outerClose += 1;
+          },
+          onEscape: () => {
+            outerEscape += 1;
+          },
+        },
+        createElement("input", { type: "file", "aria-label": "Choose file" }),
+        createElement(
+          Dialog,
+          {
+            label: "Inner image viewer",
+            onClose: () => {
+              innerClose += 1;
+            },
+          },
+          createElement("p", null, "Full-size preview"),
+        ),
+      ),
+    );
+
+    const dialogs = findNodes(harness.doc.body, (node) => node.tagName === "DIALOG");
+    assert.equal(dialogs.length, 2, "expected outer and inner <dialog> elements");
+    const outerDialog = dialogs.find((node) => node.getAttribute("aria-label") === "Outer card");
+    const innerDialog = dialogs.find((node) => node.getAttribute("aria-label") === "Inner image viewer");
+    assert.ok(outerDialog && innerDialog, "both outer and inner dialogs must be mounted");
+    const fileInput = findNodes(outerDialog, (node) => node.tagName === "INPUT" && (node.type === "file" || node.getAttribute("type") === "file"))[0];
+    assert.ok(fileInput, "file input must be mounted inside outer dialog");
+
+    // Cancelling the native file chooser fires a bubbling cancel event on the <input type="file">.
+    const fileCancel = harness.dispatch(fileInput, "cancel", { bubbles: true });
+    assert.equal(fileCancel.defaultPrevented, false, "file input cancel must not be prevented by Dialog");
+    assert.equal(outerClose, 0, "cancelling a file chooser must not close the outer dialog");
+    assert.equal(outerEscape, 0, "cancelling a file chooser must not trigger onEscape on the outer dialog");
+    assert.equal(innerClose, 0);
+
+    // Pressing Escape in the nested Dialog fires cancel on innerDialog; React portals bubble it up
+    // through the React tree to outerDialog, which must ignore non-self targets.
+    const innerCancel = harness.dispatch(innerDialog, "cancel", { bubbles: false });
+    assert.equal(innerCancel.defaultPrevented, true, "inner Dialog must handle its own cancel event");
+    assert.equal(innerClose, 1, "inner Dialog must close on its own Escape");
+    assert.equal(outerClose, 0, "inner Dialog Escape must not close outer Dialog");
+    assert.equal(outerEscape, 0, "inner Dialog Escape must not trigger outer onEscape");
+
+    // Unexpected native close on innerDialog must also not bubble to outerDialog.
+    innerDialog.open = false;
+    harness.dispatch(innerDialog, "close", { bubbles: false });
+    assert.equal(innerClose, 2);
+    assert.equal(outerClose, 0, "inner Dialog close must not close outer Dialog");
+  } finally {
+    await harness.unmount().catch(() => {});
+  }
+});

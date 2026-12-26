@@ -2629,6 +2629,53 @@ fields?: Array<TemplateNotificationField>,
  * Destination `http` or `https` URL when carried on the card.
  */
 url?: string, };
+export type MiniProgramCard = {
+/**
+ * Mini Program AppID from `<weappinfo><appid>`. Omitted when absent or invalid.
+ */
+appId?: string,
+/**
+ * Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Omitted when
+ * absent or invalid.
+ */
+appUsername?: string,
+/**
+ * Mini Program page path including its query string as stored in
+ * `<weappinfo><pagepath>`. Omitted when absent, invalid, or over 8,192 bytes.
+ */
+pagePath?: string,
+/**
+ * Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token
+ * is never returned.
+ */
+hasShareToken: boolean, };
+export type DueMessageReminder = {
+/**
+ * ID of the chat the reminded message belongs to.
+ */
+threadId: string,
+/**
+ * WeChat's server ID for the reminded message, as a decimal string.
+ */
+serverId: string,
+/**
+ * Local message ID of the reminded message when a single matching message is saved in
+ * `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+ */
+messageId?: string,
+/**
+ * Display name of the chat carried on the reminder card, when present.
+ */
+threadName?: string,
+/**
+ * Reminder text carried on the card for the reminded message, when present.
+ */
+text?: string,
+/**
+ * Reminder display time carried on the card as formatted by WeChat (for example
+ * `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+ */
+scheduledTime?: string, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -2710,6 +2757,17 @@ location?: LocationCard,
  * for other messages.
  */
 summary?: MessageSummary,
+/**
+ * Read-only Mini Program card (`49/33` and `49/36`) page link metadata. Populated only on
+ * single-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists,
+ * search, exports, events, quoted/combined cards, and other messages.
+ */
+miniProgram?: MiniProgramCard,
+/**
+ * Target chat and message for a due message reminder delivered on the reminders or service
+ * notifications chat. Omitted for other messages and when recalled.
+ */
+reminder?: DueMessageReminder,
 /**
  * The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a
  * `49/40` stub that carries one). Omitted for other messages and when the history cannot be
@@ -3611,7 +3669,14 @@ sourceGeneration: string,
  * Event cursor that was current when the list was first read. Resume the event stream from it
  * to catch changes made after the read.
  */
-asOfEventCursor?: string, };
+asOfEventCursor?: string,
+/**
+ * For streaming message search, `true` when all older matching history has been scanned and
+ * `false` when older history remains (pass `nextCursor` with the same query to scan older
+ * messages, even if this page returned fewer than `limit` items after reaching the scan
+ * budget). Omitted on non-streaming list routes.
+ */
+scanComplete?: boolean, };
 export type NativeOperation = {
 /**
  * Operation ID.
@@ -3676,6 +3741,11 @@ serverId: string | null,
  * Why the send failed or needs review. Null otherwise.
  */
 errorCode: string | null,
+/**
+ * WeChat's own result code when it refused the send (`service_rejected`), such as -24.
+ * Omitted otherwise.
+ */
+serviceCode?: number,
 /**
  * ID of the saved message that represents this send, once it appears in the profile. Omitted
  * until then.
@@ -5565,8 +5635,8 @@ state: string,
  */
 phase: string,
 /**
- * How many times the job has been started. A failed job can be retried only while this is
- * below 3.
+ * How many times the job has been started, not counting a batch's automatic retries. A failed
+ * job can be retried only while this is below 3.
  */
 attempts: number,
 /**
@@ -5607,7 +5677,8 @@ completedBytes: number,
 totalBytes: number | null,
 /**
  * Details of the outcome. Its fields depend on the job, and it is null until there is
- * something to report. A `send_batch` job reports a `MediaBatchResult`.
+ * something to report. When WeChat refused a media or sticker send, `result.serviceCode`
+ * holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
  */
 result: unknown,
 /**
@@ -7594,7 +7665,7 @@ accountId: string,
  */
 assetId: string | null,
 /**
- * How many times the job has been started.
+ * How many times the job has been started, not counting a batch's automatic retries.
  */
 attempts: number,
 /**
