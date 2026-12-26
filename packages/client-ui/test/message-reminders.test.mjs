@@ -370,6 +370,103 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   assert.deepEqual(await failedReveal, { status: "failed" });
 });
 
+test("HubSession.reconcile does not cancel an in-flight reveal on a stale (>5 min) chat when the window regains focus", async (t) => {
+  const page = (items, nextCursor = null) => ({
+    items,
+    nextCursor,
+    asOfEventCursor: "10",
+    coverage: {},
+    sourceGeneration: "1",
+  });
+  let clock = 1_700_000_000_000;
+  let releaseOlderPage = null;
+  let initialLoads = 0;
+  let streamDisconnect = null;
+
+  const hub = new HubSession(
+    {
+      threads: async () =>
+        page([{ id: "mei", accountId: "alex", peerId: "mei", kind: "direct", displayName: "Mei", unreadCount: 0, readStateVersion: "1", history: {} }]),
+      thread: async (_account, id) => ({
+        id,
+        accountId: "alex",
+        peerId: id,
+        kind: "direct",
+        displayName: id,
+        unreadCount: 0,
+        readStateVersion: "1",
+        history: {},
+      }),
+      markRead: async () => ({}),
+      contacts: async () => page([]),
+      capabilities: async () => ({ mediaKinds: [] }),
+      accounts: async () => ({ items: [{ id: "alex", authenticated: true }] }),
+      messages: async (_account, thread, query = {}, signal) => {
+        if (!query.cursor) {
+          initialLoads += 1;
+          return {
+            ...page([makeMsg({ id: "m-new", threadId: thread, serverId: "200", createdAt: "2026-12-25T10:00:00Z" })], "older-1"),
+            sourceGeneration: String(initialLoads),
+          };
+        }
+        return new Promise((resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          releaseOlderPage = () => resolve(page([makeMsg({ id: "m-old", threadId: thread, serverId: "100", createdAt: "2026-12-25T09:00:00Z" })], null));
+        });
+      },
+      async *watch(_account, _after, signal, options) {
+        options?.onActivity?.();
+        await new Promise((resolve, reject) => {
+          streamDisconnect = () => reject(new Error("sleep disconnect"));
+          if (signal.aborted) resolve();
+          else signal.addEventListener("abort", resolve, { once: true });
+        });
+      },
+    },
+    undefined,
+    undefined,
+    () => clock,
+  );
+  t.after(() => hub.close());
+  await hub.activate("alex");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hub.snapshot().selected, "mei");
+  assert.equal(hub.snapshot().connected, true);
+
+  // Advance clock past the 5-minute HISTORY_TTL_MS (as always happens for >5-minute reminders).
+  clock += 6 * 60 * 1000;
+  const loadsBefore = initialLoads;
+
+  // 1) Connected wakeup (app closed to tray): reconcile() mid-reveal must not reload the chat or cancel the reveal.
+  const revealConnected = hub.revealMessageByServerId("100", new AbortController().signal, 20);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(releaseOlderPage, "expected older page request to be in flight");
+  await hub.reconcile();
+  assert.equal(initialLoads, loadsBefore, "reconcile must skip forced reload while a reveal is in flight");
+  releaseOlderPage();
+  const foundConnected = await revealConnected;
+  assert.equal(foundConnected.status, "found");
+  assert.equal(foundConnected.message.id, "m-old");
+
+  // 2) Disconnected wakeup (e.g. waking from sleep): reconcile() refreshes accounts/threads without cancelling an in-flight reveal.
+  await hub.select("mei", true);
+  clock += 6 * 60 * 1000;
+  streamDisconnect();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hub.snapshot().connected, false);
+  const loadsBeforeDisconnected = initialLoads;
+  releaseOlderPage = null;
+  const revealDisconnected = hub.revealMessageByServerId("100", new AbortController().signal, 20);
+  await new Promise((r) => setImmediate(r));
+  assert.ok(releaseOlderPage);
+  await hub.reconcile();
+  assert.equal(initialLoads, loadsBeforeDisconnected, "disconnected reconcile must not force-reload while a reveal is in flight");
+  releaseOlderPage();
+  const foundDisconnected = await revealDisconnected;
+  assert.equal(foundDisconnected.status, "found");
+  assert.equal(foundDisconnected.message.id, "m-old");
+});
+
 function ReminderWorkflowHarness({ connection, session, route, accountId, select = () => {}, onNotFound, onTooFarBack, onReady }) {
   onReady(
     useReminderWorkflow({
@@ -916,6 +1013,218 @@ test("SetReminderDialog shows definite refusal for reminder_refused (HTTP 502) w
     assert.equal(findButton("Set reminder")?.getAttribute("disabled"), null);
   } finally {
     store.close();
+    await act(async () => {
+      root.unmount();
+    });
+    container.parentNode?.removeChild(container);
+  }
+});
+
+function DesktopReminderJumpHarness({
+  connection,
+  session,
+  route,
+  accountId,
+  selectedThreadId,
+  pendingDesktopJump,
+  onConsumePendingDesktopJump,
+  onNotFound,
+  onTooFarBack,
+}) {
+  useReminderWorkflow({
+    connection,
+    session,
+    accountId,
+    selectedThreadId,
+    connected: false,
+    route,
+    here: { server: "srv", account: accountId },
+    select: () => {},
+    pendingDesktopJump,
+    onConsumePendingDesktopJump,
+    onMessageNotFound: onNotFound,
+    onMessageTooFarBack: onTooFarBack,
+  });
+  return null;
+}
+
+test("useReminderWorkflow runs pendingDesktopJump once target account and chat are active and reuses reminder fallback and cancellation", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+
+  const { router } = await import("../src/router.ts");
+  const origReplace = router.replace.bind(router);
+  const replaced = [];
+  router.replace = (next) => {
+    replaced.push(next);
+  };
+
+  const revealCalls = [];
+  const consumedIds = [];
+  const notFoundThreads = [];
+  const tooFarBackThreads = [];
+  let resolveReveal = null;
+
+  const fakeSession = {
+    revealMessageByServerId(serverId, signal, maxPages) {
+      revealCalls.push({ serverId, signal, maxPages });
+      return new Promise((resolve) => {
+        signal.addEventListener("abort", () => resolve({ status: "cancelled" }), { once: true });
+        resolveReveal = resolve;
+      });
+    },
+  };
+  const fakeConnection = {};
+  const renderDesktopJump = (props) =>
+    createElement(DesktopReminderJumpHarness, {
+      connection: fakeConnection,
+      session: fakeSession,
+      onConsumePendingDesktopJump: (id) => consumedIds.push(id),
+      onNotFound: (threadId) => notFoundThreads.push(threadId),
+      onTooFarBack: (threadId) => tooFarBackThreads.push(threadId),
+      ...props,
+    });
+
+  const jump1 = { id: 1, accountId: "alex", threadId: "mei", serverId: "9007199254740993" };
+
+  try {
+    // 1) Different account active: jump waits without consuming or starting.
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "ben",
+          selectedThreadId: "mei",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump1,
+        }),
+      );
+    });
+    assert.equal(consumedIds.length, 0);
+    assert.equal(revealCalls.length, 0);
+
+    // 2) Account switched to alex, but target chat not selected yet: still waits.
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "bob",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump1,
+        }),
+      );
+    });
+    assert.equal(consumedIds.length, 0);
+    assert.equal(revealCalls.length, 0);
+
+    // 3) Target account + chat active on chat route: consumes once, pages up to 20 pages, replaces to message route on found.
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "mei",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump1,
+        }),
+      );
+    });
+    assert.deepEqual(consumedIds, [1]);
+    assert.equal(revealCalls.length, 1);
+    assert.equal(revealCalls[0].serverId, "9007199254740993");
+    assert.equal(revealCalls[0].maxPages, 20);
+
+    // Re-rendering before parent clears pendingDesktopJump does not double-fire.
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "mei",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump1,
+        }),
+      );
+    });
+    assert.equal(revealCalls.length, 1);
+
+    await act(async () => {
+      resolveReveal({ status: "found", message: makeMsg({ id: "m-orig-42", threadId: "mei", serverId: "9007199254740993" }) });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.deepEqual(replaced, [{ name: "message", server: "srv", account: "alex", thread: "mei", message: "m-orig-42" }]);
+
+    // 4) Already open on chat: new click ID starts a fresh jump; not_found and limit_reached reuse the reminder-list callbacks.
+    const jump2 = { id: 2, accountId: "alex", threadId: "mei", serverId: "777" };
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "mei",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump2,
+        }),
+      );
+    });
+    await act(async () => {
+      resolveReveal({ status: "not_found" });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.deepEqual(notFoundThreads, ["mei"]);
+    assert.deepEqual(tooFarBackThreads, []);
+
+    const jump3 = { id: 3, accountId: "alex", threadId: "mei", serverId: "778" };
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "mei",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump3,
+        }),
+      );
+    });
+    await act(async () => {
+      resolveReveal({ status: "limit_reached" });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.deepEqual(notFoundThreads, ["mei"]);
+    assert.deepEqual(tooFarBackThreads, ["mei"]);
+
+    // 5) Leaving for Moments mid-jump cancels silently with no notice and no route hijack.
+    const jump4 = { id: 4, accountId: "alex", threadId: "mei", serverId: "779" };
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "mei",
+          route: { name: "chat", server: "srv", account: "alex", thread: "mei" },
+          pendingDesktopJump: jump4,
+        }),
+      );
+    });
+    const jump4Signal = revealCalls.at(-1).signal;
+    assert.equal(jump4Signal.aborted, false);
+    await act(async () => {
+      root.render(
+        renderDesktopJump({
+          accountId: "alex",
+          selectedThreadId: "mei",
+          route: { name: "moments", server: "srv", account: "alex" },
+          pendingDesktopJump: null,
+        }),
+      );
+    });
+    assert.equal(jump4Signal.aborted, true);
+    await act(async () => {
+      resolveReveal({ status: "found", message: makeMsg({ id: "m-late", threadId: "mei" }) });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(replaced.length, 1);
+    assert.deepEqual(notFoundThreads, ["mei"]);
+    assert.deepEqual(tooFarBackThreads, ["mei"]);
+  } finally {
+    router.replace = origReplace;
     await act(async () => {
       root.unmount();
     });
