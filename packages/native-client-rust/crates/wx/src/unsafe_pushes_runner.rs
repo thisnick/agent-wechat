@@ -225,7 +225,10 @@ impl ListenState {
 enum SessionEnd {
     Done,
     Interrupted,
-    Disconnected { caught_up: bool },
+    Disconnected {
+        caught_up: bool,
+        made_progress: bool,
+    },
     StreamError(String),
 }
 
@@ -336,7 +339,10 @@ pub(crate) async fn run_listen(
                 }
                 backoff_ms = (backoff_ms * 2).min(30_000);
             }
-            SessionEnd::Disconnected { caught_up } => {
+            SessionEnd::Disconnected {
+                caught_up,
+                made_progress,
+            } => {
                 if caught_up {
                     once_caught_up = true;
                 }
@@ -359,7 +365,11 @@ pub(crate) async fn run_listen(
                         }
                         return Ok(());
                     }
-                    once_disconnects += 1;
+                    if made_progress {
+                        once_disconnects = 0;
+                    } else {
+                        once_disconnects += 1;
+                    }
                     if once_disconnects > MAX_ONCE_RECONNECTS {
                         return Err(outcome::failure(
                             3,
@@ -417,6 +427,7 @@ async fn serve_sse_session(
     let mut parser = PushFrames::default();
     let mut seen_in_session: HashSet<String> = HashSet::new();
     let mut caught_up = false;
+    let handled_at_start = state.handled.len();
 
     loop {
         drain_due_retries(&mut state.retry_map, &mut state.ready_queue);
@@ -442,19 +453,29 @@ async fn serve_sse_session(
             _ = sleep_until_opt(next_retry), if next_retry.is_some() => continue,
             chunk = tokio::time::timeout(opts.idle_timeout, stream.next()) => chunk,
         };
+        let made_progress = state.handled.len() > handled_at_start;
         let Ok(next_chunk) = next_chunk else {
             eprintln!("Unsafe push stream idle timeout; reconnecting");
-            return Ok(SessionEnd::Disconnected { caught_up });
+            return Ok(SessionEnd::Disconnected {
+                caught_up,
+                made_progress,
+            });
         };
         let Some(next_chunk) = next_chunk else {
             if opts.once && caught_up {
                 return drain_remaining_once(r, account, command, opts, output, interrupted, state)
                     .await;
             }
-            return Ok(SessionEnd::Disconnected { caught_up });
+            return Ok(SessionEnd::Disconnected {
+                caught_up,
+                made_progress,
+            });
         };
         let Ok(chunk) = next_chunk else {
-            return Ok(SessionEnd::Disconnected { caught_up });
+            return Ok(SessionEnd::Disconnected {
+                caught_up,
+                made_progress,
+            });
         };
         for frame in parser.feed(&chunk)? {
             match frame {

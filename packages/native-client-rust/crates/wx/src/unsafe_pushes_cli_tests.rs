@@ -569,3 +569,131 @@ async fn transient_ack_failure_and_reconnect_replay_never_rerun_succeeded_handle
         .collect();
     assert_eq!(runs, vec!["push_00000000000000000001"]);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sse_stream_outlives_short_client_total_timeout_and_diagnoses_connect_errors() {
+    use futures_util::stream;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("ok.sh");
+    std::fs::write(&script, "#!/bin/sh\ncat >/dev/null\nexit 0\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let acked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let acked_srv = Arc::clone(&acked);
+    let app = Router::new()
+        .route(
+            "/v1/accounts/acct/unsafe/pushes/stream",
+            get(|| async {
+                let p1 = push_event_json("push_00000000000000000001", 1, b"SLOW_STREAM");
+                let body_stream = stream::unfold(0u8, move |step| {
+                    let p1 = p1.clone();
+                    async move {
+                        match step {
+                            0 => Some((
+                                Ok::<_, std::io::Error>(axum::body::Bytes::from(
+                                    "event: hello\ndata: {\"listeners\":1,\"pendingCount\":1,\"evictedCount\":0}\n\n",
+                                )),
+                                1,
+                            )),
+                            1 => {
+                                // Sleep 350 ms — longer than the client's 150 ms total timeout!
+                                tokio::time::sleep(Duration::from_millis(350)).await;
+                                Some((
+                                    Ok(axum::body::Bytes::from(format!(
+                                        "event: push\nid: push_00000000000000000001\ndata: {p1}\n\n\
+                                         event: caught_up\ndata: {{\"pendingCount\":1,\"lastSeq\":1}}\n\n"
+                                    ))),
+                                    2,
+                                ))
+                            }
+                            _ => None,
+                        }
+                    }
+                });
+                (
+                    StatusCode::OK,
+                    [(header::CONTENT_TYPE, "text/event-stream")],
+                    Body::from_stream(body_stream),
+                )
+                    .into_response()
+            }),
+        )
+        .route(
+            "/v1/accounts/acct/unsafe/pushes/{id}/ack",
+            post(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let acked_srv = Arc::clone(&acked_srv);
+                async move {
+                    acked_srv.lock().unwrap().push(id.clone());
+                    axum::Json(json!({
+                        "id": id,
+                        "state": "handled",
+                        "outcome": "handled",
+                        "acknowledgedAt": "2026-12-25T00:00:00Z"
+                    }))
+                }
+            }),
+        );
+
+    let (base, handle) = spawn_mock_daemon(app).await;
+    // Build a reqwest::Client with a short 150 ms total timeout; response_stream must
+    // override it so the 350 ms SSE stream still finishes cleanly.
+    let short_client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(150))
+        .build()
+        .unwrap();
+    let remote = Remote::from_parts(
+        short_client,
+        reqwest::Url::parse(&format!("{base}/")).unwrap(),
+        "read-token",
+        Some("acct".into()),
+    );
+    run_listen(
+        &remote,
+        &[script.to_string_lossy().into_owned()],
+        ListenOptions {
+            timeout: Duration::from_secs(5),
+            max_retries: 0,
+            inherit_token_env: false,
+            allow_concurrent: false,
+            once: true,
+            lock_dir: Some(dir.path().join("locks")),
+            retry_base: Duration::from_millis(15),
+            idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
+        },
+        Output::new(false),
+    )
+    .await
+    .unwrap();
+    handle.abort();
+    assert_eq!(*acked.lock().unwrap(), vec!["push_00000000000000000001"]);
+
+    // Handshake timeout on response_stream must return exit 3 (`daemon_timeout`), not exit 1.
+    let slow_app = Router::new().route(
+        "/v1/accounts/acct/unsafe/pushes/stream",
+        get(|| async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            StatusCode::OK
+        }),
+    );
+    let (slow_base, slow_handle) = spawn_mock_daemon(slow_app).await;
+    let slow_remote = Remote::from_parts(
+        Remote::build_http(None).unwrap(),
+        reqwest::Url::parse(&format!("{slow_base}/")).unwrap(),
+        "read-token",
+        Some("acct".into()),
+    );
+    let err = slow_remote
+        .response_stream(
+            reqwest::Method::GET,
+            "v1/accounts/acct/unsafe/pushes/stream",
+            Duration::from_millis(80),
+        )
+        .await
+        .unwrap_err();
+    slow_handle.abort();
+    let (exit, code) = outcome::classify(&err);
+    assert_eq!((exit, code.as_str()), (3, "daemon_timeout"));
+}

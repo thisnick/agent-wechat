@@ -717,3 +717,50 @@ fn include_retained_sets_retained_truncated_when_page_limit_omits_retained_sampl
     assert_eq!(full.items.len(), 3);
     assert!(!full.retained_truncated);
 }
+
+#[test]
+fn pre_switch_moments_skip_stays_visible_in_include_retained_and_get() {
+    let (_dir, core) = test_core();
+    let receipt = "moments:pre-batch:0";
+    let raw_key = format!("sync-control:{receipt}");
+    let sealed = core
+        .vault
+        .seal("acct", &raw_key, b"PRE_SWITCH_MOMENTS_RAW_BYTES")
+        .unwrap();
+    core.store.put_runtime("acct", &raw_key, &sealed).unwrap();
+    let label = serde_json::json!({
+        "commandId": 99,
+        "classification": "moments_unknown_command",
+        "reason": "unsupported_moments_command",
+    });
+    core.store
+        .put_runtime(
+            "acct",
+            &format!("skipped-control:{receipt}"),
+            &serde_json::to_vec(&label).unwrap(),
+        )
+        .unwrap();
+
+    core.configure_allow_unsafe_protocol(true);
+    let listed = core
+        .list_unsafe_pushes(
+            "acct",
+            &UnsafePushListQuery {
+                include_retained: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(listed.items.len(), 1);
+    assert!(listed.items[0].retained);
+    assert_eq!(listed.items[0].stream, "moments");
+    assert_eq!(
+        listed.items[0].reason.as_deref(),
+        Some("unsupported_moments_command")
+    );
+    let detail = core.get_unsafe_push("acct", &listed.items[0].id).unwrap();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&detail.payload_base64)
+        .unwrap();
+    assert_eq!(decoded, b"PRE_SWITCH_MOMENTS_RAW_BYTES");
+}

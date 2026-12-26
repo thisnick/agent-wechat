@@ -2,7 +2,10 @@
 //!
 //! Kept self-contained so loopback port-owner classification can later be unified
 //! with the first-run connection classifier (#749).
-use crate::config::{self, Environment, Overrides};
+use crate::{
+    config::{self, Environment, Overrides},
+    doctor::fallback_config_if_present as fallback_cfg,
+};
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -393,25 +396,23 @@ pub(crate) fn parse_systemd_unit(
             server_config = parsed.server_config;
         }
     }
-    if data_dir.is_none() || listen.is_none() {
-        let overrides = Overrides {
-            server_config: server_config.clone(),
-            data_dir: data_dir.clone(),
-            listen,
-            ..Default::default()
-        };
-        if let Ok(resolved) = config::resolve(&overrides, &unit_env, cwd) {
-            if data_dir.is_none() {
-                data_dir = Some(resolved.data_dir);
-            }
-            if listen.is_none() {
-                listen = Some(resolved.listen);
-            }
-            if server_config.is_none() && resolved.config_present {
-                server_config = Some(resolved.config_file);
-            }
-        }
+    let resolved = (data_dir.is_none() || listen.is_none())
+        .then(|| {
+            let ov = Overrides {
+                server_config: server_config.clone(),
+                data_dir: data_dir.clone(),
+                listen,
+                ..Default::default()
+            };
+            config::resolve(&ov, &unit_env, cwd).ok()
+        })
+        .flatten();
+    if let Some(r) = resolved.as_ref() {
+        data_dir = data_dir.or_else(|| Some(r.data_dir.clone()));
+        listen = listen.or(Some(r.listen));
     }
+    server_config = server_config
+        .or_else(|| fallback_cfg(resolved.as_ref(), unit_env.server_config.clone(), &unit_env));
 
     let enabled = path
         .parent()
@@ -1002,10 +1003,7 @@ pub(crate) fn discover_daemons(
                     data_dir: dir,
                     state,
                     pid,
-                    server_config: resolved
-                        .as_ref()
-                        .filter(|c| c.config_present)
-                        .map(|c| c.config_file.clone()),
+                    server_config: fallback_cfg(resolved.as_ref(), None, &base_env),
                     token_file: resolved.map(|c| c.token_file),
                 },
             );

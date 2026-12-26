@@ -33,6 +33,14 @@ struct SkippedControlMeta {
     operation_ids: Vec<i64>,
 }
 
+/// True when a `skipped-control:` row represents a genuinely unhandled sync or
+/// Moments command (never built-in handled skips such as
+/// `file_upload_notice_superseded` or `message_already_in_profile`).
+fn is_unhandled_retained_sync(receipt: &str, reason: Option<&str>) -> bool {
+    receipt.starts_with("moments:")
+        || reason.is_some_and(|r| crate::sync_projection::SKIPPED_BLOCKERS.contains(&r))
+}
+
 impl Core {
     pub(super) fn append_retained_pushes(
         &self,
@@ -53,11 +61,7 @@ impl Core {
             }
             let label: SkippedControlMeta =
                 serde_json::from_slice(&label_bytes).unwrap_or_default();
-            if !label
-                .reason
-                .as_deref()
-                .is_some_and(|r| crate::sync_projection::SKIPPED_BLOCKERS.contains(&r))
-            {
+            if !is_unhandled_retained_sync(&receipt, label.reason.as_deref()) {
                 continue;
             }
             if is_call_signaling_metadata(label.message_type, label.system_kind.as_deref()) {
@@ -123,11 +127,7 @@ impl Core {
             }
             let label: SkippedControlMeta =
                 serde_json::from_slice(&label_bytes).unwrap_or_default();
-            if !label
-                .reason
-                .as_deref()
-                .is_some_and(|r| crate::sync_projection::SKIPPED_BLOCKERS.contains(&r))
-            {
+            if !is_unhandled_retained_sync(&receipt, label.reason.as_deref()) {
                 bail!(codes::UNSAFE_PUSH_NOT_FOUND);
             }
             if is_call_signaling_metadata(label.message_type, label.system_kind.as_deref()) {

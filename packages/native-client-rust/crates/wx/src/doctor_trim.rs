@@ -32,6 +32,22 @@ pub(crate) struct AccountTrimEntry {
     pub(crate) report: AccountTrimReport,
 }
 
+/// Preserve the server config file path when discovery's best-effort config
+/// resolution fails on a malformed file that exists on disk, so
+/// [`resolve_other_folder_config`] detects the parse error and refuses to trim.
+pub(crate) fn fallback_config_if_present(
+    resolved: Option<&ServerConfig>,
+    explicit: Option<PathBuf>,
+    env: &config::Environment,
+) -> Option<PathBuf> {
+    if let Some(cfg) = resolved.filter(|c| c.config_present) {
+        return Some(cfg.config_file.clone());
+    }
+    explicit
+        .or_else(|| config::default_config_file(env))
+        .filter(|p| p.exists())
+}
+
 /// Resolve another discovered folder's own server config so `doctor --all [--fix]`
 /// respects its `allowUnsafeProtocol` and `storageKeyFile` settings, and refuses
 /// offline trimming if its config file exists (or is named by a service) but fails
