@@ -386,7 +386,14 @@
     "validationNoteTooLong": "笔记请保持在 {{max}} 个字符以内。",
     "validationNul": "请删除不受支持的控制字符。",
     "validationTextTooLong": "文本片段请保持在 512 KB 以内。",
-    "viewFavorites": "查看收藏"
+    "viewFavorites": "查看收藏",
+    "filterStarred": "星标",
+    "savingStar": "正在保存…",
+    "star": "星标",
+    "starPermissionDenied": "你的访问密钥无法为收藏加星标或取消星标。",
+    "starUnknownBody": "微信保存的副本未显示此收藏是否已加星标；点击“星标”即可加星标。",
+    "starUnknownLabel": "星标状态未知",
+    "starred": "已加星标"
   },
   "moments": {
     "albumPostCount_other": "{{count}} 条动态",
@@ -627,7 +634,45 @@
     "visibilityOnlyMe": "仅自己可见",
     "visibilitySearchFriends": "搜索好友…",
     "visibilityVisibleTo": "谁可以看…",
-    "visibilityVisibleToCount_other": "{{count}} 人可见"
+    "visibilityVisibleToCount_other": "{{count}} 人可见",
+    "albumPostCountWithPinned_other": "{{count}} 条动态 · 已置顶 {{pinned}} 条",
+    "openPinnedPostLabel": "打开置顶动态",
+    "pinPermissionDenied": "你的访问密钥无法置顶或取消置顶朋友圈动态。",
+    "pinToAlbum": "置顶到相册",
+    "pinUpdating": "更新中…",
+    "pinned": "已置顶",
+    "pinnedCount": "已置顶 {{count}} 条",
+    "unpinFromAlbum": "从相册取消置顶"
+  },
+  "voiceTranscript": {
+    "convertToText": "将语音消息转为文字",
+    "converting": "正在将语音消息转为文字…",
+    "copied": "已复制",
+    "copy": "复制",
+    "copyFailed": "无法复制",
+    "hide": "隐藏",
+    "noSpeech": "此语音消息中未识别到语音。",
+    "retry": "重试",
+    "showText": "显示文字",
+    "text": "文字",
+    "transcribed": "已转写",
+    "tryAgain": "再试一次",
+    "unavailable": "此语音消息没有文字。"
+  },
+  "messageTranslation": {
+    "alreadyInLanguage": "已是{{language}}。",
+    "changeLanguage": "翻译语言：{{language}}",
+    "clear": "清除",
+    "clearing": "正在清除…",
+    "dismiss": "关闭",
+    "languages": "翻译语言",
+    "retry": "重试",
+    "transcribeAndTranslate": "转写并翻译",
+    "translate": "翻译",
+    "translateTo": "翻译为{{language}}",
+    "translated": "已翻译",
+    "translatingTo": "正在翻译为{{language}}…",
+    "voiceNeedsTranscript": "请先将此语音消息转为文字，再进行翻译。"
   },
   "accountNotifications": {
     "accountDevice": "仅对此设备上的此账号生效。",
@@ -2274,7 +2319,18 @@
     "invalidContactInput": "请删除不支持的控制字符，或缩短文本。",
     "contactRemarkImageNotSet": "此联系人没有备注图片。",
     "contactRemarkImageUnavailable": "无法加载备注图片，请重试。",
-    "contactRemarkImageUpdateFailed": "无法更新备注图片，请重试。"
+    "contactRemarkImageUpdateFailed": "无法更新备注图片，请重试。",
+    "invalidTranslationLanguage": "微信不支持翻译为该语言。",
+    "translationNotNeeded": "此消息已是该语言。",
+    "voiceTranscriptRequired": "请先将此语音消息转为文字，再进行翻译。",
+    "translationTextRequired": "此消息没有可翻译的文字。",
+    "translationTextTooLong": "此消息过长，无法翻译。",
+    "translationFailed": "无法翻译此消息。",
+    "voiceMessageRequired": "只有语音消息可以转为文字。",
+    "voiceAudioUnavailable": "无法加载此语音消息的音频。",
+    "mediaEncoderUnavailable": "此 Hub 目前无法进行语音转换。",
+    "voiceTranscriptionFailed": "无法转写此语音消息。",
+    "voiceTranscriptionTimeout": "语音转写超时，请重试。"
   },
   "sharedLink": {
     "open": "打开 {{title}} ({{host}})",
