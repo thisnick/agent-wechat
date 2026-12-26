@@ -105,7 +105,7 @@ event message.recalled.removed | boolean | True when the message's row was delet
 event message.recalled.serverId | string, required | WeChat's ID of the recalled message, as a string.
 event message.recalled.threadId | string, required | ID of the chat.
 event message.updated | consumer, data MessageUpdatedEvent | A saved message changed after it was announced. `change` says why when the daemon knows.
-event message.updated.change | string, values file_upload_completed|file_upload_removed|payment_status_changed|voice_note_finished|chat_history_expanded | Why the message changed, when the daemon reports it. Omitted otherwise; read the message again to see what changed.
+event message.updated.change | string, values file_upload_completed|file_upload_removed|payment_status_changed|voice_note_finished|chat_history_expanded|security_checked | Why the message changed, when the daemon reports it. Omitted otherwise; read the message again to see what changed.
 event message.updated.direction | string, required, values incoming|outgoing | Whether the message was received or sent.
 event message.updated.messageId | string, required | ID of the message.
 event message.updated.origin | string, required | How the change arrived, such as `live` or `catchup`.

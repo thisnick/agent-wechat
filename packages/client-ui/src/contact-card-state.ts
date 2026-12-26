@@ -39,12 +39,14 @@ export function useContactCardState({
   account,
   selection,
   changed,
+  onSendOperation,
   review,
 }: {
   connection: Connection;
   account: string;
   selection: RequestSelection;
   changed: () => void;
+  onSendOperation?: (operation: Pick<NativeOperation, "id" | "state">) => void;
   review: (selection: RequestSelection) => void;
 }) {
   const actions = useMemo(() => contactDetailActions(connection, account), [connection, account]);
@@ -322,6 +324,7 @@ export function useContactCardState({
   };
   const finished = (pending: ContactChange, operation: NativeOperation) => {
     save({ ...pending, operation });
+    if (pending.action === "send") onSendOperation?.(operation);
     if (["succeeded", "failed", "cancelled", "needs_review"].includes(operation.state)) changed();
   };
 

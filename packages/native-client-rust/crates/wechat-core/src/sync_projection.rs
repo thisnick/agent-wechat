@@ -12,6 +12,7 @@ use wechat_protocol::wire::{AddMessage, SyncCommand};
 mod accepted_media_rows;
 #[path = "sync_commands.rs"]
 mod commands;
+pub(crate) use commands::WaitingMessageSecurity;
 #[cfg(test)]
 #[path = "sync_redelivery_tests.rs"]
 mod sync_redelivery_tests;
@@ -191,6 +192,7 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
                         ensure!(!enveloped || member, codes::INVALID_CONTROL_XML);
                         Some("revokemsg")
                     }
+                    Some("secmsg") => Some("secmsg"),
                     Some("sysmsgtemplate") => Some("sysmsgtemplate"),
                     Some("paymsg") => Some("paymsg"),
                     Some("ilinkvoip") => Some("ilinkvoip"),
@@ -1097,7 +1099,7 @@ impl Core {
                 created_by_this_intent: true,
             },
         )?;
-        self.announce_local_send(account, destination, &source, receipt)?;
+        self.announce_local_send(account, destination, server_message_id, &source, receipt)?;
         Ok(source)
     }
 }
@@ -3123,7 +3125,7 @@ impl Core {
                 created_by_this_intent: true,
             },
         )?;
-        self.announce_local_send(account, destination, &source, receipt)?;
+        self.announce_local_send(account, destination, server_message_id, &source, receipt)?;
         Ok(source)
     }
 }

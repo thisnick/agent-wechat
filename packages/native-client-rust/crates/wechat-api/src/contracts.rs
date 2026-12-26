@@ -104,6 +104,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub translation: Option<wechat_core::MessageTranslation>,
+    /// The result of WeChat's safety check of the message, such as a shared link that WeChat wants
+    /// shown folded. It can arrive after the message. Omitted when WeChat sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub security: Option<wechat_core::MessageSecurityCheck>,
     /// Recall details. Present only when the message was recalled, in which case `body` is
     /// `[Message recalled]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1133,6 +1138,7 @@ pub fn typescript() -> String {
         wechat_core::MessageTranslationRequest::decl(),
         wechat_core::MessageTranslation::decl(),
         wechat_core::MessageTranslationRemoval::decl(),
+        wechat_core::MessageSecurityCheck::decl(),
         wechat_core::TranscriptStatus::decl(),
         wechat_core::MessageTranscript::decl(),
         NativeTransferQuery::decl(),

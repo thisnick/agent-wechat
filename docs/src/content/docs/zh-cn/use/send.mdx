@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "28ae515f7eb5"
+sourceHash: "cdbde77d2539"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -234,6 +234,11 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 发送带有地点名称的位置标记。这是一个固定地点，而不是实时位置。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+在消息输入框中点击**发送位置**图钉按钮，输入地点名称、可选的地址和经纬度，选择 **WGS-84** 或 **GCJ-02**，然后点击**发送位置**。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -443,6 +448,13 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 要一次撤回同一聊天中的多条消息（每次最多 100 条），请按相同顺序提供每条消息的 ID 和服务器 ID：
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+1. 在聊天中的任意消息上打开 **更多（`···`）→ 选择消息**，然后勾选最多 100 条你最近发出的消息。
+2. 点击聊天底部选择栏中的**撤回**并确认。
+3. 每条消息都会被单独跟踪；如果微信没有确认某条消息，请先使用**检查状态**，再重试。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

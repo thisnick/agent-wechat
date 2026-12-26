@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import type { Connection } from "./connection.ts";
 import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
+import { isMessageAnchorVisible } from "./message-menu-position.ts";
 import {
   canTranslateMessage,
   EMPTY_READING_ENTRY,
@@ -27,43 +28,72 @@ import {
 import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
+import { useMessageAnchorTracking } from "./use-message-anchor-tracking.ts";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_SNAPSHOT = () => EMPTY_READING_ENTRY;
 const MENU_PREFERRED_WIDTH = 184;
 const MENU_MAX_HEIGHT = 220;
+const MENU_MIN_HEIGHT = 96;
 const MENU_GAP = 5;
 const VIEWPORT_MARGIN = 8;
 
+function sameMenuStyle(a: CSSProperties | undefined, b: CSSProperties | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.left === b.left && a.top === b.top && a.bottom === b.bottom && a.width === b.width && a.maxHeight === b.maxHeight;
+}
+
 function computeLanguageMenuStyle(trigger: HTMLElement): CSSProperties | undefined {
   if (typeof trigger.getBoundingClientRect !== "function") return undefined;
-  const vw = window.innerWidth || 0;
-  const vh = window.innerHeight || 0;
+  const vw = document.documentElement.clientWidth || window.innerWidth || 0;
+  const vh = document.documentElement.clientHeight || window.innerHeight || 0;
   if (vw <= 0 || vh <= 0) return undefined;
   const rect = trigger.getBoundingClientRect();
-  const width = Math.min(MENU_PREFERRED_WIDTH, Math.max(120, vw - VIEWPORT_MARGIN * 2));
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, vw - width - VIEWPORT_MARGIN));
-  const spaceBelow = vh - rect.bottom - MENU_GAP - VIEWPORT_MARGIN;
-  const spaceAbove = rect.top - MENU_GAP - VIEWPORT_MARGIN;
+  const rectBottom = rect.bottom ?? rect.top + rect.height;
+  const scroller = typeof trigger.closest === "function" ? trigger.closest(".messages") : null;
+  const container = scroller && typeof scroller.getBoundingClientRect === "function" ? scroller.getBoundingClientRect() : null;
+  const containerBottom = container ? (container.bottom ?? container.top + container.height) : vh;
+  const containerRight = container ? (container.right ?? container.left + container.width) : vw;
+
+  const boundsTop = container ? Math.max(VIEWPORT_MARGIN, Math.ceil(container.top)) : VIEWPORT_MARGIN;
+  const boundsBottom = container ? Math.min(vh - VIEWPORT_MARGIN, Math.floor(containerBottom)) : vh - VIEWPORT_MARGIN;
+  const availHeight = Math.max(0, Math.floor(boundsBottom - boundsTop));
+  if (availHeight <= 0) return undefined;
+
+  const leftMin = container ? Math.max(VIEWPORT_MARGIN, Math.ceil(container.left)) : VIEWPORT_MARGIN;
+  const rightMax = container ? Math.min(vw - VIEWPORT_MARGIN, Math.floor(containerRight)) : vw - VIEWPORT_MARGIN;
+  const horizontalMin = rightMax - leftMin >= 120 ? leftMin : VIEWPORT_MARGIN;
+  const horizontalMax = rightMax - leftMin >= 120 ? rightMax : vw - VIEWPORT_MARGIN;
+  const width = Math.min(MENU_PREFERRED_WIDTH, Math.max(120, horizontalMax - horizontalMin));
+  const left = Math.max(horizontalMin, Math.min(rect.left, horizontalMax - width));
+
+  const spaceBelow = boundsBottom - (rectBottom + MENU_GAP);
+  const spaceAbove = rect.top - MENU_GAP - boundsTop;
   const openBelow = spaceBelow >= MENU_MAX_HEIGHT || spaceBelow >= spaceAbove;
-  const maxHeight = Math.max(96, Math.min(MENU_MAX_HEIGHT, Math.floor(openBelow ? spaceBelow : spaceAbove)));
-  return openBelow
-    ? {
-        position: "fixed",
-        left: `${Math.round(left)}px`,
-        top: `${Math.round(rect.bottom + MENU_GAP)}px`,
-        bottom: "auto",
-        width: `${width}px`,
-        maxHeight: `${maxHeight}px`,
-      }
-    : {
-        position: "fixed",
-        left: `${Math.round(left)}px`,
-        top: "auto",
-        bottom: `${Math.round(vh - rect.top + MENU_GAP)}px`,
-        width: `${width}px`,
-        maxHeight: `${maxHeight}px`,
-      };
+  const preferredSpace = openBelow ? spaceBelow : spaceAbove;
+  const maxHeight = Math.min(MENU_MAX_HEIGHT, Math.min(availHeight, Math.max(Math.min(MENU_MIN_HEIGHT, availHeight), Math.floor(preferredSpace))));
+
+  if (openBelow) {
+    const top = Math.max(boundsTop, Math.min(Math.round(rectBottom + MENU_GAP), boundsBottom - maxHeight));
+    return {
+      position: "fixed",
+      left: `${Math.round(left)}px`,
+      top: `${top}px`,
+      bottom: "auto",
+      width: `${width}px`,
+      maxHeight: `${maxHeight}px`,
+    };
+  }
+  const bottomEdge = Math.min(boundsBottom, Math.max(Math.round(rect.top - MENU_GAP), boundsTop + maxHeight));
+  return {
+    position: "fixed",
+    left: `${Math.round(left)}px`,
+    top: "auto",
+    bottom: `${Math.round(vh - bottomEdge)}px`,
+    width: `${width}px`,
+    maxHeight: `${maxHeight}px`,
+  };
 }
 
 function focusElement(el: HTMLElement | null | undefined): void {
@@ -103,13 +133,26 @@ function TranslationLanguagePicker({
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
-    if (!trigger) return;
-    setMenuStyle(computeLanguageMenuStyle(trigger));
+    if (!trigger || !isMessageAnchorVisible(trigger)) {
+      setOpen(false);
+      return false;
+    }
+    const next = computeLanguageMenuStyle(trigger);
+    const menuEl = menuRef.current;
+    if (menuEl && next) {
+      menuEl.style.left = String(next.left ?? "");
+      menuEl.style.top = String(next.top ?? "");
+      menuEl.style.bottom = String(next.bottom ?? "");
+      menuEl.style.width = String(next.width ?? "");
+      menuEl.style.maxHeight = String(next.maxHeight ?? "");
+    }
+    setMenuStyle((prev) => (sameMenuStyle(prev, next) ? prev : next));
+    return true;
   }, [triggerRef]);
 
   useLayoutEffect(() => {
     if (!open) return;
-    updatePosition();
+    if (!updatePosition()) return;
     const menuEl = menuRef.current;
     if (menuEl && typeof menuEl.querySelector === "function") {
       const initial =
@@ -117,17 +160,13 @@ function TranslationLanguagePicker({
         menuEl.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
       focusElement(initial);
     }
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
-      updatePosition();
-    };
-    window.addEventListener("resize", updatePosition);
-    document.addEventListener("scroll", onScroll, true);
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      document.removeEventListener("scroll", onScroll, true);
-    };
   }, [open, updatePosition]);
+
+  useMessageAnchorTracking(open, {
+    anchorRef: triggerRef,
+    panelRef: menuRef,
+    onChange: updatePosition,
+  });
 
   useDismissableLayer(open, {
     isInside: (target) => Boolean(wrapRef.current?.contains(target) || menuRef.current?.contains(target)),

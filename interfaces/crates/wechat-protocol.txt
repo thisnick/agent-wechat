@@ -657,7 +657,7 @@ field wechat_protocol::byp_send::ClawBotMessage::Voice::upload | alloc::boxed::B
 field wechat_protocol::byp_sync::BypSyncPage::messages | alloc::vec::Vec<alloc::vec::Vec<u8>> | The ClawBot messages, encoded as NewSync's command 5 carries them.
 field wechat_protocol::byp_sync::BypSyncPage::more | bool | Whether the server has more for this selector.
 field wechat_protocol::byp_sync::BypSyncPage::position | alloc::vec::Vec<u8> | The position to send with the next request.
-field wechat_protocol::byp_sync::BypSyncPage::skipped | usize | Items for other chats or commands, which this build leaves out.
+field wechat_protocol::byp_sync::BypSyncPage::skipped | alloc::vec::Vec<alloc::vec::Vec<u8>> | The raw items that are no ClawBot message: other commands and chats, and items this build cannot read. One of them never holds up the page.
 field wechat_protocol::calls::app_frame::AppFrameParameters::app_config_version | u32 | MISSING DOC
 field wechat_protocol::calls::app_frame::AppFrameParameters::cloud_device_id | &'a [u8] | MISSING DOC
 field wechat_protocol::calls::app_frame::AppFrameParameters::host_client_version | u32 | MISSING DOC
@@ -2790,7 +2790,7 @@ fn wechat_protocol::byp_send::request | fn(state: &wechat_protocol::client::Acco
 fn wechat_protocol::byp_send::response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Read a reply: a result code and the server's ID for the message. It repeats neither the chat nor the client ID, so the exchange itself ties it to its request.
 fn wechat_protocol::byp_sync::is_clawbot_chat | fn(id: &str) -> bool | Whether this chat is a WeChat ClawBot chat.
 fn wechat_protocol::byp_sync::request | fn(state: &wechat_protocol::client::AccountState, position: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | The request for the page after `position`, which is empty the first time.
-fn wechat_protocol::byp_sync::response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::byp_sync::BypSyncPage> | Read a reply. A refusal is an error, and leaves the position unchanged.
+fn wechat_protocol::byp_sync::response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::byp_sync::BypSyncPage> | Read a reply. A refusal, or a reply without a position, is an error and leaves the position unchanged.
 fn wechat_protocol::calls::app_frame::TaskFrame::decode | fn(raw: &[u8], expected_command: u32) -> anyhow::Result<Self> | MISSING DOC
 fn wechat_protocol::calls::app_frame::TaskFrame::encode | fn(&self) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::calls::app_frame::decode_transfer_reply | fn(session: &wechat_protocol::calls::app_session::AppSession, current: wechat_protocol::calls::app_session::AppAuthority, operation: wechat_protocol::calls::signaling::CallOperation, delegate: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Parse an authenticated successful host11421 CommonResponse body. Every inner result remains independently checked, including delegate/task/app/Cloud. Return the Cloud operation body only after successful complete framing.
@@ -4741,9 +4741,6 @@ impl core::convert::AsRef<str> for wechat_protocol::StickerId | impl | -
 impl core::convert::AsRef<str> for wechat_protocol::StickerPackId | impl | -
 impl core::convert::From<wechat_protocol::calls::personal::HostOperation> for wechat_protocol::calls::host_policy::CallHostRoute | impl | -
 impl core::convert::From<wechat_protocol::calls::personal::HostOperation> for wechat_protocol::calls::personal::HostOperation | impl | -
-impl core::convert::From<wechat_protocol::media_send::MediaSendResult> for wechat_protocol::TextSendResult | impl | -
-impl core::convert::From<wechat_protocol::media_send::MediaSendResult> for wechat_protocol::media_send::MediaSendResult | impl | -
-impl core::convert::From<wechat_protocol::media_send::MediaSendResult> for wechat_protocol::wire::TextSendResult | impl | -
 impl core::convert::From<wechat_protocol::sticker_id::StickerId> for wechat_protocol::StickerId | impl | -
 impl core::convert::From<wechat_protocol::sticker_id::StickerPackId> for wechat_protocol::StickerPackId | impl | -
 impl core::convert::TryFrom<alloc::string::String> for wechat_protocol::StickerId | impl | -
@@ -6640,6 +6637,7 @@ variant wechat_protocol::Service::Channels | - | The H5 transfer proxy that carr
 variant wechat_protocol::Service::ChannelsAuthorization | - | H5 ticket request for Channels post lookups.
 variant wechat_protocol::Service::ChannelsDetail | - | The Channels post detail request carried by the proxy.
 variant wechat_protocol::Service::ChannelsPage | - | Authenticated page address for a Channels post.
+variant wechat_protocol::Service::ClawBot | - | WeChat ClawBot chats: message sync and contact records (`bypsync`, `bypgetcontact`).
 variant wechat_protocol::Service::Contact | - | Contact lookup.
 variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog.
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.

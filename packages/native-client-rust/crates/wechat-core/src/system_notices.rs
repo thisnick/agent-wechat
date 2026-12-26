@@ -146,9 +146,57 @@ pub(crate) fn is_raw_markup(text: &str) -> bool {
         || contains_wechat_inline_tag(body)
 }
 
-/// The sentence of a system notice stored as XML.
+/// The sentence of a system notice stored as XML or with links in its text.
 pub(crate) fn stored_notice(content: &str, own: Option<&str>) -> Option<String> {
     crate::payments::stored_notice(content)
         .or_else(|| crate::group_pin_notices::stored_notice(content, own))
         .or_else(|| crate::template_notices::stored_notice(content))
+        .or_else(|| linked_notice(content))
+}
+
+/// The text of a plain notice with web links, such as "Your account has been
+/// restricted ... Tap <a href="https://...">Learn More</a>." A link into the
+/// app, such as the one to edit a recalled message, does nothing here, and
+/// any other tag means the content isn't a sentence.
+fn linked_notice(content: &str) -> Option<String> {
+    let mut tags = content.split('<').skip(1).peekable();
+    tags.peek()?;
+    let only_links = tags.all(|tag| {
+        let tag = tag.to_ascii_lowercase();
+        tag.starts_with("/a>")
+            || ["a href=\"https://", "a href=\"http://"]
+                .iter()
+                .any(|link| tag.starts_with(link))
+    });
+    only_links
+        .then(|| crate::payments::notice_text(content))
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::stored_notice;
+
+    #[test]
+    fn a_plain_notice_with_a_link_keeps_its_text() {
+        // The wording WeChat sends to an account restricted in a group; the
+        // link is shortened.
+        let restricted = "Your account has been restricted from chatting in this group. \
+            Tap <a href=\"https://security.wechat.com/security/acct/x?t=unban/index&scene_type=0\">\
+            Learn More</a>.";
+        assert_eq!(
+            stored_notice(restricted, None).as_deref(),
+            Some("Your account has been restricted from chatting in this group. Tap Learn More.")
+        );
+        for other in [
+            "no link",
+            "You recalled a message <a href=\"weixin://revoke_edit\">Edit</a>",
+            "<sysmsg type=\"x\"><a href=\"https://y\">z</a></sysmsg>",
+            "text <img src=\"x\"/> <a href=\"https://y\">z</a>",
+            "text <a href=\"https://y\"",
+            "<a href=\"https://y\"></a>",
+        ] {
+            assert_eq!(stored_notice(other, None), None, "{other}");
+        }
+    }
 }
