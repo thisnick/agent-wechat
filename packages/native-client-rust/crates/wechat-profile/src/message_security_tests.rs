@@ -439,3 +439,108 @@ fn apply_message_security_handles_missing_resource_db_and_missing_chat_entry() {
         .unwrap();
     assert_eq!(chats, 0);
 }
+
+#[test]
+fn apply_message_security_treats_altered_or_duplicate_resource_db_as_no_mirror() {
+    // Altered MessageResourceInfo layout: updates message_0.db and never writes to the unknown DB.
+    let peer = "peer_altered_resource";
+    let (directory, db, table, location, keys, options) = open_message_fixture(peer);
+    db.execute(
+        &format!(
+            "INSERT INTO {table}(server_id,local_type,create_time,packed_info_data) \
+             VALUES(88,1,100,X'')"
+        ),
+        [],
+    )
+    .unwrap();
+    let res_path = directory
+        .path()
+        .join("account/db_storage/message/message_resource.db");
+    let res = rusqlite::Connection::open(&res_path).unwrap();
+    res.execute_batch(include_str!("layout/message_resource.db.sql"))
+        .unwrap();
+    res.execute_batch("ALTER TABLE MessageResourceInfo ADD COLUMN extra_col INTEGER;")
+        .unwrap();
+    res.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [peer])
+        .unwrap();
+    let chat_id = res.last_insert_rowid();
+    res.execute(
+        "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+         message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+         VALUES(?1,1,1,100,1,88,0,X'')",
+        [chat_id],
+    )
+    .unwrap();
+    drop(res);
+    let altered_before = std::fs::read(&res_path).unwrap();
+
+    let source = SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: table.clone(),
+        local_id: "1".into(),
+    };
+    assert!(apply_message_security(&location, &keys, peer, &source, &folded(), &options).unwrap());
+    let msg_packed: Vec<u8> = db
+        .query_row(
+            &format!("SELECT packed_info_data FROM {table} WHERE local_id=1"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(security(&msg_packed).unwrap(), Some(folded()));
+    assert_eq!(std::fs::read(&res_path).unwrap(), altered_before);
+
+    // Duplicate message_resource.db (two valid copies): updates message_0.db, writes neither copy.
+    let (dup_dir, dup_db, dup_table, dup_loc, dup_keys, dup_opts) = open_message_fixture(peer);
+    dup_db
+        .execute(
+            &format!(
+                "INSERT INTO {dup_table}(server_id,local_type,create_time,packed_info_data) \
+                 VALUES(89,1,100,X'')"
+            ),
+            [],
+        )
+        .unwrap();
+    let first = dup_dir
+        .path()
+        .join("account/db_storage/message/message_resource.db");
+    let second_dir = dup_dir.path().join("account/db_storage/message_resource");
+    std::fs::create_dir_all(&second_dir).unwrap();
+    let second = second_dir.join("message_resource.db");
+    for path in [&first, &second] {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute_batch(include_str!("layout/message_resource.db.sql"))
+            .unwrap();
+        conn.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [peer])
+            .unwrap();
+        let cid = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+             message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+             VALUES(?1,1,1,100,1,89,0,X'')",
+            [cid],
+        )
+        .unwrap();
+    }
+    let first_before = std::fs::read(&first).unwrap();
+    let second_before = std::fs::read(&second).unwrap();
+    let dup_source = SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: dup_table.clone(),
+        local_id: "1".into(),
+    };
+    assert!(
+        apply_message_security(&dup_loc, &dup_keys, peer, &dup_source, &folded(), &dup_opts)
+            .unwrap()
+    );
+    let dup_packed: Vec<u8> = dup_db
+        .query_row(
+            &format!("SELECT packed_info_data FROM {dup_table} WHERE local_id=1"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(security(&dup_packed).unwrap(), Some(folded()));
+    assert_eq!(std::fs::read(&first).unwrap(), first_before);
+    assert_eq!(std::fs::read(&second).unwrap(), second_before);
+}

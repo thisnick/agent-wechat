@@ -518,3 +518,126 @@ fn a_check_for_another_chat_or_recalled_message_is_ignored_and_recall_strips_fie
     assert!(!core.waiting_security_memory().contains("one", ROOM, "999"));
     assert!(saved_row(&core, ROOM, "999").saved_security().is_none());
 }
+
+fn open_encrypted_db(path: &std::path::Path) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(path).unwrap();
+    let password = &state().database_password;
+    let keyed = unsafe { rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), 32) };
+    assert_eq!(keyed, 0);
+    db.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+    )
+    .unwrap();
+    db
+}
+
+#[test]
+fn altered_message_resource_db_updates_message_without_blocking_sync_or_waiting() {
+    let (_temp, core) = core();
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let res_path = location
+        .root()
+        .join("db_storage/message/message_resource.db");
+
+    // Normal sync path: save a link message first, then alter message_resource.db with an
+    // unknown column and a matching row so any write attempt would be immediately visible.
+    apply(&core, &link_card(900), "projected:batch:0");
+    let local_id: i64 = saved_row(&core, ROOM, "900").id.local_id.parse().unwrap();
+    {
+        let res = open_encrypted_db(&res_path);
+        res.execute_batch("ALTER TABLE MessageResourceInfo ADD COLUMN extra_col INTEGER;")
+            .unwrap();
+        res.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [ROOM])
+            .unwrap();
+        let chat_id = res.last_insert_rowid();
+        res.execute(
+            "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+             message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+             VALUES(?1,1,21474836529,100,?2,900,0,X'')",
+            rusqlite::params![chat_id, local_id],
+        )
+        .unwrap();
+        res.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+    let res_before = std::fs::read(&res_path).unwrap();
+
+    // Sync path: secmsg updates the message row, emits message.updated, and leaves the unknown DB untouched.
+    apply(&core, &check(ROOM, 900, 1, 901), "projected:batch:1");
+    assert_eq!(shown(&core, "900")["security"]["foldReduce"], 1);
+    assert_eq!(updates(&core).len(), 1);
+    assert_eq!(std::fs::read(&res_path).unwrap(), res_before);
+
+    // Waiting path (apply_waiting_security): secmsg arrives before its message.
+    apply(&core, &check(ROOM, 910, 1, 911), "projected:batch:2");
+    assert!(core.waiting_security_memory().contains("one", ROOM, "910"));
+    apply(&core, &link_card(910), "projected:batch:3");
+    assert!(!core.waiting_security_memory().contains("one", ROOM, "910"));
+    assert_eq!(shown(&core, "910")["security"]["foldReduce"], 1);
+    assert_eq!(updates(&core).len(), 1);
+    assert_eq!(std::fs::read(&res_path).unwrap(), res_before);
+}
+
+#[test]
+fn duplicate_message_resource_db_updates_message_without_blocking_sync_or_waiting() {
+    let (_temp, core) = core();
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let first_res = location
+        .root()
+        .join("db_storage/message/message_resource.db");
+    let second_dir = location.root().join("db_storage/message_resource");
+    std::fs::create_dir_all(&second_dir).unwrap();
+    let second_res = second_dir.join("message_resource.db");
+
+    apply(&core, &link_card(900), "projected:batch:0");
+    let local_id: i64 = saved_row(&core, ROOM, "900").id.local_id.parse().unwrap();
+    {
+        let res = open_encrypted_db(&first_res);
+        res.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [ROOM])
+            .unwrap();
+        let chat_id = res.last_insert_rowid();
+        res.execute(
+            "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+             message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+             VALUES(?1,1,21474836529,100,?2,900,0,X'')",
+            rusqlite::params![chat_id, local_id],
+        )
+        .unwrap();
+        res.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+    std::fs::copy(&first_res, &second_res).unwrap();
+    let records = core.profile_records("one").unwrap();
+    let keys_path = records.keys.as_ref().unwrap();
+    let mut keys = wechat_profile::KeyFile::load(keys_path).unwrap();
+    let mut dup_key = keys
+        .databases
+        .get("message/message_resource.db")
+        .unwrap()
+        .clone();
+    dup_key.relative_path = "message_resource/message_resource.db".into();
+    keys.databases
+        .insert(dup_key.relative_path.clone(), dup_key);
+    std::fs::remove_file(keys_path).unwrap();
+    keys.write_new(keys_path).unwrap();
+    core.clear_ephemeral_account_caches("one");
+    let first_before = std::fs::read(&first_res).unwrap();
+    let second_before = std::fs::read(&second_res).unwrap();
+
+    // Sync path: secmsg updates the message row without touching either duplicate DB.
+    apply(&core, &check(ROOM, 900, 1, 901), "projected:batch:1");
+    assert_eq!(shown(&core, "900")["security"]["foldReduce"], 1);
+    assert_eq!(updates(&core).len(), 1);
+    assert_eq!(std::fs::read(&first_res).unwrap(), first_before);
+    assert_eq!(std::fs::read(&second_res).unwrap(), second_before);
+
+    // Waiting path (apply_waiting_security): secmsg arrives before its message.
+    apply(&core, &check(ROOM, 910, 1, 911), "projected:batch:2");
+    assert!(core.waiting_security_memory().contains("one", ROOM, "910"));
+    apply(&core, &link_card(910), "projected:batch:3");
+    assert!(!core.waiting_security_memory().contains("one", ROOM, "910"));
+    assert_eq!(shown(&core, "910")["security"]["foldReduce"], 1);
+    assert_eq!(updates(&core).len(), 1);
+    assert_eq!(std::fs::read(&first_res).unwrap(), first_before);
+    assert_eq!(std::fs::read(&second_res).unwrap(), second_before);
+}

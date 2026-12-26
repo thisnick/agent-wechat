@@ -280,3 +280,90 @@ fn image_resource_rows_mirror_security_and_read_back_in_either_order() {
         std_img
     );
 }
+
+#[test]
+fn image_cache_ignores_and_preserves_unknown_packed_info_fields() {
+    let d = fixture();
+    let location = ProfileLocation::new(d.path().join("account")).unwrap();
+    let mut keys = KeyFile::empty("account");
+    keys.image_dat = Some(ImageDatKey::new([7; 16], 19));
+    let o = options();
+    let thumb = synthetic_png(2, 11);
+    let std_img = synthetic_png(4, 22);
+
+    let mut img = row(3);
+    img.server_message_id = "5103".into();
+    img.fields
+        .insert("sort_seq".into(), SqlValue::Integer("104000".into()));
+    img.fields.insert(
+        "message_content".into(),
+        SqlValue::Text(format!(
+            "<msg><img md5=\"{:x}\"/></msg>",
+            Md5::digest(&std_img)
+        )),
+    );
+    let source = apply_message_projection(&location, &keys, &img, &o)
+        .unwrap()
+        .source_id;
+    assert!(
+        cache_image_projection(
+            &location,
+            &keys,
+            &source,
+            "peer",
+            ImageQuality::Thumbnail,
+            &thumb,
+            &o,
+        )
+        .unwrap()
+        .changed
+    );
+
+    // Replace packed_info with an unreadable field 1 (varint wire type 0), a field 2 carrying
+    // the original 32-hex basename plus an extra nested field 2, and an unknown top-level field 9.
+    let existing = resource_packed(&d, &source);
+    let base_bytes = &existing[4..36];
+    let mut nested = vec![0x0a, 32];
+    nested.extend_from_slice(base_bytes);
+    nested.extend_from_slice(&[0x10, 0x2a]);
+    let mut custom_packed = vec![0x08, 0x01, 0x12, nested.len() as u8];
+    custom_packed.extend_from_slice(&nested);
+    custom_packed.extend_from_slice(&[0x48, 0x07]);
+    resource_db(&d)
+        .execute(
+            "UPDATE MessageResourceInfo SET packed_info=?2 WHERE message_local_id=?1",
+            rusqlite::params![source.local_id.parse::<i64>().unwrap(), custom_packed],
+        )
+        .unwrap();
+
+    // Caching another quality must succeed (not return InvalidMetadata / blocked) and keep raw bytes.
+    assert!(
+        cache_image_projection(
+            &location,
+            &keys,
+            &source,
+            "peer",
+            ImageQuality::Standard,
+            &std_img,
+            &o,
+        )
+        .unwrap()
+        .changed
+    );
+    assert_eq!(resource_packed(&d, &source), custom_packed);
+    let r = reader(location, keys);
+    assert_eq!(
+        r.cached_image(&source, ImageQuality::Thumbnail)
+            .unwrap()
+            .media
+            .bytes,
+        thumb
+    );
+    assert_eq!(
+        r.cached_image(&source, ImageQuality::Standard)
+            .unwrap()
+            .media
+            .bytes,
+        std_img
+    );
+}

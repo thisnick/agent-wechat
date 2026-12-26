@@ -3,7 +3,8 @@
 //! and retry the same payload rather than treating them as one atomic commit.
 use crate::{
     message_security::{
-        extract_resource_basename, validate_file_resource_packed, with_resource_security,
+        extract_image_resource_basename, extract_resource_basename, validate_file_resource_packed,
+        with_resource_security,
     },
     projection::{check_known_table, identity, map_id, ownership},
     writer::{find_database, open_write},
@@ -1051,7 +1052,7 @@ pub fn cache_image_projection(
         return Err(ProfileError::InvalidMetadata);
     }
     let (base, packed) = if let Some(packed) = rows.pop() {
-        (extract_resource_basename(&packed)?, packed)
+        (extract_image_resource_basename(&packed)?, packed)
     } else {
         let base = format!(
             "{:x}",

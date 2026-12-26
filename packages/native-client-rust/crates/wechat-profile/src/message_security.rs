@@ -9,7 +9,7 @@ use crate::{
         PackedInfoUpdate,
     },
     projection::{check_known_table, identity, proto_chunks, proto_var, MAX_PROTO_BYTES},
-    writer::{find_database_if_present, open_write},
+    writer::{find_database_if_present, open_read, open_write},
     KeyFile, Message, ProfileError, ProfileLocation, Result, SourceMessageId, WriteOptions,
 };
 use md5::{Digest, Md5};
@@ -188,7 +188,34 @@ pub(crate) fn validate_file_resource_packed(packed: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Extract the 32-hex media basename from `MessageResourceInfo.packed_info`
+/// Extract the 32-hex image basename from `MessageResourceInfo.packed_info`
+/// field 2 -> field 1, ignoring any other top-level or nested fields so
+/// caching another image quality preserves unknown fields untouched.
+pub(crate) fn extract_image_resource_basename(packed: &[u8]) -> Result<String> {
+    let mut bases = Vec::new();
+    for (field, wire, bytes) in crate::projection::proto_fields(packed)? {
+        if field == RESOURCE_BASENAME_WRAPPER && wire == 2 {
+            for (nested_field, nested_wire, nested_bytes) in crate::projection::proto_fields(bytes)?
+            {
+                if nested_field == 1 && nested_wire == 2 {
+                    let base = std::str::from_utf8(nested_bytes)
+                        .map_err(|_| ProfileError::InvalidMetadata)?
+                        .to_owned();
+                    if !crate::media::digest_hex(&base, 32) {
+                        return Err(ProfileError::InvalidMetadata);
+                    }
+                    bases.push(base);
+                }
+            }
+        }
+    }
+    if bases.len() != 1 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    Ok(bases.remove(0))
+}
+
+/// Extract the 32-hex video basename from `MessageResourceInfo.packed_info`
 /// field 2 -> field 1, validating field 1 (`MessageSecInfo`) when present.
 pub(crate) fn extract_resource_basename(packed: &[u8]) -> Result<String> {
     let mut bases = Vec::new();
@@ -219,6 +246,19 @@ pub(crate) fn extract_resource_basename(packed: &[u8]) -> Result<String> {
     Ok(bases.remove(0))
 }
 
+/// Whether an error opening or checking the optional `message_resource.db`
+/// mirror means the database is unsupported, duplicated, or unavailable and
+/// should be skipped without modifying it or blocking the message update.
+fn is_unusable_resource_db(error: &ProfileError) -> bool {
+    matches!(
+        error,
+        ProfileError::UnsupportedSchema(_)
+            | ProfileError::KeyUnavailable(_)
+            | ProfileError::KeyMismatch(_)
+            | ProfileError::DatabaseOpen(_)
+    )
+}
+
 struct PreparedResourceSync {
     connection: rusqlite::Connection,
     updates: Vec<(i64, Vec<u8>)>,
@@ -240,10 +280,12 @@ impl PreparedResourceSync {
     }
 }
 
-/// Validate `message_resource.db` and compute field-1 `MessageResourceInfo`
-/// updates before the message shard commits. Avoids taking a write lock on
-/// `message_resource.db` when no matching row exists or needs updating, and
-/// never inserts a row when absent.
+/// Validate `message_resource.db` read-only and compute field-1
+/// `MessageResourceInfo` updates before the message shard commits. Treats an
+/// absent, duplicated, unknown-layout, or unopenable `message_resource.db` as
+/// "no mirror" so it is never written and never blocks updating the message
+/// row. Only opens `message_resource.db` read-write when at least one matching
+/// row actually needs updating.
 fn prepare_resource_security(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -261,12 +303,26 @@ fn prepare_resource_security(
         return Ok(None);
     }
     let sec_bytes = embedded(&update.packed, SECURITY)?;
-    let Some(db) = find_database_if_present(location, "message_resource.db")? else {
-        return Ok(None);
+    let db = match find_database_if_present(location, "message_resource.db") {
+        Ok(Some(db)) => db,
+        Ok(None) => return Ok(None),
+        Err(error) if is_unusable_resource_db(&error) => return Ok(None),
+        Err(error) => return Err(error),
     };
-    let resources = open_write(location, &db, keys, options.allow_plaintext)?;
-    check_known_table(&resources, "MessageResourceInfo")?;
-    check_known_table(&resources, "ChatName2Id")?;
+    let resources = match open_read(location, &db, keys, options.allow_plaintext) {
+        Ok(db) => db,
+        Err(error) if is_unusable_resource_db(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if let Err(error) = check_known_table(&resources, "MessageResourceInfo")
+        .and_then(|()| check_known_table(&resources, "ChatName2Id"))
+    {
+        return if is_unusable_resource_db(&error) {
+            Ok(None)
+        } else {
+            Err(error)
+        };
+    }
     let chat_id: Option<i64> = resources
         .query_row(
             "SELECT rowid FROM ChatName2Id WHERE user_name=?1",
@@ -305,8 +361,14 @@ fn prepare_resource_security(
     if updates.is_empty() {
         return Ok(None);
     }
+    drop(resources);
+    let connection = match open_write(location, &db, keys, options.allow_plaintext) {
+        Ok(db) => db,
+        Err(error) if is_unusable_resource_db(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     Ok(Some(PreparedResourceSync {
-        connection: resources,
+        connection,
         updates,
     }))
 }
@@ -327,12 +389,16 @@ impl Message {
 /// `change` doesn't have stay as they are.
 ///
 /// Changes only `packed_info_data` on the message row (and `packed_info` field
-/// 1 on matching `MessageResourceInfo` rows when present). Both databases are
-/// validated before either commits, so a schema, row-count, or metadata error
-/// leaves both untouched. `source.database` and `message_resource.db` commit
-/// in separate transactions: if a crash interrupts between the two commits,
-/// replaying the same call sees the message row already updated (returning
-/// `Ok(false)`) while still mirroring any remaining `MessageResourceInfo` rows.
+/// 1 on matching `MessageResourceInfo` rows when present). When
+/// `message_resource.db` is absent, duplicated, has an unknown layout, or
+/// cannot be opened with the supplied keys, it is left untouched and only
+/// `source.database` is updated. When `message_resource.db` is usable, both
+/// databases are validated before either commits, so a row-count or metadata
+/// error leaves both untouched. `source.database` and `message_resource.db`
+/// commit in separate transactions: if a crash interrupts between the two
+/// commits, replaying the same call sees the message row already updated
+/// (returning `Ok(false)`) while still mirroring any remaining
+/// `MessageResourceInfo` rows.
 ///
 /// Returns `true` when the message row's `packed_info_data` changed, and
 /// `false` (writing nothing to the message row) when the row is gone, holds a
