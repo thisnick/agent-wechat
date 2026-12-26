@@ -516,27 +516,36 @@ fn finish_private_reply(
     bytes: &[u8],
     key: &str,
 ) -> Result<()> {
-    let post_submit_err = |stage: &str| {
+    let post_submit_err = |stage: &str, kept: Option<&Path>| {
+        let saved_note = match kept {
+            Some(saved) => format!("; reply bytes were kept at {}", saved.display()),
+            None => String::new(),
+        };
         crate::outcome::failure_with_next(
             8,
             "unsafe_rpc_output_write_failed",
             format!(
                 "the raw RPC completed on WeChat (idempotency key: {key}), \
-                 but saving the reply to --out-file failed ({stage}); \
+                 but saving the reply to --out-file failed ({stage}){saved_note}; \
                  do not retry with a new key"
             ),
             false,
             Vec::new(),
         )
     };
-    validate_out_file_path(path).map_err(|_| post_submit_err("destination changed"))?;
     temp.write_all(bytes)
-        .map_err(|_| post_submit_err("write failed"))?;
+        .map_err(|_| post_submit_err("write failed", None))?;
     temp.as_file()
         .sync_all()
-        .map_err(|_| post_submit_err("sync failed"))?;
-    temp.persist(path)
-        .map_err(|_| post_submit_err("persist failed"))?;
+        .map_err(|_| post_submit_err("sync failed", None))?;
+    if validate_out_file_path(path).is_err() {
+        let kept = temp.keep().ok().map(|(_, p)| p);
+        return Err(post_submit_err("destination changed", kept.as_deref()));
+    }
+    if let Err(err) = temp.persist(path) {
+        let kept = err.file.keep().ok().map(|(_, p)| p);
+        return Err(post_submit_err("persist failed", kept.as_deref()));
+    }
     Ok(())
 }
 

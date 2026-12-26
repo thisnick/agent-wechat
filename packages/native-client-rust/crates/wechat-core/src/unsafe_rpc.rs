@@ -171,20 +171,14 @@ impl Core {
         let fence = fence.clone();
         Box::new(move || {
             let check = crate::async_bridge::blocking_section(|| -> Result<()> {
-                let current = core
-                    .store
-                    .runtime(&account, "account-state")?
-                    .context(codes::AUTH_REQUIRED)?;
+                // `session_state` checks logged-out (via `account_state`), logout_epoch, and
+                // credential generation (`authorization(&state)`) without rejecting benign
+                // concurrent cookie rotations performed by background sync.
                 core.session_state(&account, &fence)?;
                 ensure!(
                     !core.stopping.load(Ordering::Acquire)
                         && core.store.runtime(&account, "desired")?.as_deref()
-                            == Some(b"connected")
-                        && core.store.saved_login_authorization_current(
-                            &account,
-                            &current,
-                            fence.logout_epoch.as_deref(),
-                        )?,
+                            == Some(b"connected"),
                     codes::SESSION_SUPERSEDED,
                 );
                 Ok(())

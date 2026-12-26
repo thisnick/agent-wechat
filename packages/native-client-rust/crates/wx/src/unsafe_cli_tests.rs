@@ -505,5 +505,14 @@ async fn malformed_2xx_bad_base64_and_post_submit_out_file_failure_exit_8_with_k
     assert!(!d.retryable);
     assert!(d.message.contains("k-write-fail"));
     assert!(d.message.contains("completed"));
+    // The private temp file must be kept and named in the error so the caller can recover the reply.
+    let kept_path = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|p| p.is_file())
+        .expect("private temp file should be kept after post-submit persist failure");
+    assert_eq!(std::fs::read(&kept_path).unwrap(), b"done");
+    assert!(d.message.contains(&kept_path.display().to_string()));
     server.abort();
 }
