@@ -1,0 +1,38 @@
+[
+  {
+    "name": "omni-search-everything",
+    "description": "Search locally across groups, favorites, Moments and saved articles, then run explicit On WeChat lookups for an Official Account and a person.",
+    "viewport": "desktop",
+    "seconds": 33.2,
+    "chapters": [
+      {
+        "title": "Open Search everything",
+        "at": 0.713
+      },
+      {
+        "title": "Local search across saved data",
+        "at": 4.193
+      },
+      {
+        "title": "Open a saved article in place",
+        "at": 8.775
+      },
+      {
+        "title": "Explicit On WeChat Official Account lookup",
+        "at": 13.532
+      },
+      {
+        "title": "Explicit On WeChat Person lookup",
+        "at": 23.333
+      }
+    ],
+    "width": 640,
+    "files": {
+      "preview": "omni-search-everything.gif",
+      "mp4": "omni-search-everything.mp4",
+      "frames": "omni-search-everything-frames.png"
+    },
+    "commit": "39fa1c80a35354a645627459d564f9ccda80c576",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/51872815431"
+  }
+]
