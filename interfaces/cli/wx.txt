@@ -536,6 +536,7 @@ wx favorites list | - | List favorites, newest change first, or search saved fav
 wx favorites list --cursor | takes <CURSOR> | Continue from the nextCursor of the previous page
 wx favorites list --limit | takes <LIMIT> | How many favorites to show, from 1 to 200 (default 50)
 wx favorites list --search | takes <TEXT> | Search only saved favorites on this computer without syncing from WeChat (whitespace-separated terms must all match)
+wx favorites list --starred | switch | Only starred favorites. Items whose star status is unknown are left out
 wx favorites list --tag | takes <TAG> | Only favorites with this tag, by name or ID
 wx favorites list --type | takes <TYPE> | Only favorites of this type, such as text, image, link, file, location or chat_history
 wx favorites media | - | Retrieve one favorite attachment, note body, or Channels cover/video, or report its availability

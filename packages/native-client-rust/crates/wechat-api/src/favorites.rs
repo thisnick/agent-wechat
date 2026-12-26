@@ -105,6 +105,9 @@ pub(crate) struct FavoriteQuery {
     favorite_type: Option<FavoriteType>,
     /// Only favorites with this tag ID, from `GET /favorite-tags`.
     tag: Option<u32>,
+    /// Only starred favorites (`true`), or only unstarred favorites (`false`).
+    /// Items whose star status is unknown (`starred: null`) are left out.
+    starred: Option<bool>,
     /// Search saved favorites locally without syncing from WeChat (up to 256 bytes;
     /// whitespace-separated terms must all match). The name `query` is accepted too.
     #[serde(alias = "query")]
@@ -125,6 +128,7 @@ async fn list(
     let filter = FavoriteFilter {
         favorite_type: query.favorite_type,
         tag: query.tag,
+        starred: query.starred,
         search: query.search,
         limit: query.limit,
         cursor: query.cursor,

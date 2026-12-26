@@ -33,12 +33,14 @@ import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
 import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
+import { groupManagementScenes } from "./group-management-scenes.mjs";
 import { foldScenes } from "./fold-scenes.mjs";
 import { favoritesScenes } from "./favorites-scenes.mjs";
 import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
 import { mediaGroupScenes } from "./media-group-scenes.mjs";
 import { mediaReplyScenes } from "./media-reply-scenes.mjs";
 import { locationScenes } from "./location-scenes.mjs";
+import { messageReadingScenes } from "./message-reading-scenes.mjs";
 import { partialQuoteScenes } from "./partial-quote-scenes.mjs";
 import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
@@ -751,6 +753,7 @@ export const scenes = [
   ...channelsScenes,
   ...contactScenes,
   ...groupExtrasScenes,
+  ...groupManagementScenes,
   ...foldScenes,
   ...markedUnreadScenes,
   {
@@ -1420,7 +1423,7 @@ export const scenes = [
       const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
       await targetMsg.hover();
       await targetMsg.locator('summary[aria-label="More message actions"]').click();
-      await targetMsg.getByRole("button", { name: "Select messages" }).click();
+      await targetMsg.getByRole("menuitem", { name: "Select messages" }).click();
       const secondRow = page.locator(".message-select-row", {
         hasText: "Are we still on for lunch tomorrow?",
       });
@@ -1445,6 +1448,7 @@ export const scenes = [
   ...mediaGroupScenes,
   ...mediaReplyScenes,
   ...locationScenes,
+  ...messageReadingScenes,
   ...partialQuoteScenes,
   ...meScenes,
   ...accessKeysScenes,

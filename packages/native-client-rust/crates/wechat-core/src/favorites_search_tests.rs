@@ -566,6 +566,101 @@ async fn favorites_search_reports_unsynced_when_fav_sync_key_is_absent() {
     assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn favorites_search_combines_with_starred_filter_and_isolates_cursors() {
+    let f = FavFixture::new();
+    f.seed_items(&[
+        (
+            31,
+            1,
+            100,
+            Some("<favitem type=\"1\"><startype>1</startype><desc>alpha starred one</desc></favitem>"),
+        ),
+        (
+            32,
+            1,
+            200,
+            Some("<favitem type=\"1\"><startype>1</startype><desc>alpha starred two</desc></favitem>"),
+        ),
+        (
+            33,
+            1,
+            300,
+            Some("<favitem type=\"1\"><startype>0</startype><desc>alpha unstarred</desc></favitem>"),
+        ),
+        (
+            34,
+            1,
+            400,
+            Some("<favitem type=\"1\"><desc>alpha unknown star</desc></favitem>"),
+        ),
+    ]);
+
+    let starred = f
+        .core
+        .favorites(
+            "one",
+            &FavoriteFilter {
+                starred: Some(true),
+                search: Some("alpha".into()),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&starred), [32]);
+    assert!(starred.next_cursor.is_some());
+
+    // Cursor bound to starred=true is rejected for starred=None and starred=false.
+    let err = f
+        .core
+        .favorites(
+            "one",
+            &FavoriteFilter {
+                starred: None,
+                search: Some("alpha".into()),
+                cursor: starred.next_cursor.clone(),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(codes::INVALID_CURSOR.is(&err));
+
+    let starred_p2 = f
+        .core
+        .favorites(
+            "one",
+            &FavoriteFilter {
+                starred: Some(true),
+                search: Some("alpha".into()),
+                limit: Some(1),
+                cursor: starred.next_cursor,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&starred_p2), [31]);
+    assert_eq!(starred_p2.next_cursor, None);
+
+    let unstarred = f
+        .core
+        .favorites(
+            "one",
+            &FavoriteFilter {
+                starred: Some(false),
+                search: Some("alpha".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&unstarred), [33]);
+    assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 #[ignore = "large-profile timing measurement; run explicitly with -- --ignored --nocapture"]
 fn bench_favorites_search_large_profile_5000_rows_2000_contacts() {

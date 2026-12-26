@@ -39,7 +39,7 @@ test("each answer from the daemon maps to its reason by code", () => {
   assert.equal(articleProblem(new NativeApiError(502, "article_unavailable")), "unavailable");
   assert.equal(articleProblem(new NativeApiError(502, "article_unavailable", true, "http_status", 404)), "unavailable");
   assert.equal(articleProblem(new NativeApiError(502, "article_upstream_rejected")), "refused");
-  assert.equal(articleProblem(new NativeApiError(502, "article_blocked")), "refused");
+  assert.equal(articleProblem(new NativeApiError(502, "article_blocked")), "blocked");
   assert.equal(articleProblem(new NativeApiError(409, "auth_required")), "signed_out");
   assert.equal(articleProblem(new NativeApiError(503, "session_superseded", true)), "offline");
   assert.equal(articleProblem(new NativeApiError(500, "operation_failed")), "failed");

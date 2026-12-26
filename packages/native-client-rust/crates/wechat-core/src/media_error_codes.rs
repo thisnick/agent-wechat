@@ -147,6 +147,9 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
     if wechat_error::codes::MEDIA_EXPIRED.is(error) {
         return wechat_error::codes::MEDIA_EXPIRED.as_str().into();
     }
+    if wechat_error::codes::MEDIA_STORAGE_UNSAFE.is_in(error) {
+        return wechat_error::codes::MEDIA_STORAGE_UNSAFE.as_str().into();
+    }
     if wechat_error::codes::TRANSPORT_UNAVAILABLE.is(error) {
         return wechat_error::codes::TRANSPORT_UNAVAILABLE.as_str().into();
     }
@@ -377,4 +380,17 @@ fn cdn_download_failure_detail(
         map.insert("actual".into(), json!(v));
     }
     serde_json::Value::Object(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_storage_unsafe_classifies_directly_and_when_wrapped() {
+        let direct = anyhow::anyhow!(codes::MEDIA_STORAGE_UNSAFE);
+        assert_eq!(classify_error(&direct), "media_storage_unsafe");
+        let wrapped = direct.context("cannot store media file");
+        assert_eq!(classify_error(&wrapped), "media_storage_unsafe");
+    }
 }

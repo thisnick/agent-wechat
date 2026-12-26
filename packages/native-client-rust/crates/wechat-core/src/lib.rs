@@ -74,6 +74,10 @@ pub use message_summary::{
     TemplateNotificationField, TransferStatus,
 };
 mod mention_send;
+#[cfg(test)]
+mod mini_program_card_tests;
+mod mini_program_cards;
+pub use mini_program_cards::MiniProgramCard;
 mod mini_programs;
 pub use mini_programs::{
     MiniProgram, MiniProgramDomains, MiniProgramPackage, MiniProgramRelease, MiniProgramSubpackage,

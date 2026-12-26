@@ -15,6 +15,7 @@ import { MediaCard } from "./media.tsx";
 import { MessageActions } from "./message-actions.tsx";
 import { messagePresentation, recallText, textMessageLink } from "./message-presentation.ts";
 import { MessageSummaryCard } from "./message-summary.tsx";
+import { MessageTranslationPanel } from "./message-translation.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PatLine } from "./pat-line.tsx";
 import { patTargetOf } from "./pats.ts";
@@ -303,6 +304,7 @@ export function Message({
                     emojiText(m.body || (m.type >= 10000 ? t("main.systemMessage") : ""))
                   )}
                 </p>
+                <MessageTranslationPanel message={m} connection={connection} />
               </div>
             ) : presentation === "group_note" && m.summary?.kind === "group_note" ? (
               <GroupNoteBubble message={{ ...m, summary: m.summary }} connection={connection} />
@@ -321,6 +323,7 @@ export function Message({
                 <p data-partial-quote-message-id={presentation === "reply" && canPartialQuoteMessage(m) ? m.id : undefined}>
                   {emojiText(m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable")))}
                 </p>
+                {presentation === "reply" && <MessageTranslationPanel message={m} connection={connection} />}
               </div>
             ) : presentation === "link" && m.link ? (
               <SharedLink message={m} connection={connection} />

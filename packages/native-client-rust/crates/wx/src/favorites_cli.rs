@@ -22,6 +22,9 @@ pub enum FavoriteCommand {
         /// Only favorites with this tag, by name or ID.
         #[arg(long)]
         tag: Option<String>,
+        /// Only starred favorites. Items whose star status is unknown are left out.
+        #[arg(long)]
+        starred: bool,
         /// Search only saved favorites on this computer without syncing from WeChat (whitespace-separated terms must all match).
         #[arg(long, value_name = "TEXT")]
         search: Option<String>,
@@ -124,6 +127,7 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         FavoriteCommand::List {
             favorite_type,
             tag,
+            starred,
             search,
             limit,
             cursor,
@@ -138,6 +142,7 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                     &[
                         ("type", favorite_type),
                         ("tag", tag),
+                        ("starred", starred.then(|| "true".to_owned())),
                         ("search", search),
                         ("limit", limit.map(|n| n.to_string())),
                         ("cursor", cursor),

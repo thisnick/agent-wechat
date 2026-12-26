@@ -56,6 +56,7 @@ import "./style.css";
 import "./primitives/spinner.css";
 import "./onboarding.css";
 import "./client.css";
+import "./message-reading.css";
 import "./chat-font-size.css";
 import "./thread-folding.css";
 import "./calls/calls.css";

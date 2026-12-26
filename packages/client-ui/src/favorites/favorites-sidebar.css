@@ -301,9 +301,41 @@
 
 .fav-row-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.fav-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fav-row-star {
+  display: inline-flex;
+  align-items: center;
+  color: #d98218;
+  flex-shrink: 0;
+}
+
+.dark .fav-row-star {
+  color: #f6c25b;
+}
+
+.fav-row-star svg {
+  fill: currentColor;
+}
+
+.filter-chip.fav-filter-chip-starred {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.filter-chip.fav-filter-chip-starred[aria-pressed="true"] svg {
+  fill: currentColor;
 }
 
 .fav-row-title {

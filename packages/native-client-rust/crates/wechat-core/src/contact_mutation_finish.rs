@@ -216,6 +216,18 @@ impl Core {
         receipts: &mut Receipts,
         op: &mut Operation,
     ) -> Result<()> {
+        if let ContactMutation::ClickOfficialAccountMenu {
+            username,
+            button_id,
+            key,
+        } = &attempt.action
+        {
+            op.result["accountId"] = json!(username);
+            op.result["peerId"] = json!(username);
+            op.result["buttonId"] = json!(button_id);
+            op.result["key"] = json!(key);
+            return Ok(());
+        }
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, id)?;
         match &attempt.action {
@@ -352,16 +364,7 @@ impl Core {
                 ensure!(applied.is_some(), codes::OFFICIAL_ACCOUNT_NOT_FOUND);
                 self.invalidate_profile_reader(account);
             }
-            ContactMutation::ClickOfficialAccountMenu {
-                username,
-                button_id,
-                key,
-            } => {
-                op.result["accountId"] = json!(username);
-                op.result["peerId"] = json!(username);
-                op.result["buttonId"] = json!(button_id);
-                op.result["key"] = json!(key);
-            }
+            ContactMutation::ClickOfficialAccountMenu { .. } => {}
         }
         Ok(())
     }

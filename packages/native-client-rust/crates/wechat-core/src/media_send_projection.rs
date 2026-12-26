@@ -481,6 +481,7 @@ fn image_content_type(bytes: &[u8]) -> &'static str {
 #[derive(Default)]
 pub(crate) struct ProjectionTestHooks {
     state: Arc<std::sync::Mutex<ProjectionHookState>>,
+    pub(crate) batch_resend: crate::media::batch::resend::ResendTestHooks,
 }
 
 #[cfg(test)]

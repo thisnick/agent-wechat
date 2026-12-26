@@ -303,7 +303,7 @@ export class NativeWeChatClient extends NativeProfileMethods {
    */
   favorites(
     accountId: string,
-    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; search?: string; limit?: number; cursor?: string },
+    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; starred?: boolean; search?: string; limit?: number; cursor?: string },
     signal?: AbortSignal,
   ): Promise<import("./native.generated.js").FavoriteList> {
     const query = new URLSearchParams();

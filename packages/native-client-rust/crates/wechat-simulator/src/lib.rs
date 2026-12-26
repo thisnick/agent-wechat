@@ -10,6 +10,7 @@ mod inbound_quote_tests;
 mod local_search_tests;
 #[cfg(test)]
 mod media_reply_tests;
+mod message_reading_fixture;
 mod miniprogram_fixture;
 pub mod service;
 #[cfg(test)]
