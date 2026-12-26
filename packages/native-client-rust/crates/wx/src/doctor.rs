@@ -31,7 +31,7 @@ use wechat_store::{DatabaseInspection, WalInspection};
 mod storage;
 #[path = "doctor_trim.rs"]
 mod trim;
-pub(crate) use trim::{fallback_config_if_present, AccountTrimEntry};
+pub(crate) use trim::{default_folder_config, fallback_config_if_present, AccountTrimEntry};
 
 const TROUBLESHOOTING_DAEMON_URL: &str =
     "https://thisnick.github.io/agent-wechat/reference/troubleshooting/#starting-the-daemon";

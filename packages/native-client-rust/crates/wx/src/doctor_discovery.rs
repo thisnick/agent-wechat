@@ -4,7 +4,7 @@
 //! with the first-run connection classifier (#749).
 use crate::{
     config::{self, Environment, Overrides},
-    doctor::fallback_config_if_present as fallback_cfg,
+    doctor::{default_folder_config, fallback_config_if_present as fallback_cfg},
 };
 use serde::{Deserialize, Serialize};
 #[cfg(target_os = "linux")]
@@ -387,10 +387,12 @@ pub(crate) fn parse_systemd_unit(
     let mut data_dir = None;
     let mut listen = None;
     let mut server_config = None;
+    let mut has_wx_serve = false;
     if let Some(exec) = &exec_start {
         let tokens = split_simple_args(exec);
         let parsed = parse_wx_serve_args(&tokens, home);
         if let Some(parsed) = parsed {
+            has_wx_serve = true;
             data_dir = parsed.data_dir;
             listen = parsed.listen;
             server_config = parsed.server_config;
@@ -410,6 +412,10 @@ pub(crate) fn parse_systemd_unit(
     if let Some(r) = resolved.as_ref() {
         data_dir = data_dir.or_else(|| Some(r.data_dir.clone()));
         listen = listen.or(Some(r.listen));
+    } else if has_wx_serve {
+        data_dir = data_dir
+            .or_else(|| unit_env.data_dir.clone())
+            .or_else(|| config::default_data_dir(&unit_env).map(|(d, _)| d));
     }
     server_config = server_config
         .or_else(|| fallback_cfg(resolved.as_ref(), unit_env.server_config.clone(), &unit_env));
@@ -948,7 +954,16 @@ pub(crate) fn discover_daemons(
         let dir = canonical_or_original(&default_dir);
         if dir.exists() && !by_dir.contains_key(&dir) {
             let record = read_process_record(&dir).ok().flatten();
-            let resolved = config::resolve(&Overrides::default(), &base_env, cwd).ok();
+            let unit_for_default = systemd_unit.filter(|u| {
+                u.data_dir
+                    .as_deref()
+                    .is_some_and(|d| canonical_or_original(d) == dir)
+            });
+            let (resolved, server_config) = default_folder_config(
+                unit_for_default.and_then(|u| u.server_config.clone()),
+                &base_env,
+                cwd,
+            );
             let (owner, address, listen, state, pid) = match record {
                 Some(rec) if rec.pid_is_live() => (
                     DaemonOwner::WxDaemon,
@@ -974,11 +989,9 @@ pub(crate) fn discover_daemons(
                     let listen = resolved
                         .as_ref()
                         .map(|c| c.listen)
+                        .or_else(|| unit_for_default.and_then(|u| u.listen))
                         .unwrap_or_else(|| "127.0.0.1:6174".parse().unwrap());
-                    let is_systemd = systemd_unit
-                        .and_then(|u| u.data_dir.as_deref())
-                        .is_some_and(|u| canonical_or_original(u) == dir);
-                    let owner = if is_systemd {
+                    let owner = if unit_for_default.is_some() {
                         DaemonOwner::Systemd
                     } else if dir.join("daemon").exists() {
                         DaemonOwner::WxDaemon
@@ -1003,7 +1016,7 @@ pub(crate) fn discover_daemons(
                     data_dir: dir,
                     state,
                     pid,
-                    server_config: fallback_cfg(resolved.as_ref(), None, &base_env),
+                    server_config,
                     token_file: resolved.map(|c| c.token_file),
                 },
             );

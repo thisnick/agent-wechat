@@ -33,8 +33,8 @@ pub(crate) struct AccountTrimEntry {
 }
 
 /// Preserve the server config file path when discovery's best-effort config
-/// resolution fails on a malformed file that exists on disk, so
-/// [`resolve_other_folder_config`] detects the parse error and refuses to trim.
+/// resolution fails or is skipped, so [`resolve_other_folder_config`] detects
+/// malformed or missing explicit config files and refuses to trim.
 pub(crate) fn fallback_config_if_present(
     resolved: Option<&ServerConfig>,
     explicit: Option<PathBuf>,
@@ -43,9 +43,28 @@ pub(crate) fn fallback_config_if_present(
     if let Some(cfg) = resolved.filter(|c| c.config_present) {
         return Some(cfg.config_file.clone());
     }
-    explicit
-        .or_else(|| config::default_config_file(env))
-        .filter(|p| p.exists())
+    explicit.or_else(|| config::default_config_file(env).filter(|p| p.exists()))
+}
+
+/// Resolve the default folder's server config, preferring a matching systemd
+/// unit's explicit config so `doctor --all --fix` honors its settings or refuses
+/// trimming when that config is malformed or missing.
+pub(crate) fn default_folder_config(
+    unit_cfg: Option<PathBuf>,
+    base_env: &config::Environment,
+    cwd: &Path,
+) -> (Option<ServerConfig>, Option<PathBuf>) {
+    let resolved = config::resolve(
+        &config::Overrides {
+            server_config: unit_cfg.clone(),
+            ..Default::default()
+        },
+        base_env,
+        cwd,
+    )
+    .ok();
+    let cfg_path = fallback_config_if_present(resolved.as_ref(), unit_cfg, base_env);
+    (resolved, cfg_path)
 }
 
 /// Resolve another discovered folder's own server config so `doctor --all [--fix]`
