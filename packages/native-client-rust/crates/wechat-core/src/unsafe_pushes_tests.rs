@@ -764,3 +764,60 @@ fn pre_switch_moments_skip_stays_visible_in_include_retained_and_get() {
         .unwrap();
     assert_eq!(decoded, b"PRE_SWITCH_MOMENTS_RAW_BYTES");
 }
+
+#[test]
+fn call_filter_excludes_multitalk_and_malformed_spaced_sysmsg_but_keeps_ordinary_controls() {
+    use crate::sync_projection::encrypted_roundtrip::{add, state};
+
+    let (_dir, core) = test_core();
+    core.test_managed_profile("acct", &state()).unwrap();
+    core.configure_allow_unsafe_protocol(true);
+
+    for (idx, body) in [
+        b"<sysmsg type=\"multitalk\"><multitalk><invite>opaque</invite></multitalk></sysmsg>"
+            .as_slice(),
+        b"<sysmsg type=\"custom\"><multitalk_mode>1</multitalk_mode></sysmsg>".as_slice(),
+        b"<!-- lead --><sysmsg foo=\"1\" type = \"ilinkvoip\"><broken".as_slice(),
+        b"room@chatroom:\n<sysmsg type = 'voipmt'><unclosed".as_slice(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cmd = add(
+            10002,
+            "peer",
+            "synthetic_self",
+            body,
+            88_000 + idx as u64,
+            900,
+        );
+        core.apply_sync_command("acct", &cmd, &format!("call-mt-{idx}"), "live")
+            .unwrap();
+    }
+
+    // Positive control: `subtype="multitalk"` and text mentioning "multitalk" must NOT be dropped.
+    let ordinary = add(
+        10002,
+        "peer",
+        "synthetic_self",
+        b"<sysmsg subtype=\"multitalk\" type=\"custom_notice\"><note>multitalk info</note></sysmsg>",
+        88_099,
+        901,
+    );
+    core.apply_sync_command("acct", &ordinary, "call-mt-ordinary", "live")
+        .unwrap();
+
+    let listed = core
+        .list_unsafe_pushes(
+            "acct",
+            &UnsafePushListQuery {
+                include_retained: Some(true),
+                limit: Some(50),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].command_id, Some(5));
+    assert_eq!(listed.items[0].message_type, Some(10002));
+}

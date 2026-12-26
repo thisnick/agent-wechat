@@ -5,14 +5,19 @@ use wechat_protocol::wire::SyncCommand;
 
 pub(super) const ADD_MSG_COMMAND_ID: i32 = 5;
 
-/// Non-`voip*` call-signaling tag / `<sysmsg type="...">` names excluded from
+/// Tag / `<sysmsg type="...">` prefixes excluded as call signaling.
+const CALL_SIGNALING_PREFIXES: &[&str] = &["voip", "multitalk"];
+
+/// Exact call-signaling tag / `<sysmsg type="...">` names excluded from
 /// all unsafe push, raw-message, and projection surfaces.
-/// Any `voip*` prefix is also excluded via [`is_call_signaling_name`].
 const CALL_SIGNALING_EXACT_MARKERS: &[&str] = &["ilinkvoip", "multivoip", "wxvoip"];
 
 fn is_call_signaling_name(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
-    lower.starts_with("voip") || CALL_SIGNALING_EXACT_MARKERS.contains(&lower.as_str())
+    CALL_SIGNALING_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+        || CALL_SIGNALING_EXACT_MARKERS.contains(&lower.as_str())
 }
 
 /// True when UTF-8 text carries call / VoIP signaling XML that must stay out
@@ -42,31 +47,58 @@ pub(crate) fn is_call_signaling_xml(text: &str) -> bool {
         }
     }
     let lower = stripped.to_ascii_lowercase();
-    if let Some(rest) = lower.strip_prefix("<sysmsg") {
-        let header = rest.split('>').next().unwrap_or(rest);
-        if extract_attr_value(header, "type").is_some_and(is_call_signaling_name) {
-            return true;
-        }
+    if has_malformed_call_sysmsg_header(&lower) {
+        return true;
     }
     has_call_signaling_tag_token(&lower)
 }
 
-fn extract_attr_value<'a>(header: &'a str, attr: &str) -> Option<&'a str> {
-    for quote in ['"', '\''] {
-        let needle = format!("{attr}={quote}");
-        if let Some(idx) = header.find(&needle) {
-            let rest = &header[idx + needle.len()..];
-            if let Some(end) = rest.find(quote) {
-                return Some(&rest[..end]);
+fn has_malformed_call_sysmsg_header(lower: &str) -> bool {
+    let mut rest = lower;
+    while let Some(idx) = rest.find("<sysmsg") {
+        let after = &rest[idx + "<sysmsg".len()..];
+        let boundary = after
+            .as_bytes()
+            .first()
+            .is_none_or(|b| b.is_ascii_whitespace() || *b == b'>');
+        if boundary {
+            let header = after.split('>').next().unwrap_or(after);
+            if extract_attr_value(header, "type").is_some_and(is_call_signaling_name) {
+                return true;
             }
         }
+        rest = after;
+    }
+    false
+}
+
+fn extract_attr_value<'a>(header: &'a str, attr: &str) -> Option<&'a str> {
+    let bytes = header.as_bytes();
+    let mut pos = 0usize;
+    while let Some(rel) = header[pos..].find(attr) {
+        let idx = pos + rel;
+        let before_ok = idx == 0 || bytes[idx - 1].is_ascii_whitespace();
+        let after = &header[idx + attr.len()..];
+        if before_ok {
+            let trimmed = after.trim_start_matches(|c: char| c.is_ascii_whitespace());
+            if let Some(after_eq) = trimmed.strip_prefix('=') {
+                let val = after_eq.trim_start_matches(|c: char| c.is_ascii_whitespace());
+                for quote in ['"', '\''] {
+                    if let Some(quoted) = val.strip_prefix(quote) {
+                        let end = quoted.find(quote).unwrap_or(quoted.len());
+                        return Some(&quoted[..end]);
+                    }
+                }
+            }
+        }
+        pos = idx + attr.len();
     }
     None
 }
 
 fn has_call_signaling_tag_token(lower: &str) -> bool {
-    for marker in ["<voip", "</voip"] {
-        if lower.contains(marker) {
+    for prefix in CALL_SIGNALING_PREFIXES {
+        if lower.contains(&format!("<{prefix}")) || lower.contains(&format!("</{prefix}")) {
             return true;
         }
     }
