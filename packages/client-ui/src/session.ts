@@ -24,7 +24,15 @@ import { buildQuoteSendReference, unwrapReplyDraft, type ReplyDraft } from "./se
 import { ContactQueries } from "./contact-queries.ts";
 import { compareMessages, mergeMessage, patchMessageInList, timestamp } from "./message-patch.ts";
 export { mergeMessage };
-import { linkAbortSignals, pause, revealInSession, type MessageRevealOutcome, type OlderPageResult, type ThreadOpenResult } from "./session-reveal.ts";
+import {
+  linkAbortSignals,
+  pause,
+  revealInSession,
+  type MessageRevealOutcome,
+  type OlderPageResult,
+  type RevealMatch,
+  type ThreadOpenResult,
+} from "./session-reveal.ts";
 export { pause, type MessageRevealOutcome };
 import {
   canDismissPendingSend,
@@ -218,6 +226,7 @@ export class HubSession {
   private replayReady = false;
   private readonly now: () => number;
   private historyRequest?: AbortController;
+  private revealAbort?: AbortController;
   readonly client: NativeWeChatClient;
   private receipts?: {
     read(account: string): PendingSend[];
@@ -334,6 +343,8 @@ export class HubSession {
     this.olderRequest++;
     this.stream?.abort();
     this.historyRequest?.abort();
+    this.revealAbort?.abort();
+    this.revealAbort = undefined;
     this.selectFlight = undefined;
     this.contactQueries.reset(null);
     this.publish(initial());
@@ -365,6 +376,8 @@ export class HubSession {
     this.catalogRequest++;
     this.stream?.abort();
     this.historyRequest?.abort();
+    this.revealAbort?.abort();
+    this.revealAbort = undefined;
     this.selectFlight = undefined;
     this.historyLoaded = false;
     this.historySource = "";
@@ -397,6 +410,8 @@ export class HubSession {
     this.historyValidatedAt = undefined;
     this.stream?.abort();
     this.historyRequest?.abort();
+    this.revealAbort?.abort();
+    this.revealAbort = undefined;
     this.selectFlight = undefined;
     const generation = ++this.generation;
     this.contactQueries.reset(account);
@@ -715,12 +730,17 @@ export class HubSession {
     }
   }
   private revealWhere(
-    match: (messages: NativeMessage[], account: string, selected: string) => NativeMessage | undefined,
+    match: (messages: NativeMessage[], account: string, selected: string) => RevealMatch,
     signal: AbortSignal,
     maxPages?: number,
   ): Promise<MessageRevealOutcome> {
+    if (signal.aborted) return Promise.resolve({ status: "cancelled" });
     const { account, selected } = this.value;
     if (!account || !selected) return Promise.resolve({ status: "cancelled" });
+    this.revealAbort?.abort();
+    const controller = new AbortController();
+    this.revealAbort = controller;
+    const linked = linkAbortSignals(controller.signal, signal);
     const generation = this.generation;
     return revealInSession(
       {
@@ -737,37 +757,40 @@ export class HubSession {
         loadOlderPage: (stepSignal, allowExpiredRecovery) => this.loadOlderPage(stepSignal, allowExpiredRecovery),
       },
       match,
-      signal,
+      linked.signal,
       maxPages,
-    );
+    ).finally(() => {
+      linked.cleanup();
+      if (this.revealAbort === controller) this.revealAbort = undefined;
+    });
   }
-  revealMessage(id: string, signal: AbortSignal, maxPages?: number): Promise<MessageRevealOutcome> {
-    return this.revealWhere(
-      (messages, account, selected) => messages.find((m) => m.id === id && m.accountId === account && m.threadId === selected),
-      signal,
-      maxPages,
-    );
+  revealMessage(id: string, signal: AbortSignal): Promise<MessageRevealOutcome> {
+    return this.revealWhere((messages, account, selected) => {
+      const found = messages.find((m) => m.id === id && m.accountId === account && m.threadId === selected);
+      return found ? { status: "found", message: found } : null;
+    }, signal);
   }
   revealMessageByServerId(serverId: string, signal: AbortSignal, maxPages?: number): Promise<MessageRevealOutcome> {
     if (!serverId) return Promise.resolve({ status: "not_found" });
     return this.revealWhere(
-      (messages, account, selected) => messages.find((m) => m.serverId === serverId && m.accountId === account && m.threadId === selected),
-      signal,
-      maxPages,
-    );
-  }
-  revealQuote(parent: NativeMessage, signal: AbortSignal, maxPages?: number): Promise<MessageRevealOutcome> {
-    const { account, selected } = this.value;
-    if (!parent.quote) return Promise.resolve({ status: "not_found" });
-    if (parent.accountId !== account || parent.threadId !== selected) return Promise.resolve({ status: "cancelled" });
-    return this.revealWhere(
-      (messages) => {
-        const matches = messages.filter((message) => quoteTargetMatches(parent, message));
-        return matches.length === 1 ? matches[0] : undefined;
+      (messages, account, selected) => {
+        const found = messages.find((m) => m.serverId === serverId && m.accountId === account && m.threadId === selected);
+        return found ? { status: "found", message: found } : null;
       },
       signal,
       maxPages,
     );
+  }
+  revealQuote(parent: NativeMessage, signal: AbortSignal): Promise<MessageRevealOutcome> {
+    const { account, selected } = this.value;
+    if (!parent.quote) return Promise.resolve({ status: "not_found" });
+    if (parent.accountId !== account || parent.threadId !== selected) return Promise.resolve({ status: "cancelled" });
+    return this.revealWhere((messages) => {
+      const matches = messages.filter((message) => quoteTargetMatches(parent, message));
+      if (matches.length === 1) return { status: "found", message: matches[0] };
+      if (matches.length > 1) return { status: "not_found" };
+      return null;
+    }, signal);
   }
   private async refreshThread(account: string, threadId: string, generation: number, signal?: AbortSignal): Promise<NativeThread> {
     const key = JSON.stringify([account, threadId]);

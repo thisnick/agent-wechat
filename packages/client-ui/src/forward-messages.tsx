@@ -14,6 +14,7 @@ import {
 } from "./forward-helpers.ts";
 import { batchRecallDisabledReason, canBatchRecallSelection } from "./batch-recall-helpers.ts";
 import { canDownloadMessage } from "./download-helpers.ts";
+import { DisabledActionButton } from "./disabled-action-button.tsx";
 import { isShareableContact } from "./contact-card-helpers.ts";
 import { Icon } from "./ui.tsx";
 import { Dialog } from "./primitives/dialog.tsx";
@@ -51,13 +52,12 @@ export function ForwardSelectionBar({
   const downloadable = downloadEnabled && count > 0 && selectedMessages.every(canDownloadMessage);
   const recallable = recallEnabled && canBatchRecallSelection(selectedMessages);
   const recallHint = recallEnabled && !recallable ? batchRecallDisabledReason(selectedMessages) : null;
-  const metaHint = hasNonCombinable ? t("forward.combineDisabledHint") : recallHint;
 
   return (
     <section className="forward-selection-bar" aria-label={t("forward.selectionBar")}>
       <div className="forward-selection-meta">
         <strong>{t("forward.selectedCount", { count })}</strong>
-        {metaHint && <small>{metaHint}</small>}
+        {hasNonCombinable && <small>{t("forward.combineDisabledHint")}</small>}
       </div>
       <div className="forward-selection-actions">
         {forwardEnabled && (
@@ -83,12 +83,24 @@ export function ForwardSelectionBar({
             {t("download.download")}
           </button>
         )}
-        {recallEnabled && onBatchRecall && (
-          <button key="recall" type="button" className="recall-danger-btn" disabled={!recallable} title={recallHint ?? undefined} onClick={onBatchRecall}>
-            <Icon name="recall" />
-            {recallable ? t("batchRecall.buttonCount", { count }) : t("batchRecall.button")}
-          </button>
-        )}
+        {recallEnabled &&
+          onBatchRecall &&
+          (recallable ? (
+            <button key="recall" type="button" className="recall-danger-btn" onClick={onBatchRecall}>
+              <Icon name="recall" />
+              {t("batchRecall.buttonCount", { count })}
+            </button>
+          ) : recallHint ? (
+            <DisabledActionButton key="recall" reason={recallHint} className="recall-danger-btn" side="top" align="end">
+              <Icon name="recall" />
+              {t("batchRecall.button")}
+            </DisabledActionButton>
+          ) : (
+            <button key="recall" type="button" className="recall-danger-btn" disabled>
+              <Icon name="recall" />
+              {t("batchRecall.button")}
+            </button>
+          ))}
         <button key="cancel" type="button" onClick={onCancel}>
           {t("contactsUi.cancel")}
         </button>

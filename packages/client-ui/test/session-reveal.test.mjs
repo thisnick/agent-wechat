@@ -475,16 +475,47 @@ test("case 7: cursor expired recovers once for quote/link/reminder, avoids redun
   }
 });
 
-test("case 8: default MAX_REVEAL_PAGES (20) bounds paging and multi-step cursor cycles (A -> B -> A) stop cleanly", async (t) => {
+test("case 8: normal jumps are unlimited past 20 pages, bounded reminder jumps return limit_reached, cursor cycles stop, and ambiguous quotes stop immediately", async (t) => {
   assert.equal(MAX_REVEAL_PAGES, 20);
+  const deepPage = MAX_REVEAL_PAGES + 5; // 25 older pages back (> 20).
   let pageCount = 0;
+  let sourceGen = 1;
+  const deepQuoteParent = makeQuoteParent("deep", String(deepPage), "m-deep-quote");
+  const ambigQuoteParent = makeQuoteParent("ambig", undefined, "m-ambig-quote");
+  let ambigOlderCalls = 0;
+
   const hub = createHarness({
+    threads: ["deep", "bounded-end", "cycle", "ambig"],
     messages: async (_account, thread, query = {}) => {
-      if (thread === "cached") {
-        if (!query.cursor) return page([msg("m-top", "0", thread, "2026-12-25T10:00:00Z")], "p-1");
+      if (thread === "deep") {
+        if (!query.cursor) return page([msg("m-top", "0", thread, "2026-12-25T10:00:00Z"), deepQuoteParent], "p-1", String(sourceGen));
         pageCount += 1;
         const n = Number(query.cursor.slice(2));
-        return page([msg(`m-${n}`, String(n), thread, `2026-12-25T09:${String(59 - n).padStart(2, "0")}:00Z`)], `p-${n + 1}`);
+        return page(
+          [msg(`m-${n}`, String(n), thread, new Date(Date.parse("2026-12-25T09:59:00Z") - n * 60_000).toISOString())],
+          n < deepPage + 5 ? `p-${n + 1}` : null,
+          String(sourceGen),
+        );
+      }
+      if (thread === "bounded-end") {
+        if (!query.cursor) return page([msg("m-end-top", "0", thread, "2026-12-25T10:00:00Z")], "e-1", String(sourceGen));
+        const n = Number(query.cursor.slice(2));
+        return page(
+          [msg(`m-e-${n}`, String(n), thread, new Date(Date.parse("2026-12-25T09:59:00Z") - n * 60_000).toISOString())],
+          n < MAX_REVEAL_PAGES ? `e-${n + 1}` : null,
+          String(sourceGen),
+        );
+      }
+      if (thread === "ambig") {
+        if (!query.cursor) {
+          return page(
+            [ambigQuoteParent, msg("m-dup-1", undefined, thread, "2026-12-25T09:50:00Z"), msg("m-dup-2", undefined, thread, "2026-12-25T09:49:00Z")],
+            "ambig-older",
+            "1",
+          );
+        }
+        ambigOlderCalls += 1;
+        return page([], null, "1");
       }
       // Multi-step cursor cycle A -> B -> A.
       if (!query.cursor) return page([msg("m-cycle-top", "1", thread, "2026-12-25T10:00:00Z")], "A");
@@ -495,13 +526,44 @@ test("case 8: default MAX_REVEAL_PAGES (20) bounds paging and multi-step cursor 
   });
   t.after(() => hub.close());
   await hub.activate("alex");
-  await hub.select("cached");
-  // Default MAX_REVEAL_PAGES without explicit override.
-  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal), { status: "not_found" });
+
+  // 1) Normal revealMessage finds a message 25 pages back (> MAX_REVEAL_PAGES).
+  await hub.select("deep");
+  const deepMsgOutcome = await hub.revealMessage(`m-${deepPage}`, new AbortController().signal);
+  assert.equal(deepMsgOutcome.status, "found");
+  assert.equal(deepMsgOutcome.message.id, `m-${deepPage}`);
+  assert.equal(pageCount, deepPage);
+
+  // 2) Normal revealQuote also finds a quoted message 25 pages back.
+  pageCount = 0;
+  sourceGen += 1;
+  await hub.select("deep", true);
+  const deepQuoteOutcome = await hub.revealQuote(deepQuoteParent, new AbortController().signal);
+  assert.equal(deepQuoteOutcome.status, "found");
+  assert.equal(deepQuoteOutcome.message.id, `m-${deepPage}`);
+  assert.equal(pageCount, deepPage);
+
+  // 3) Bounded reminder jump (passing MAX_REVEAL_PAGES) stops at 20 pages with limit_reached (NOT not_found) when more history remains.
+  pageCount = 0;
+  sourceGen += 1;
+  await hub.select("deep", true);
+  assert.deepEqual(await hub.revealMessageByServerId(String(deepPage), new AbortController().signal, MAX_REVEAL_PAGES), {
+    status: "limit_reached",
+  });
   assert.equal(pageCount, MAX_REVEAL_PAGES);
 
-  await hub.select("other");
+  // 4) When history actually ends on page 20 (nextCursor: null), bounded reminder jump accurately returns not_found.
+  await hub.select("bounded-end");
+  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal, MAX_REVEAL_PAGES), { status: "not_found" });
+
+  // 5) Unbounded jump still stops cleanly on multi-step cursor cycles A -> B -> A.
+  await hub.select("cycle");
   assert.deepEqual(await hub.revealMessage("m-missing", new AbortController().signal), { status: "not_found" });
+
+  // 6) Ambiguous quote match (>1 matches on current page) stops immediately with not_found without paging older history.
+  await hub.select("ambig");
+  assert.deepEqual(await hub.revealQuote(ambigQuoteParent, new AbortController().signal), { status: "not_found" });
+  assert.equal(ambigOlderCalls, 0);
 });
 
 test("case 9: aborting caller signal, chat switch, account switch, deactivate, and close all abort in-flight older-page HTTP requests", async (t) => {
@@ -565,5 +627,16 @@ test("case 9: aborting caller signal, chat switch, account switch, deactivate, a
     else s.hub.close();
     assert.deepEqual(await p, { status: "cancelled" }, `trigger=${trigger}`);
     assert.equal(s.wasAborted(), true, `trigger=${trigger} must abort HTTP request`);
+  }
+
+  // 3) Starting a same-chat revealMessage/revealQuote cancels an in-flight revealMessageByServerId (and aborts its HTTP request) without contention.
+  {
+    const s = await makeSlowOlderSession();
+    const remJump = s.hub.revealMessageByServerId("2", new AbortController().signal, MAX_REVEAL_PAGES);
+    await new Promise((r) => setImmediate(r));
+    const override = await s.hub.revealMessage("m-top-cached", new AbortController().signal);
+    assert.equal(override.status, "found");
+    assert.deepEqual(await remJump, { status: "cancelled" });
+    assert.equal(s.wasAborted(), true, "same-chat jump must abort prior reminder older-page HTTP fetch");
   }
 });

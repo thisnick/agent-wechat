@@ -68,6 +68,7 @@ export function useReminderWorkflow({
   here,
   select,
   onMessageNotFound,
+  onMessageTooFarBack,
 }: {
   connection: Connection;
   session: HubSession;
@@ -77,6 +78,7 @@ export function useReminderWorkflow({
   here: { server: string; account: string };
   select: (id: string) => void;
   onMessageNotFound?: (threadId: string) => void;
+  onMessageTooFarBack?: (threadId: string) => void;
 }) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dialogMessage, setDialogMessage] = useState<NativeMessage | null>(null);
@@ -125,9 +127,10 @@ export function useReminderWorkflow({
           router.replace({ name: "message", ...here, thread: threadId, message: messageId });
         },
         onNotFound: onMessageNotFound,
+        onLimitReached: onMessageTooFarBack,
       });
     },
-    [accountId, here, onMessageNotFound, select, session],
+    [accountId, here, onMessageNotFound, onMessageTooFarBack, select, session],
   );
 
   const actions = useMemo<ReminderContextValue>(

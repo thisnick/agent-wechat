@@ -1,10 +1,13 @@
 import type { NativeMessage } from "@agent-wechat/shared";
 
-/** Maximum number of older history pages a bounded reveal jump will fetch before reporting not found. */
+/** Maximum number of older history pages a bounded reminder jump will fetch before stopping. */
 export const MAX_REVEAL_PAGES = 20;
 
 /** Outcome of paging a chat's history to reveal a target message. */
-export type MessageRevealOutcome = { status: "found"; message: NativeMessage } | { status: "not_found" | "failed" | "cancelled" };
+export type MessageRevealOutcome = { status: "found"; message: NativeMessage } | { status: "not_found" | "limit_reached" | "failed" | "cancelled" };
+
+/** Per-page match decision: return a resolved outcome to stop immediately, or `null` to keep paging. */
+export type RevealMatch = { status: "found"; message: NativeMessage } | { status: "not_found" } | null;
 
 /** Outcome of one initial or refresh chat open. */
 export type ThreadOpenResult = "loaded" | "failed" | "cancelled";
@@ -92,19 +95,22 @@ export function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<
 }
 
 /**
- * Waits for an active open and pages older history until `match` finds the target message,
- * history ends or `maxPages` is reached (`not_found`), this jump's own page load fails
- * (`failed`), or the caller/session cancels or switches away (`cancelled`).
+ * Waits for an active open and pages older history until `match` resolves (`found` or
+ * immediate `not_found`), history ends (`not_found`), an optional `maxPages` cap is reached
+ * (`limit_reached`), this jump's own page load fails (`failed`), or the caller/session
+ * cancels or switches away (`cancelled`).
  *
+ * Paging is unlimited by default (still stopping on null/repeated cursors); only callers
+ * that pass `maxPages` (such as reminder jumps) stop early with `limit_reached`.
  * Keeps no state about earlier session failures: cached history with a cursor is always
  * paged, an uncached chat with no usable history retries the first load once per jump,
  * and an expired paging cursor reloads the chat once and continues paging from the fresh cursor.
  */
 export async function revealInSession(
   host: RevealHost,
-  match: (messages: NativeMessage[], account: string, selected: string) => NativeMessage | undefined,
+  match: (messages: NativeMessage[], account: string, selected: string) => RevealMatch,
   signal: AbortSignal,
-  maxPages = MAX_REVEAL_PAGES,
+  maxPages?: number,
 ): Promise<MessageRevealOutcome> {
   let threadGen = host.threadGeneration();
   const isCurrent = () => !signal.aborted && host.isAccountCurrent() && host.threadGeneration() === threadGen;
@@ -116,8 +122,8 @@ export async function revealInSession(
   const seenCursors = new Set<string>();
 
   while (isCurrent()) {
-    const found = match(host.messages(), host.account, host.selected);
-    if (found) return { status: "found", message: found };
+    const matched = match(host.messages(), host.account, host.selected);
+    if (matched) return matched;
 
     const flight = host.activeOpenFlight();
     if (flight && flight.threadGeneration === threadGen && flight.promise !== waitedFlight) {
@@ -168,7 +174,9 @@ export async function revealInSession(
 
     const cursor = host.nextCursor();
     if (!cursor || seenCursors.has(cursor)) return { status: openFailedDuringJump ? "failed" : "not_found" };
-    if (pagesLoaded >= maxPages) return { status: openFailedDuringJump ? "failed" : "not_found" };
+    if (maxPages !== undefined && pagesLoaded >= maxPages) {
+      return { status: openFailedDuringJump ? "failed" : "limit_reached" };
+    }
     seenCursors.add(cursor);
 
     const racedStep = await raceAbort(host.loadOlderPage(signal, !recoveredExpiredCursor), signal);
