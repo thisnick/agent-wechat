@@ -12,17 +12,24 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
 use wechat_core::{
-    UnsafePushAckOutcome, UnsafePushItem, UnsafePushStreamCaughtUp, UnsafePushStreamEvent,
-    UnsafePushStreamHello,
+    UnsafePushAckOutcome, UnsafePushStreamCaughtUp, UnsafePushStreamEvent, UnsafePushStreamHello,
 };
 use zeroize::Zeroizing;
 
-/// Upper bound on exhausted push IDs retained in memory by a long-running listener.
-const MAX_EXHAUSTED_TRACKED: usize = 4096;
+#[path = "unsafe_pushes_process.rs"]
+mod process;
+pub(crate) use process::{invoke_handler_cancellable, HandlerOutcome};
+
+/// Upper bound on exhausted or handled push IDs retained in memory by a long-running listener.
+const MAX_TRACKED_PUSH_IDS: usize = 4096;
+/// Idle timeout awaiting the next SSE chunk or keepalive (daemon keepalive is 15 s).
+pub(crate) const DEFAULT_SSE_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Handshake timeout for opening the SSE stream response headers.
+const SSE_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum reconnect attempts in `--once` mode when a stream drops before `caught_up`.
+const MAX_ONCE_RECONNECTS: u32 = 3;
 
 pub(crate) struct ListenOptions {
     pub(crate) timeout: Duration,
@@ -32,18 +39,16 @@ pub(crate) struct ListenOptions {
     pub(crate) once: bool,
     pub(crate) lock_dir: Option<PathBuf>,
     pub(crate) retry_base: Duration,
-}
-
-pub(crate) enum HandlerOutcome {
-    Success,
-    Interrupted,
-    Failed(String),
+    pub(crate) idle_timeout: Duration,
 }
 
 struct QueuedPush {
     event: UnsafePushStreamEvent,
     attempts: u32,
     next_try: Instant,
+    /// Set once the handler exits 0 so retries after a transient ack failure
+    /// only retry the idempotent `POST /ack` and never re-run the handler.
+    handler_succeeded: bool,
 }
 
 #[derive(Default)]
@@ -179,30 +184,65 @@ struct ListenState {
     retry_map: BTreeMap<String, QueuedPush>,
     exhausted: HashSet<String>,
     exhausted_order: VecDeque<String>,
+    handled: HashSet<String>,
+    handled_order: VecDeque<String>,
 }
 
 impl ListenState {
     fn mark_exhausted(&mut self, push_id: String) {
         if self.exhausted.insert(push_id.clone()) {
             self.exhausted_order.push_back(push_id);
-            while self.exhausted_order.len() > MAX_EXHAUSTED_TRACKED {
+            while self.exhausted_order.len() > MAX_TRACKED_PUSH_IDS {
                 if let Some(oldest) = self.exhausted_order.pop_front() {
                     self.exhausted.remove(&oldest);
                 }
             }
         }
     }
+
+    fn mark_handled(&mut self, push_id: String) {
+        if self.handled.insert(push_id.clone()) {
+            self.handled_order.push_back(push_id);
+            while self.handled_order.len() > MAX_TRACKED_PUSH_IDS {
+                if let Some(oldest) = self.handled_order.pop_front() {
+                    self.handled.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    fn already_tracked(&self, push_id: &str) -> bool {
+        self.handled.contains(push_id)
+            || self.exhausted.contains(push_id)
+            || self.retry_map.contains_key(push_id)
+            || self
+                .ready_queue
+                .iter()
+                .any(|job| job.event.item.id == push_id)
+    }
 }
 
 enum SessionEnd {
     Done,
     Interrupted,
-    Disconnected,
+    Disconnected { caught_up: bool },
+    StreamError(String),
 }
 
 enum StepOutcome {
     Continue,
     Interrupted,
+}
+
+fn is_fatal_stream_error(code: &str) -> bool {
+    matches!(
+        code,
+        "unsafe_protocol_disabled"
+            | "unsafe_read_scope_required"
+            | "unauthorized"
+            | "forbidden"
+            | "account_not_found"
+    )
 }
 
 pub(crate) async fn run_listen(
@@ -233,6 +273,8 @@ pub(crate) async fn run_listen(
 
     let mut backoff_ms = 250u64;
     let mut state = ListenState::default();
+    let mut once_caught_up = false;
+    let mut once_disconnects = 0u32;
 
     loop {
         let route = r.path("unsafe/pushes/stream")?;
@@ -243,7 +285,7 @@ pub(crate) async fn run_listen(
                 set_exit(130);
                 return Ok(());
             }
-            resp = r.response(reqwest::Method::GET, &route, None, None) => resp,
+            resp = r.response_stream(reqwest::Method::GET, &route, SSE_CONNECT_TIMEOUT) => resp,
         };
         let response = match response {
             Ok(resp) => {
@@ -280,11 +322,58 @@ pub(crate) async fn run_listen(
                 set_exit(130);
                 return Ok(());
             }
-            SessionEnd::Disconnected => {
-                if opts.once && state.retry_map.is_empty() && state.ready_queue.is_empty() {
-                    return Ok(());
+            SessionEnd::StreamError(code) => {
+                if opts.once || is_fatal_stream_error(&code) {
+                    let exit = if is_fatal_stream_error(&code) { 4 } else { 3 };
+                    return Err(outcome::failure(
+                        exit,
+                        &code,
+                        &format!("unsafe push stream closed with error: {code}"),
+                    ));
                 }
                 if wait_backoff(&mut interrupted, backoff_ms).await? {
+                    return Ok(());
+                }
+                backoff_ms = (backoff_ms * 2).min(30_000);
+            }
+            SessionEnd::Disconnected { caught_up } => {
+                if caught_up {
+                    once_caught_up = true;
+                }
+                if opts.once {
+                    if once_caught_up {
+                        if matches!(
+                            drain_remaining_once(
+                                r,
+                                &account,
+                                command,
+                                &opts,
+                                output,
+                                &mut interrupted,
+                                &mut state,
+                            )
+                            .await?,
+                            SessionEnd::Interrupted
+                        ) {
+                            set_exit(130);
+                        }
+                        return Ok(());
+                    }
+                    once_disconnects += 1;
+                    if once_disconnects > MAX_ONCE_RECONNECTS {
+                        return Err(outcome::failure(
+                            3,
+                            "stream_incomplete",
+                            "unsafe push stream ended before caught_up; pending pushes may remain unprocessed",
+                        ));
+                    }
+                }
+                let delay = if opts.once {
+                    opts.retry_base.as_millis().clamp(10, 5_000) as u64
+                } else {
+                    backoff_ms
+                };
+                if wait_backoff(&mut interrupted, delay).await? {
                     return Ok(());
                 }
                 backoff_ms = (backoff_ms * 2).min(30_000);
@@ -327,7 +416,6 @@ async fn serve_sse_session(
     let mut stream = response.bytes_stream();
     let mut parser = PushFrames::default();
     let mut seen_in_session: HashSet<String> = HashSet::new();
-    let mut saw_hello = false;
     let mut caught_up = false;
 
     loop {
@@ -352,22 +440,25 @@ async fn serve_sse_session(
                 return Ok(SessionEnd::Interrupted);
             }
             _ = sleep_until_opt(next_retry), if next_retry.is_some() => continue,
-            chunk = stream.next() => chunk,
+            chunk = tokio::time::timeout(opts.idle_timeout, stream.next()) => chunk,
+        };
+        let Ok(next_chunk) = next_chunk else {
+            eprintln!("Unsafe push stream idle timeout; reconnecting");
+            return Ok(SessionEnd::Disconnected { caught_up });
         };
         let Some(next_chunk) = next_chunk else {
-            if opts.once && saw_hello {
+            if opts.once && caught_up {
                 return drain_remaining_once(r, account, command, opts, output, interrupted, state)
                     .await;
             }
-            return Ok(SessionEnd::Disconnected);
+            return Ok(SessionEnd::Disconnected { caught_up });
         };
         let Ok(chunk) = next_chunk else {
-            return Ok(SessionEnd::Disconnected);
+            return Ok(SessionEnd::Disconnected { caught_up });
         };
         for frame in parser.feed(&chunk)? {
             match frame {
                 SseFrame::Hello(hello) => {
-                    saw_hello = true;
                     if hello.listeners > 1 {
                         eprintln!(
                             "Warning: {} unsafe push listeners are connected to account {}; \
@@ -387,21 +478,19 @@ async fn serve_sse_session(
                 }
                 SseFrame::Push(push) => {
                     let id = push.item.id.clone();
-                    if state.exhausted.contains(&id)
-                        || state.retry_map.contains_key(&id)
-                        || !seen_in_session.insert(id)
-                    {
+                    if state.already_tracked(&id) || !seen_in_session.insert(id) {
                         continue;
                     }
                     state.ready_queue.push_back(QueuedPush {
                         event: *push,
                         attempts: 0,
                         next_try: Instant::now(),
+                        handler_succeeded: false,
                     });
                 }
                 SseFrame::Error(code) => {
                     eprintln!("Unsafe push stream closed with error: {code}");
-                    return Ok(SessionEnd::Disconnected);
+                    return Ok(SessionEnd::StreamError(code));
                 }
             }
         }
@@ -488,21 +577,38 @@ fn schedule_retry_or_exhaust(
             .min(Duration::from_secs(32));
         job.attempts += 1;
         job.next_try = Instant::now() + delay;
-        eprintln!(
-            "Handler failed for push {push_id} ({reason}); retrying in {}s \
-             (retry {}/{}, continuing newer pushes)",
-            delay.as_secs_f32(),
-            job.attempts,
-            opts.max_retries
-        );
+        if job.handler_succeeded {
+            eprintln!(
+                "Acknowledgment failed for push {push_id} after handler exited 0 ({reason}); \
+                 retrying ack only in {}s (retry {}/{}, continuing newer pushes)",
+                delay.as_secs_f32(),
+                job.attempts,
+                opts.max_retries
+            );
+        } else {
+            eprintln!(
+                "Handler failed for push {push_id} ({reason}); retrying in {}s \
+                 (retry {}/{}, continuing newer pushes)",
+                delay.as_secs_f32(),
+                job.attempts,
+                opts.max_retries
+            );
+        }
         state.retry_map.insert(push_id, job);
     } else {
         let total_attempts = job.attempts + 1;
-        eprintln!(
-            "Push {push_id} exhausted retries ({total_attempts} attempt(s); last failure: {reason}). \
-             Push remains pending and listed; re-run with `wx unsafe pushes replay {push_id} -- <CMD>` \
-             or dismiss with `wx unsafe pushes ack {push_id} --outcome ignored`."
-        );
+        if job.handler_succeeded {
+            eprintln!(
+                "Push {push_id} exhausted ack retries ({total_attempts} attempt(s); handler exited 0; \
+                 last failure: {reason}). Mark handled with `wx unsafe pushes ack {push_id} --outcome handled`."
+            );
+        } else {
+            eprintln!(
+                "Push {push_id} exhausted retries ({total_attempts} attempt(s); last failure: {reason}). \
+                 Push remains pending and listed; re-run with `wx unsafe pushes replay {push_id} -- <CMD>` \
+                 or dismiss with `wx unsafe pushes ack {push_id} --outcome ignored`."
+            );
+        }
         if output.is_json() {
             println!(
                 "{}",
@@ -510,6 +616,7 @@ fn schedule_retry_or_exhaust(
                     "pushId": push_id,
                     "status": "retries_exhausted",
                     "attempts": total_attempts,
+                    "handlerSucceeded": job.handler_succeeded,
                     "lastError": reason,
                 }))?
             );
@@ -523,7 +630,7 @@ fn is_gone_push_error(error: &anyhow::Error) -> bool {
     let (_, code) = outcome::classify(error);
     matches!(
         code.as_str(),
-        "unsafe_push_expired" | "unsafe_push_not_found"
+        "unsafe_push_expired" | "unsafe_push_not_found" | "message_recalled"
     )
 }
 
@@ -532,242 +639,111 @@ async fn process_one_push(
     r: &Remote,
     account: &str,
     command: &[String],
-    job: QueuedPush,
+    mut job: QueuedPush,
     opts: &ListenOptions,
     output: Output,
     interrupted: &mut crate::ctrl_c::CtrlC,
     state: &mut ListenState,
 ) -> Result<StepOutcome> {
     let push_id = job.event.item.id.clone();
-    let raw_bytes: Zeroizing<Vec<u8>> = if job.event.payload_omitted {
-        match fetch_push_detail(r, &push_id).await {
-            Ok(detail) => Zeroizing::new(
+    if state.handled.contains(&push_id) {
+        return Ok(StepOutcome::Continue);
+    }
+    if !job.handler_succeeded {
+        let raw_bytes: Zeroizing<Vec<u8>> = if job.event.payload_omitted {
+            match fetch_push_detail(r, &push_id).await {
+                Ok(detail) => Zeroizing::new(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(&detail.payload_base64)
+                        .map_err(|_| {
+                            anyhow::anyhow!("daemon returned invalid base64 push payload")
+                        })?,
+                ),
+                Err(err) if is_gone_push_error(&err) => {
+                    state.mark_handled(push_id.clone());
+                    eprintln!(
+                        "Warning: skipping push {push_id} because it was evicted, recalled, or removed before fetch."
+                    );
+                    return Ok(StepOutcome::Continue);
+                }
+                Err(err) => {
+                    let (exit, code) = outcome::classify(&err);
+                    if exit == 4 || exit == 2 {
+                        return Err(err);
+                    }
+                    schedule_retry_or_exhaust(
+                        job,
+                        format!("fetch failed ({code})"),
+                        opts,
+                        output,
+                        state,
+                    )?;
+                    return Ok(StepOutcome::Continue);
+                }
+            }
+        } else if let Some(b64) = job.event.payload_base64.as_deref() {
+            Zeroizing::new(
                 base64::engine::general_purpose::STANDARD
-                    .decode(&detail.payload_base64)
+                    .decode(b64)
                     .map_err(|_| anyhow::anyhow!("daemon returned invalid base64 push payload"))?,
-            ),
-            Err(err) if is_gone_push_error(&err) => {
-                eprintln!(
-                    "Warning: skipping push {push_id} because it was evicted or removed before fetch."
-                );
+            )
+        } else {
+            Zeroizing::new(Vec::new())
+        };
+
+        match invoke_handler_cancellable(
+            command,
+            account,
+            &job.event.item,
+            &raw_bytes,
+            opts.timeout,
+            opts.inherit_token_env,
+            Some(interrupted),
+        )
+        .await
+        {
+            HandlerOutcome::Interrupted => return Ok(StepOutcome::Interrupted),
+            HandlerOutcome::Failed(reason) => {
+                schedule_retry_or_exhaust(job, reason, opts, output, state)?;
                 return Ok(StepOutcome::Continue);
             }
-            Err(err) => {
-                let (exit, code) = outcome::classify(&err);
-                if exit == 4 || exit == 2 {
-                    return Err(err);
-                }
-                schedule_retry_or_exhaust(
-                    job,
-                    format!("fetch failed ({code})"),
-                    opts,
-                    output,
-                    state,
-                )?;
-                return Ok(StepOutcome::Continue);
+            HandlerOutcome::Success => {
+                job.handler_succeeded = true;
             }
         }
-    } else if let Some(b64) = job.event.payload_base64.as_deref() {
-        Zeroizing::new(
-            base64::engine::general_purpose::STANDARD
-                .decode(b64)
-                .map_err(|_| anyhow::anyhow!("daemon returned invalid base64 push payload"))?,
-        )
-    } else {
-        Zeroizing::new(Vec::new())
-    };
+    }
 
-    match invoke_handler_cancellable(
-        command,
-        account,
-        &job.event.item,
-        &raw_bytes,
-        opts.timeout,
-        opts.inherit_token_env,
-        Some(interrupted),
-    )
-    .await
-    {
-        HandlerOutcome::Interrupted => Ok(StepOutcome::Interrupted),
-        HandlerOutcome::Success => match ack_push(r, &push_id, UnsafePushAckOutcome::Handled).await
-        {
-            Ok(_) => {
-                if output.is_json() {
-                    println!(
-                        "{}",
-                        serde_json::to_string(&json!({
-                            "pushId": push_id,
-                            "status": "handled",
-                            "attempts": job.attempts + 1,
-                        }))?
-                    );
-                } else {
-                    eprintln!("Handled push {push_id} (attempt {})", job.attempts + 1);
-                }
-                Ok(StepOutcome::Continue)
-            }
-            Err(err) if is_gone_push_error(&err) => {
-                eprintln!(
-                    "Warning: push {push_id} was evicted or removed before acknowledgment completed."
+    match ack_push(r, &push_id, UnsafePushAckOutcome::Handled).await {
+        Ok(_) => {
+            state.mark_handled(push_id.clone());
+            if output.is_json() {
+                println!(
+                    "{}",
+                    serde_json::to_string(&json!({
+                        "pushId": push_id,
+                        "status": "handled",
+                        "attempts": job.attempts + 1,
+                    }))?
                 );
-                Ok(StepOutcome::Continue)
+            } else {
+                eprintln!("Handled push {push_id} (attempt {})", job.attempts + 1);
             }
-            Err(err) => {
-                let (exit, code) = outcome::classify(&err);
-                if exit == 4 || exit == 2 {
-                    return Err(err);
-                }
-                schedule_retry_or_exhaust(
-                    job,
-                    format!("ack failed ({code})"),
-                    opts,
-                    output,
-                    state,
-                )?;
-                Ok(StepOutcome::Continue)
+            Ok(StepOutcome::Continue)
+        }
+        Err(err) if is_gone_push_error(&err) => {
+            state.mark_handled(push_id.clone());
+            eprintln!(
+                "Warning: push {push_id} was evicted, recalled, or removed before acknowledgment completed."
+            );
+            Ok(StepOutcome::Continue)
+        }
+        Err(err) => {
+            let (exit, code) = outcome::classify(&err);
+            if exit == 4 || exit == 2 {
+                return Err(err);
             }
-        },
-        HandlerOutcome::Failed(reason) => {
-            schedule_retry_or_exhaust(job, reason, opts, output, state)?;
+            schedule_retry_or_exhaust(job, format!("ack failed ({code})"), opts, output, state)?;
             Ok(StepOutcome::Continue)
         }
     }
-}
-
-pub(crate) async fn invoke_handler(
-    command: &[String],
-    account: &str,
-    item: &UnsafePushItem,
-    raw_bytes: &[u8],
-    timeout: Duration,
-    inherit_token_env: bool,
-) -> HandlerOutcome {
-    invoke_handler_cancellable(
-        command,
-        account,
-        item,
-        raw_bytes,
-        timeout,
-        inherit_token_env,
-        None,
-    )
-    .await
-}
-
-pub(crate) async fn invoke_handler_cancellable(
-    command: &[String],
-    account: &str,
-    item: &UnsafePushItem,
-    raw_bytes: &[u8],
-    timeout: Duration,
-    inherit_token_env: bool,
-    interrupted: Option<&mut crate::ctrl_c::CtrlC>,
-) -> HandlerOutcome {
-    let mut cmd = tokio::process::Command::new(&command[0]);
-    cmd.args(&command[1..])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true);
-    if !inherit_token_env {
-        // Strip every AGENT_WECHAT_TOKEN* variable so no scoped or owner bearer
-        // token leaks to the external handler unless explicitly opted in.
-        for (key, _) in std::env::vars_os() {
-            if key
-                .to_str()
-                .is_some_and(|name| name.starts_with("AGENT_WECHAT_TOKEN"))
-            {
-                cmd.env_remove(key);
-            }
-        }
-    }
-    // Always clear optional WX_* metadata keys before setting only those present
-    // on this push so stale values from the parent shell never leak through.
-    cmd.env_remove("WX_COMMAND_ID")
-        .env_remove("WX_MESSAGE_TYPE")
-        .env_remove("WX_APP_MESSAGE_TYPE")
-        .env_remove("WX_MESSAGE_ID")
-        .env("WX_PUSH_ID", &item.id)
-        .env("WX_ACCOUNT_ID", account)
-        .env("WX_PUSH_SOURCE", item.source.as_str())
-        .env("WX_PUSH_STREAM", &item.stream);
-    if let Some(c) = item.command_id {
-        cmd.env("WX_COMMAND_ID", c.to_string());
-    }
-    if let Some(m) = item.message_type {
-        cmd.env("WX_MESSAGE_TYPE", m.to_string());
-    }
-    if let Some(a) = item.app_message_type {
-        cmd.env("WX_APP_MESSAGE_TYPE", a.to_string());
-    }
-    if let Some(mid) = &item.message_id {
-        cmd.env("WX_MESSAGE_ID", mid);
-    }
-    #[cfg(unix)]
-    cmd.process_group(0);
-
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => return HandlerOutcome::Failed(format!("spawn failed: {err}")),
-    };
-    let pid = child.id();
-    let pipe = child.stdin.take();
-
-    // Drive stdin write and child wait concurrently under one timeout (and Ctrl-C)
-    // so payloads larger than the OS pipe buffer never deadlock when a handler
-    // stalls without reading stdin.
-    let run_fut = async {
-        let write_fut = async move {
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.write_all(raw_bytes).await;
-                let _ = pipe.shutdown().await;
-            }
-        };
-        let wait_fut = child.wait();
-        let (_, status_res) = tokio::join!(write_fut, wait_fut);
-        status_res
-    };
-
-    let waited = match interrupted {
-        Some(ctrl_c) => {
-            tokio::select! {
-                biased;
-                _ = ctrl_c => None,
-                timed = tokio::time::timeout(timeout, run_fut) => Some(timed),
-            }
-        }
-        None => Some(tokio::time::timeout(timeout, run_fut).await),
-    };
-
-    match waited {
-        None => {
-            kill_child_group(&mut child, pid).await;
-            HandlerOutcome::Interrupted
-        }
-        Some(Ok(Ok(status))) if status.success() => HandlerOutcome::Success,
-        Some(Ok(Ok(status))) => match status.code() {
-            Some(code) => HandlerOutcome::Failed(format!("exit status {code}")),
-            None => HandlerOutcome::Failed("terminated by signal".to_owned()),
-        },
-        Some(Ok(Err(err))) => HandlerOutcome::Failed(format!("wait failed: {err}")),
-        Some(Err(_)) => {
-            kill_child_group(&mut child, pid).await;
-            HandlerOutcome::Failed(format!("timed out after {}s", timeout.as_secs()))
-        }
-    }
-}
-
-async fn kill_child_group(child: &mut tokio::process::Child, pid: Option<u32>) {
-    #[cfg(unix)]
-    if let Some(pid) = pid.and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 0) {
-        // SAFETY: `child` was spawned with `process_group(0)` so `-pid` targets
-        // only this child's own process group while it is still unwaited.
-        unsafe {
-            libc::kill(-pid, libc::SIGKILL);
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = pid;
-    let _ = child.kill().await;
-    let _ = child.wait().await;
 }

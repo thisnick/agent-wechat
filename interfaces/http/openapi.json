@@ -16484,12 +16484,18 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "retainedTruncated": {
+            "default": false,
+            "description": "True when `includeRetained=true` omitted additional pre-switch retained samples because the page limit or scan cap was reached.",
+            "type": "boolean"
           }
         },
         "required": [
           "items",
           "pendingCount",
-          "evictedCount"
+          "evictedCount",
+          "retainedTruncated"
         ],
         "type": "object"
       },

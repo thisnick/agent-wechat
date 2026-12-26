@@ -94,7 +94,7 @@ fn call_signaling_pushes_are_excluded_from_live_inbox_and_retained_listing() {
     )
     .unwrap();
 
-    // <sysmsg type="ilinkvoip"> system control
+    // <sysmsg type="ilinkvoip"> system control (real AddMsg protobuf)
     let voip_blocked = sync_projection::ProjectionBlocked {
         command_id: 5,
         message_type: Some(10002),
@@ -102,7 +102,7 @@ fn call_signaling_pushes_are_excluded_from_live_inbox_and_retained_listing() {
         operation_ids: vec![],
         system_kind: Some("ilinkvoip"),
         peer_kind: Some("ordinary"),
-        reason: "unsupported_system_control",
+        reason: "unsupported_sync_control",
     };
     core.skip_unsupported_command(
         "acct",
@@ -124,7 +124,7 @@ fn call_signaling_pushes_are_excluded_from_live_inbox_and_retained_listing() {
         operation_ids: vec![],
         system_kind: Some("unknown"),
         peer_kind: Some("ordinary"),
-        reason: "unsupported_system_control",
+        reason: "unsupported_sync_control",
     };
     core.skip_unsupported_command(
         "acct",
@@ -150,8 +150,110 @@ fn call_signaling_pushes_are_excluded_from_live_inbox_and_retained_listing() {
         .unwrap();
     assert!(
         list.items.is_empty(),
-        "call signaling must never appear in live or retained unsafe pushes"
+        "call signaling must never appear in live or retained unsafe pushes: {:?}",
+        list.items
     );
+}
+
+#[test]
+fn real_add_msg_voip_protobufs_are_excluded_and_non_call_sysmsg_is_captured() {
+    use crate::sync_projection::encrypted_roundtrip::add;
+
+    let (_dir, core) = test_core();
+    core.configure_allow_unsafe_protocol(true);
+
+    // Real AddMsg(10002) protobufs carrying multivoip, wxvoip, malformed ilinkvoip,
+    // and undecodable command-5 bytes must all be excluded from both live and retained reads.
+    let unlabelled = sync_projection::ProjectionBlocked {
+        command_id: 5,
+        message_type: Some(10002),
+        classification: "system_control",
+        operation_ids: vec![],
+        system_kind: None,
+        peer_kind: Some("ordinary"),
+        reason: "unsupported_sync_control",
+    };
+    for (idx, payload) in [
+        add(
+            10002,
+            "wxid_alice",
+            "synthetic_self",
+            b"<sysmsg type=\"multivoip\"><roomid>1</roomid></sysmsg>",
+            800_001,
+            1_700_000_001,
+        )
+        .payload,
+        add(
+            10002,
+            "wxid_alice",
+            "synthetic_self",
+            b"<sysmsg type=\"wxvoip\"><invite>1</invite></sysmsg>",
+            800_002,
+            1_700_000_002,
+        )
+        .payload,
+        add(
+            10002,
+            "wxid_alice",
+            "synthetic_self",
+            b"<sysmsg type=\"ilinkvoip\"><unclosed",
+            800_003,
+            1_700_000_003,
+        )
+        .payload,
+        vec![0xff, 0xfe, 0xfd, 0x00, 0x01],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        core.skip_unsupported_command(
+            "acct",
+            &SyncCommand { id: 5, payload },
+            &format!("projected:voip-pb:{idx}"),
+            "live",
+            &unlabelled,
+        )
+        .unwrap();
+    }
+
+    let list = core
+        .list_unsafe_pushes(
+            "acct",
+            &UnsafePushListQuery {
+                state: Some(UnsafePushState::All),
+                include_retained: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        list.items.is_empty(),
+        "real AddMsg VoIP protobufs must stay excluded from live and retained reads: {:?}",
+        list.items
+    );
+
+    // Positive control: a real AddMsg(10002) protobuf with a non-call sysmsg IS captured.
+    let non_call = add(
+        10002,
+        "wxid_alice",
+        "synthetic_self",
+        b"<sysmsg type=\"custom_notice\"><k>v</k></sysmsg>",
+        800_010,
+        1_700_000_010,
+    );
+    core.skip_unsupported_command(
+        "acct",
+        &non_call,
+        "projected:non-call-pb:0",
+        "live",
+        &unlabelled,
+    )
+    .unwrap();
+    let after = core
+        .list_unsafe_pushes("acct", &UnsafePushListQuery::default())
+        .unwrap();
+    assert_eq!(after.items.len(), 1);
+    assert_eq!(after.items[0].message_type, Some(10002));
 }
 
 #[test]
@@ -419,4 +521,199 @@ fn offline_trim_preview_respects_allow_unsafe_protocol_flag() {
         disabled_preview.total_rows_removed > enabled_preview.total_rows_removed,
         "allowUnsafeProtocol=true preview must preserve >32 same-form pending pushes while false trims them"
     );
+}
+
+#[test]
+fn handled_skip_reasons_never_enter_unsafe_pushes_or_retained_list() {
+    use crate::sync_projection::encrypted_roundtrip::{add, state};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::new(store.clone(), None).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
+
+    // 1. Pre-switch handled skips must stay out of includeRetained=true.
+    let notice_cmd = add(
+        49,
+        "wxid_alice",
+        "synthetic_self",
+        b"<msg><appmsg><type>74</type></appmsg></msg>",
+        710_001,
+        1_700_000_001,
+    );
+    let superseded = sync_projection::ProjectionBlocked {
+        command_id: 5,
+        message_type: Some(49),
+        classification: "message",
+        operation_ids: vec![],
+        system_kind: None,
+        peer_kind: None,
+        reason: "file_upload_notice_superseded",
+    };
+    core.skip_unsupported_command(
+        "one",
+        &notice_cmd,
+        "projected:pre-sup:0",
+        "live",
+        &superseded,
+    )
+    .unwrap();
+
+    // 2. Enable switch and verify BOTH superseded upload notice and redelivered saved message stay out.
+    core.configure_allow_unsafe_protocol(true);
+    core.skip_unsupported_command(
+        "one",
+        &notice_cmd,
+        "projected:live-sup:0",
+        "live",
+        &superseded,
+    )
+    .unwrap();
+
+    let text_cmd = add(
+        1,
+        "wxid_alice",
+        "synthetic_self",
+        b"PRIVATE_TEXT_NEVER_UNSAFE_PUSH",
+        710_002,
+        1_700_000_002,
+    );
+    core.apply_sync_command("one", &text_cmd, "projected:dup:0", "live")
+        .unwrap();
+    // Redelivery hits `message_already_in_profile`.
+    core.apply_sync_command("one", &text_cmd, "projected:dup:1", "live")
+        .unwrap();
+
+    let listed = core
+        .list_unsafe_pushes(
+            "one",
+            &UnsafePushListQuery {
+                state: Some(UnsafePushState::All),
+                include_retained: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        listed.items.is_empty(),
+        "handled skip reasons must never appear in unsafe pushes: {:?}",
+        listed.items
+    );
+}
+
+#[test]
+fn recalled_unsupported_card_push_is_scrubbed_refused_and_never_streamed() {
+    use crate::sync_projection::encrypted_roundtrip::{add, state};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&tmp.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::new(store.clone(), None).unwrap();
+    core.test_managed_profile("one", &state()).unwrap();
+    core.configure_allow_unsafe_protocol(true);
+
+    let card_xml =
+        "<msg><appmsg><title></title><type>9999</type><secret>RECALLED_CARD_SECRET</secret></appmsg></msg>";
+    let card_cmd = add(
+        49,
+        "wxid_alice",
+        "synthetic_self",
+        card_xml.as_bytes(),
+        720_001,
+        1_700_000_001,
+    );
+    core.apply_sync_command("one", &card_cmd, "projected:card:0", "live")
+        .unwrap();
+
+    let list_before = core
+        .list_unsafe_pushes("one", &UnsafePushListQuery::default())
+        .unwrap();
+    assert_eq!(list_before.items.len(), 1);
+    let push_id = list_before.items[0].id.clone();
+    let seq = list_before.items[0].seq;
+    assert!(core.unsafe_push_stream_event("one", seq).unwrap().is_some());
+
+    // Incoming recall arrives for server ID 720001.
+    let revoke_xml = "<sysmsg type=\"revokemsg\"><revokemsg>\
+        <session>wxid_alice</session><msgid>1</msgid><newmsgid>720001</newmsgid>\
+        <replacemsg><![CDATA[\"Alice\" recalled a message]]></replacemsg>\
+        </revokemsg></sysmsg>";
+    let revoke_cmd = add(
+        10002,
+        "wxid_alice",
+        "synthetic_self",
+        revoke_xml.as_bytes(),
+        720_002,
+        1_700_000_005,
+    );
+    core.apply_sync_command("one", &revoke_cmd, "projected:recall:0", "live")
+        .unwrap();
+
+    // Pending count is immediately 0, SSE will not stream it, raw bytes are scrubbed,
+    // and GET returns MESSAGE_RECALLED.
+    assert_eq!(core.unsafe_push_pending_count("one").unwrap(), 0);
+    assert!(core.unsafe_push_stream_event("one", seq).unwrap().is_none());
+    assert!(core.store.get_unsafe_push("one", seq).unwrap().is_none());
+    let err = core.get_unsafe_push("one", &push_id).unwrap_err();
+    assert!(
+        codes::MESSAGE_RECALLED.is_in(&err),
+        "expected MESSAGE_RECALLED, got {err:?}"
+    );
+}
+
+#[test]
+fn include_retained_sets_retained_truncated_when_page_limit_omits_retained_samples() {
+    let (_dir, core) = test_core();
+    let blocked = sync_projection::ProjectionBlocked {
+        command_id: 777,
+        message_type: None,
+        classification: "unknown_native_command",
+        operation_ids: vec![],
+        system_kind: None,
+        peer_kind: None,
+        reason: "unsupported_sync_control",
+    };
+    for i in 0..3u64 {
+        core.skip_unsupported_command(
+            "acct",
+            &SyncCommand {
+                id: 777,
+                payload: format!("pre-{i}").into_bytes(),
+            },
+            &format!("projected:ret:{i}"),
+            "live",
+            &blocked,
+        )
+        .unwrap();
+    }
+    core.configure_allow_unsafe_protocol(true);
+
+    // Limit 2 leaves 1 retained sample omitted -> retained_truncated == true.
+    let page = core
+        .list_unsafe_pushes(
+            "acct",
+            &UnsafePushListQuery {
+                limit: Some(2),
+                include_retained: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(page.items.len(), 2);
+    assert!(page.retained_truncated);
+
+    // Limit 5 fits all 3 retained samples -> retained_truncated == false.
+    let full = core
+        .list_unsafe_pushes(
+            "acct",
+            &UnsafePushListQuery {
+                limit: Some(5),
+                include_retained: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(full.items.len(), 3);
+    assert!(!full.retained_truncated);
 }

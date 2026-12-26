@@ -294,3 +294,95 @@ async fn sse_replay_emits_caught_up_handles_multi_chunk_ack_and_missing_raw_is_4
     assert_eq!(st, 404);
     assert_eq!(err["error"]["code"], "message_not_found");
 }
+
+#[tokio::test]
+async fn expired_unsafe_push_returns_410_and_unissued_returns_404() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&dir.path().join("data")).unwrap());
+    store.create_account("acct").unwrap();
+    let core = Core::new(store, None).unwrap();
+    core.configure_allow_unsafe_protocol(true);
+    let app = router(Arc::clone(&core), "owner-secret");
+    let read_token = issue_token(&app, "read-exp", &["unsafe-read"]).await;
+
+    let vault =
+        wechat_store::vault::Vault::open(&core.store.root.join("storage-key"), false).unwrap();
+    for i in 0..515u64 {
+        let digest = format!("{i:064x}");
+        let payload = format!("evict-{i}");
+        core.store
+            .enqueue_unsafe_push(
+                "acct",
+                &digest,
+                |seq, id| wechat_store::UnsafePushStoredMeta {
+                    id,
+                    seq,
+                    source: "sync_control".into(),
+                    stream: "message".into(),
+                    command_id: Some(777),
+                    message_type: None,
+                    app_message_type: None,
+                    classification: Some("unknown_native_command".into()),
+                    reason: Some("unsupported_sync_control".into()),
+                    system_kind: None,
+                    peer_kind: None,
+                    operation_ids: vec![],
+                    message_id: None,
+                    received_at: 1_800_000_000,
+                    payload_bytes: payload.len(),
+                    acknowledged_at: None,
+                    outcome: None,
+                },
+                |raw_key| vault.seal("acct", raw_key, payload.as_bytes()),
+            )
+            .unwrap();
+    }
+    let mut after = 0i64;
+    loop {
+        let step = core
+            .store
+            .retention_step("acct", 1_800_000_000, after)
+            .unwrap();
+        if !step.more {
+            break;
+        }
+        after = step.runtime_after;
+    }
+
+    // Seq 1 was issued and evicted -> 410 unsafe_push_expired with Cache-Control: no-store.
+    let (st, cc, body) = send_req(
+        &app,
+        "GET",
+        "/v1/accounts/acct/unsafe/pushes/push_00000000000000000001",
+        &read_token,
+        None,
+    )
+    .await;
+    assert_eq!(st, 410);
+    assert_eq!(cc.as_deref(), Some("no-store"));
+    assert_eq!(body["error"]["code"], "unsafe_push_expired");
+
+    let (st, cc, body) = send_req(
+        &app,
+        "POST",
+        "/v1/accounts/acct/unsafe/pushes/push_00000000000000000001/ack",
+        &read_token,
+        Some(r#"{"outcome":"handled"}"#),
+    )
+    .await;
+    assert_eq!(st, 410);
+    assert_eq!(cc.as_deref(), Some("no-store"));
+    assert_eq!(body["error"]["code"], "unsafe_push_expired");
+
+    // Unissued seq 9999 -> 404 unsafe_push_not_found.
+    let (st, _, body) = send_req(
+        &app,
+        "GET",
+        "/v1/accounts/acct/unsafe/pushes/push_00000000000000009999",
+        &read_token,
+        None,
+    )
+    .await;
+    assert_eq!(st, 404);
+    assert_eq!(body["error"]["code"], "unsafe_push_not_found");
+}

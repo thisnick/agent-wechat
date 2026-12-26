@@ -39,15 +39,11 @@ impl Core {
         account: &str,
         items: &mut Vec<UnsafePushItem>,
         max_retained: usize,
-    ) -> Result<()> {
-        if max_retained == 0 {
-            return Ok(());
-        }
+    ) -> Result<bool> {
         let mut added = 0usize;
-        for (receipt, label_bytes) in self.store.list_retained_skipped_controls(account, 512)? {
-            if added >= max_retained {
-                return Ok(());
-            }
+        let sync_rows = self.store.list_retained_skipped_controls(account, 513)?;
+        let sync_scan_capped = sync_rows.len() > 512;
+        for (receipt, label_bytes) in sync_rows.into_iter().take(512) {
             let sync_digest = dedup_digest("sync", &receipt);
             let moments_digest = dedup_digest("moments", &receipt);
             if self.store.has_unsafe_push_dedup(account, &sync_digest)?
@@ -57,6 +53,13 @@ impl Core {
             }
             let label: SkippedControlMeta =
                 serde_json::from_slice(&label_bytes).unwrap_or_default();
+            if !label
+                .reason
+                .as_deref()
+                .is_some_and(|r| crate::sync_projection::SKIPPED_BLOCKERS.contains(&r))
+            {
+                continue;
+            }
             if is_call_signaling_metadata(label.message_type, label.system_kind.as_deref()) {
                 continue;
             }
@@ -71,6 +74,9 @@ impl Core {
             if is_call_signaling_raw_bytes(label.command_id, &raw) {
                 continue;
             }
+            if added >= max_retained {
+                return Ok(true);
+            }
             items.push(retained_sync_item(
                 retained_sync_id(&receipt),
                 &receipt,
@@ -80,10 +86,9 @@ impl Core {
             added += 1;
         }
 
-        for (hash, sealed) in self.store.list_retained_favorite_skips(account, 512)? {
-            if added >= max_retained {
-                return Ok(());
-            }
+        let fav_rows = self.store.list_retained_favorite_skips(account, 513)?;
+        let fav_scan_capped = fav_rows.len() > 512;
+        for (hash, sealed) in fav_rows.into_iter().take(512) {
             let fav_digest = dedup_digest("favorite", &hash);
             if self.store.has_unsafe_push_dedup(account, &fav_digest)? {
                 continue;
@@ -98,10 +103,13 @@ impl Core {
             else {
                 continue;
             };
+            if added >= max_retained {
+                return Ok(true);
+            }
             items.push(retained_fav_item(&hash, selector, &command));
             added += 1;
         }
-        Ok(())
+        Ok(sync_scan_capped || fav_scan_capped)
     }
 
     pub(super) fn get_retained_sync_push(
@@ -115,6 +123,13 @@ impl Core {
             }
             let label: SkippedControlMeta =
                 serde_json::from_slice(&label_bytes).unwrap_or_default();
+            if !label
+                .reason
+                .as_deref()
+                .is_some_and(|r| crate::sync_projection::SKIPPED_BLOCKERS.contains(&r))
+            {
+                bail!(codes::UNSAFE_PUSH_NOT_FOUND);
+            }
             if is_call_signaling_metadata(label.message_type, label.system_kind.as_deref()) {
                 bail!(codes::UNSAFE_PUSH_NOT_FOUND);
             }

@@ -551,6 +551,68 @@ impl Store {
         })
     }
 
+    /// Read one live unsafe push's metadata (without raw bytes) by sequence.
+    pub fn get_unsafe_push_meta(
+        &self,
+        account: &str,
+        seq: u64,
+    ) -> Result<Option<UnsafePushStoredMeta>> {
+        let meta_key = unsafe_push_seq_key(META_PREFIX, seq);
+        self.control(account, |db| {
+            let Some(meta_bytes) = db
+                .query_row("SELECT value FROM runtime WHERE key=?1", [&meta_key], |r| {
+                    r.get::<_, Vec<u8>>(0)
+                })
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(serde_json::from_slice(&meta_bytes)?))
+        })
+    }
+
+    /// Scrub raw payload bytes and remove pending index for a recalled push,
+    /// retaining only the non-sensitive handled metadata tombstone.
+    pub fn scrub_unsafe_push_raw(&self, account: &str, seq: u64, now: i64) -> Result<bool> {
+        let seq_str = format!("{seq:020}");
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let scrubbed = scrub_unsafe_push_tx(&tx, &seq_str, now)?;
+            tx.commit()?;
+            Ok(scrubbed)
+        })
+    }
+
+    /// O(1) scrub of a live unsafe push's raw bytes and pending index by its dedup digest
+    /// (for example when the underlying saved message is recalled).
+    pub fn scrub_unsafe_push_by_dedup(
+        &self,
+        account: &str,
+        dedup_digest: &str,
+        now: i64,
+    ) -> Result<bool> {
+        let dedup_key = format!("{DEDUP_PREFIX}{dedup_digest}");
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let Some(seq_bytes) = tx
+                .query_row(
+                    "SELECT value FROM runtime WHERE key=?1",
+                    [&dedup_key],
+                    |r| r.get::<_, Vec<u8>>(0),
+                )
+                .optional()?
+            else {
+                return Ok(false);
+            };
+            let Ok(seq_str) = std::str::from_utf8(&seq_bytes) else {
+                return Ok(false);
+            };
+            let scrubbed = scrub_unsafe_push_tx(&tx, seq_str, now)?;
+            tx.commit()?;
+            Ok(scrubbed)
+        })
+    }
+
     /// Read one live unsafe push's metadata and vault-sealed raw bytes by sequence.
     pub fn get_unsafe_push(
         &self,
@@ -650,7 +712,7 @@ impl Store {
         account: &str,
         limit: usize,
     ) -> Result<Vec<(String, Vec<u8>)>> {
-        let limit = limit.clamp(1, 512) as i64;
+        let limit = limit.clamp(1, 513) as i64;
         self.control(account, |db| {
             let mut q = db.prepare(
                 "SELECT key, value FROM runtime \
@@ -677,7 +739,7 @@ impl Store {
         account: &str,
         limit: usize,
     ) -> Result<Vec<(String, Vec<u8>)>> {
-        let limit = limit.clamp(1, 512) as i64;
+        let limit = limit.clamp(1, 513) as i64;
         self.control(account, |db| {
             let mut q = db.prepare(
                 "SELECT key, value FROM runtime \
@@ -697,6 +759,34 @@ impl Store {
             Ok(out)
         })
     }
+}
+
+fn scrub_unsafe_push_tx(tx: &Transaction, seq_str: &str, now: i64) -> Result<bool> {
+    let meta_key = format!("{META_PREFIX}{seq_str}");
+    let pending_key = format!("{PENDING_PREFIX}{seq_str}");
+    let raw_key = format!("{RAW_PREFIX}{seq_str}");
+    let pending_del = tx.execute("DELETE FROM runtime WHERE key=?1", [&pending_key])?;
+    let raw_del = tx.execute("DELETE FROM runtime WHERE key=?1", [&raw_key])?;
+    if let Some(meta_bytes) = tx
+        .query_row("SELECT value FROM runtime WHERE key=?1", [&meta_key], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })
+        .optional()?
+    {
+        if let Ok(mut meta) = serde_json::from_slice::<UnsafePushStoredMeta>(&meta_bytes) {
+            if meta.acknowledged_at.is_none() {
+                meta.acknowledged_at = Some(now);
+                meta.outcome = Some("ignored".to_owned());
+                let updated = serde_json::to_vec(&meta)?;
+                tx.execute(
+                    "INSERT INTO runtime(key,value) VALUES(?1,?2) \
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![&meta_key, &updated],
+                )?;
+            }
+        }
+    }
+    Ok(pending_del > 0 || raw_del > 0)
 }
 
 #[cfg(test)]

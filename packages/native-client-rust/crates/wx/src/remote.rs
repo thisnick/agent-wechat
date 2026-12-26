@@ -209,14 +209,16 @@ impl Remote {
         path: &str,
         body: Option<&Value>,
         key: Option<&str>,
-        timeout: Duration,
+        timeout: Option<Duration>,
         revision: Option<&str>,
     ) -> Result<reqwest::RequestBuilder> {
         let mut request = self
             .http
             .request(method, self.base.join(path)?)
-            .bearer_auth(self.bearer_token())
-            .timeout(timeout);
+            .bearer_auth(self.bearer_token());
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -227,6 +229,38 @@ impl Remote {
             request = request.header("if-match", format!("\"{revision}\""));
         }
         Ok(request)
+    }
+    /// Open a long-lived streaming response (such as SSE) with a handshake timeout
+    /// on the initial HTTP response headers and no total body deadline.
+    pub(crate) async fn response_stream(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        connect_timeout: Duration,
+    ) -> Result<reqwest::Response> {
+        let request = self.build_request(method, path, None, None, None, None)?;
+        let response = tokio::time::timeout(connect_timeout, request.send())
+            .await
+            .map_err(|_| anyhow::anyhow!("timed out connecting to stream endpoint"))??;
+        if !response.status().is_success() {
+            let code = response.status();
+            if code == reqwest::StatusCode::UNAUTHORIZED {
+                if let Some(target) = &self.target {
+                    let (diagnosed, _) = connection::diagnose(
+                        target,
+                        connection::ConnectionFailure::Unauthorized,
+                        connection::ClassificationOptions {
+                            is_status_command: self.is_status_command,
+                        },
+                    )
+                    .await;
+                    return Err(diagnosed);
+                }
+            }
+            let error: Value = response.json().await.unwrap_or(Value::Null);
+            return Err(outcome::daemon_failure(code, &error));
+        }
+        Ok(response)
     }
     pub(crate) async fn response_with_revision(
         &self,
@@ -242,8 +276,14 @@ impl Remote {
         let started = std::time::Instant::now();
         let mut retried_after_start = false;
         let response = loop {
-            let request =
-                self.build_request(method.clone(), path, body.as_ref(), key, timeout, revision)?;
+            let request = self.build_request(
+                method.clone(),
+                path,
+                body.as_ref(),
+                key,
+                Some(timeout),
+                revision,
+            )?;
             match request.send().await {
                 Ok(response) => {
                     if let Some(auto) = &self.auto_start {

@@ -3686,6 +3686,7 @@ response UnsafePushListResponse.items[].stream | string, required | Logical sync
 response UnsafePushListResponse.items[].systemKind | string, nullable | Non-sensitive system-message discriminator when known.
 response UnsafePushListResponse.nextCursor | string, nullable | Decimal sequence cursor for the next page of live inbox items, when more may follow.
 response UnsafePushListResponse.pendingCount | integer, required, min 0, format uint64 | Current count of unacknowledged live inbox pushes.
+response UnsafePushListResponse.retainedTruncated | boolean, required | True when `includeRetained=true` omitted additional pre-switch retained samples because the page limit or scan cap was reached.
 response UnsafePushStreamEvent | object | One `event: push` frame emitted on `GET /v1/accounts/{a}/unsafe/pushes/stream`.
 response UnsafePushStreamEvent.acknowledgedAt | string, nullable | RFC 3339 timestamp when explicitly acknowledged.
 response UnsafePushStreamEvent.appMessageType | integer, nullable, min 0, format uint64 | Type-49 app message subtype when applicable.

@@ -17,7 +17,9 @@ use zeroize::Zeroizing;
 mod runner;
 #[cfg(test)]
 use runner::acquire_listener_lock;
-pub(crate) use runner::{invoke_handler, run_listen, HandlerOutcome, ListenOptions};
+pub(crate) use runner::{
+    invoke_handler_cancellable, run_listen, HandlerOutcome, ListenOptions, DEFAULT_SSE_IDLE_TIMEOUT,
+};
 
 /// Maximum SSE frame buffer size (2 MiB, covering 512 KiB base64 payload + framing).
 pub(super) const MAX_SSE_FRAME_BYTES: usize = 2 * 1024 * 1024;
@@ -225,6 +227,7 @@ pub(crate) async fn run_pushes(
                 once,
                 lock_dir: None,
                 retry_base: Duration::from_secs(2),
+                idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
             };
             run_listen(r, &command, opts, output).await?;
             Ok(None)
@@ -298,6 +301,11 @@ async fn run_pushes_list(
     if let Some(next) = parsed.next_cursor {
         println!("Next Cursor: {next}");
     }
+    if parsed.retained_truncated {
+        println!(
+            "Note: additional pre-switch retained samples were omitted (increase --limit up to 512)."
+        );
+    }
     Ok(None)
 }
 
@@ -310,6 +318,11 @@ async fn run_pushes_replay(
     output: Output,
 ) -> Result<Option<Value>> {
     validate_runner_args(timeout, 0, command)?;
+    let mut interrupted = crate::ctrl_c::CtrlC::register()?;
+    if interrupted.check()? {
+        set_exit(130);
+        return Ok(None);
+    }
     let account = r.account()?.to_owned();
     let detail = fetch_push_detail(r, push_id).await?;
     let raw = Zeroizing::new(
@@ -317,13 +330,14 @@ async fn run_pushes_replay(
             .decode(&detail.payload_base64)
             .map_err(|_| anyhow::anyhow!("daemon returned invalid base64 push payload"))?,
     );
-    let run = invoke_handler(
+    let run = invoke_handler_cancellable(
         command,
         &account,
         &detail.item,
         &raw,
         Duration::from_secs(timeout),
         inherit_token_env,
+        Some(&mut interrupted),
     )
     .await;
     match run {

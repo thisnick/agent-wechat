@@ -32,6 +32,47 @@ pub(crate) struct AccountTrimEntry {
     pub(crate) report: AccountTrimReport,
 }
 
+/// Resolve another discovered folder's own server config so `doctor --all [--fix]`
+/// respects its `allowUnsafeProtocol` and `storageKeyFile` settings, and refuses
+/// offline trimming if its config file exists (or is named by a service) but fails
+/// to parse.
+pub(super) fn resolve_other_folder_config(
+    item: &DiscoveredDaemon,
+    item_dir: &Path,
+    env: &config::Environment,
+    cwd: &Path,
+) -> (ServerConfig, Option<String>) {
+    let fallback = |present: bool| {
+        ServerConfig::fallback(
+            item.server_config
+                .clone()
+                .unwrap_or_else(|| item_dir.join("server.toml")),
+            present,
+            item_dir.to_path_buf(),
+            item.token_file
+                .clone()
+                .unwrap_or_else(|| item_dir.join("api-token")),
+            false,
+            item.listen
+                .unwrap_or_else(|| "127.0.0.1:6174".parse().unwrap()),
+        )
+    };
+    let Some(cfg_path) = item.server_config.as_ref() else {
+        return (fallback(false), None);
+    };
+    let other_overrides = config::Overrides {
+        server_config: Some(cfg_path.clone()),
+        data_dir: Some(item_dir.to_path_buf()),
+        token_file: item.token_file.clone(),
+        listen: item.listen,
+        ..Default::default()
+    };
+    match config::resolve_with_source(&other_overrides, env, cwd) {
+        Ok((cfg, _)) => (cfg, None),
+        Err(err) => (fallback(cfg_path.exists()), Some(err.to_string())),
+    }
+}
+
 /// Run either read-only store trim preview (plain `wx daemon doctor`) or
 /// offline store trimming (`wx daemon doctor --fix`) for one data folder.
 #[allow(clippy::too_many_arguments)]

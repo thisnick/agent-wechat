@@ -98,6 +98,51 @@ pub(crate) fn is_call_signaling_metadata(
     system_kind.is_some_and(is_call_signaling_name)
 }
 
+/// Inspect an `AddMsg` (command 5) protobuf directly without requiring an
+/// account username identity check. Returns `true` (fail-closed) if the
+/// payload cannot be decoded as an AddMsg, has message type 50, or carries
+/// call/VoIP signaling XML in field 5 (`content`) or field 10 (`msgsource`).
+fn is_call_signaling_add_msg_payload(raw: &[u8]) -> bool {
+    use wechat_protocol::protobuf as p;
+
+    let Ok(fields) = p::decode(raw) else {
+        return true;
+    };
+    let Ok(raw_type) = p::scalar(&fields, 4) else {
+        return true;
+    };
+    if raw_type as u32 as i32 == crate::call_records::CALL_RECORD_TYPE {
+        return true;
+    }
+    match p::optional_data(&fields, 5) {
+        Ok(Some(content_pb)) => {
+            let Ok(nested) = p::decode(content_pb) else {
+                return true;
+            };
+            let Ok(content_opt) = p::optional_data(&nested, 1) else {
+                return true;
+            };
+            if let Some(content_bytes) = content_opt {
+                if is_call_signaling_xml(&String::from_utf8_lossy(content_bytes)) {
+                    return true;
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(_) => return true,
+    }
+    match p::optional_data(&fields, 10) {
+        Ok(Some(source_bytes)) => {
+            if is_call_signaling_xml(&String::from_utf8_lossy(source_bytes)) {
+                return true;
+            }
+        }
+        Ok(None) => {}
+        Err(_) => return true,
+    }
+    false
+}
+
 pub(super) fn is_call_signaling_sync_command(
     command: &SyncCommand,
     message_type: Option<i64>,
@@ -106,17 +151,8 @@ pub(super) fn is_call_signaling_sync_command(
     if is_call_signaling_metadata(message_type, system_kind) {
         return true;
     }
-    if command.id == ADD_MSG_COMMAND_ID {
-        if let Ok(msg) = wechat_protocol::wire::decode_add_message(&command.payload, "") {
-            if msg.message_type == crate::call_records::CALL_RECORD_TYPE {
-                return true;
-            }
-            if let Ok(text) = std::str::from_utf8(&msg.content) {
-                if is_call_signaling_xml(text) {
-                    return true;
-                }
-            }
-        }
+    if command.id == ADD_MSG_COMMAND_ID && is_call_signaling_add_msg_payload(&command.payload) {
+        return true;
     }
     if let Ok(text) = std::str::from_utf8(&command.payload) {
         if is_call_signaling_xml(text) {
@@ -127,17 +163,8 @@ pub(super) fn is_call_signaling_sync_command(
 }
 
 pub(super) fn is_call_signaling_raw_bytes(command_id: Option<i64>, raw: &[u8]) -> bool {
-    if command_id == Some(i64::from(ADD_MSG_COMMAND_ID)) {
-        if let Ok(msg) = wechat_protocol::wire::decode_add_message(raw, "") {
-            if msg.message_type == crate::call_records::CALL_RECORD_TYPE {
-                return true;
-            }
-            if let Ok(text) = std::str::from_utf8(&msg.content) {
-                if is_call_signaling_xml(text) {
-                    return true;
-                }
-            }
-        }
+    if command_id == Some(i64::from(ADD_MSG_COMMAND_ID)) && is_call_signaling_add_msg_payload(raw) {
+        return true;
     }
     std::str::from_utf8(raw).is_ok_and(is_call_signaling_xml)
 }

@@ -234,6 +234,9 @@ pub struct UnsafePushListResponse {
     pub pending_count: u64,
     /// Cumulative count of unacknowledged pushes evicted by the 512-entry or 30-day retention limits.
     pub evicted_count: u64,
+    /// True when `includeRetained=true` omitted additional pre-switch retained samples because the page limit or scan cap was reached.
+    #[serde(default)]
+    pub retained_truncated: bool,
 }
 
 /// Full decrypted push returned by `GET /v1/accounts/{a}/unsafe/pushes/{id}`.

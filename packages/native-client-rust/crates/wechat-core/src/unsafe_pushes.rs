@@ -186,7 +186,9 @@ impl Core {
         command: &SyncCommand,
         blocked: &sync_projection::ProjectionBlocked,
     ) -> Result<()> {
-        if !self.allows_unsafe_protocol() {
+        if !self.allows_unsafe_protocol()
+            || !sync_projection::SKIPPED_BLOCKERS.contains(&blocked.reason)
+        {
             return Ok(());
         }
         let msg_type = blocked.message_type.map(i64::from);
@@ -340,21 +342,48 @@ impl Core {
         body: &[u8],
         own_username: &str,
     ) -> Result<()> {
+        self.maybe_enqueue_unsafe_unsupported_saved_message(
+            account,
+            message_id,
+            source,
+            message.outgoing,
+            message.message_type,
+            body,
+            own_username,
+        )
+    }
+
+    /// Shared check for direct sync and post-BigXml-expansion incoming type-49 cards.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn maybe_enqueue_unsafe_unsupported_saved_message(
+        &self,
+        account: &str,
+        message_id: &str,
+        source: &wechat_profile::SourceMessageId,
+        outgoing: bool,
+        message_type: i32,
+        body: &[u8],
+        own_username: &str,
+    ) -> Result<()> {
         if !self.allows_unsafe_protocol()
-            || message.outgoing
-            || i64::from(message.message_type) != crate::app_subtypes::MESSAGE_TYPE
+            || outgoing
+            || i64::from(message_type) != crate::app_subtypes::MESSAGE_TYPE
         {
             return Ok(());
         }
-        if let Ok(text) = std::str::from_utf8(body) {
-            if is_call_signaling_xml(text) {
-                return Ok(());
-            }
+        if is_call_signaling_xml(&String::from_utf8_lossy(body)) {
+            return Ok(());
         }
         let reader = match self.profile_reader(account) {
             Ok(reader) => reader,
             Err(_) => return Ok(()),
         };
+        if self
+            .ensure_message_not_recalled_with_reader(account, message_id, &reader)
+            .is_err()
+        {
+            return Ok(());
+        }
         let stored = match reader.message(source, Some(own_username)) {
             Ok(msg) => msg,
             Err(_) => return Ok(()),
@@ -406,7 +435,7 @@ impl Core {
                 source: UnsafePushSource::UnsupportedMessage.as_str().to_owned(),
                 stream: "saved_message".to_owned(),
                 command_id: Some(i64::from(ADD_MSG_COMMAND_ID)),
-                message_type: Some(i64::from(message.message_type)),
+                message_type: Some(i64::from(message_type)),
                 app_message_type: app_subtype,
                 classification: Some("unsupported_app_message".to_owned()),
                 reason: Some("unparsed_saved_app_message".to_owned()),
@@ -425,6 +454,32 @@ impl Core {
             self.unsafe_push_hub.notify(account, meta.seq);
         }
         Ok(())
+    }
+
+    /// Scrub raw payload bytes and pending status for any `unsupported_message`
+    /// push tied to `message_id` when that message is recalled.
+    pub(crate) fn scrub_recalled_unsafe_push_for_message(
+        &self,
+        account: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        let digest = dedup_digest("saved_message", message_id);
+        let now = chrono::Utc::now().timestamp();
+        let _ = self
+            .store
+            .scrub_unsafe_push_by_dedup(account, &digest, now)?;
+        Ok(())
+    }
+
+    fn is_push_message_recalled(&self, account: &str, meta: &UnsafePushStoredMeta) -> Result<bool> {
+        let Some(message_id) = meta.message_id.as_deref() else {
+            return Ok(false);
+        };
+        match self.ensure_message_not_recalled(account, message_id) {
+            Ok(()) => Ok(false),
+            Err(err) if codes::MESSAGE_RECALLED.is_in(&err) => Ok(true),
+            Err(_) => Ok(false),
+        }
     }
 
     /// Subscribe to live unsafe push notifications for `account`.
@@ -491,9 +546,11 @@ impl Core {
             })
             .flatten();
         let mut items: Vec<UnsafePushItem> = page.items.iter().map(stored_meta_to_item).collect();
+        let mut retained_truncated = false;
         if query.include_retained.unwrap_or(false) && after_seq.is_none() {
             let retained_budget = limit.saturating_sub(items.len());
-            self.append_retained_pushes(account, &mut items, retained_budget)?;
+            retained_truncated =
+                self.append_retained_pushes(account, &mut items, retained_budget)?;
         }
         let (pending_count, evicted_count) = self.store.unsafe_push_counts(account)?;
         Ok(UnsafePushListResponse {
@@ -501,6 +558,7 @@ impl Core {
             next_cursor,
             pending_count,
             evicted_count,
+            retained_truncated,
         })
     }
 
@@ -509,6 +567,13 @@ impl Core {
         self.require_unsafe_protocol_enabled()?;
         self.store.account(account)?;
         if let Some(seq) = parse_unsafe_push_id(id) {
+            if let Some(meta) = self.store.get_unsafe_push_meta(account, seq)? {
+                if self.is_push_message_recalled(account, &meta)? {
+                    let now = chrono::Utc::now().timestamp();
+                    let _ = self.store.scrub_unsafe_push_raw(account, seq, now);
+                    bail!(codes::MESSAGE_RECALLED);
+                }
+            }
             let Some((meta, raw_key, sealed_raw)) = self.store.get_unsafe_push(account, seq)?
             else {
                 if self.store.unsafe_push_seq_was_issued(account, seq)? {
@@ -544,6 +609,11 @@ impl Core {
             return Ok(None);
         };
         if meta.acknowledged_at.is_some() {
+            return Ok(None);
+        }
+        if self.is_push_message_recalled(account, &meta)? {
+            let now = chrono::Utc::now().timestamp();
+            let _ = self.store.scrub_unsafe_push_raw(account, seq, now);
             return Ok(None);
         }
         let item = stored_meta_to_item(&meta);

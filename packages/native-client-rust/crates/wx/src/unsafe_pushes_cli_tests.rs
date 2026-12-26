@@ -126,6 +126,7 @@ async fn listen_pipes_stdin_strips_token_env_isolates_poison_push_and_acks_only_
         once: true,
         lock_dir: Some(dir.path().join("locks")),
         retry_base: Duration::from_millis(20),
+        idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
     };
     run_listen(
         &remote,
@@ -190,13 +191,14 @@ async fn handler_timeout_terminates_process_and_reports_failure() {
     // Payload exceeds OS pipe buffer (256 KiB) while child never drains stdin:
     // timeout must still fire and kill the child process group without deadlocking.
     let large_payload = vec![b'A'; 256 * 1024];
-    let outcome = invoke_handler(
+    let outcome = invoke_handler_cancellable(
         &["sleep".into(), "30".into()],
         "acct",
         &item,
         &large_payload,
         Duration::from_millis(200),
         false,
+        None,
     )
     .await;
     match outcome {
@@ -296,6 +298,7 @@ async fn listen_works_with_real_router_and_least_privilege_unsafe_read_token() {
         once: true,
         lock_dir: Some(dir.path().join("locks")),
         retry_base: Duration::from_millis(20),
+        idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
     };
     run_listen(
         &remote,
@@ -312,4 +315,257 @@ async fn listen_works_with_real_router_and_least_privilege_unsafe_read_token() {
         "push_00000000000000000001|PURE_UNSAFE_READ_PAYLOAD"
     );
     assert_eq!(core.unsafe_push_pending_count("acct").unwrap(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn listen_once_fails_when_stream_ends_before_caught_up_and_retries_until_caught_up() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("ok.sh");
+    std::fs::write(&script, "#!/bin/sh\ncat >/dev/null\nexit 0\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Case 1: Stream ALWAYS closes right after `hello` without `caught_up` -> must fail non-zero.
+    let app_incomplete = Router::new().route(
+        "/v1/accounts/acct/unsafe/pushes/stream",
+        get(|| async {
+            let sse =
+                "event: hello\ndata: {\"listeners\":1,\"pendingCount\":2,\"evictedCount\":0}\n\n";
+            (
+                StatusCode::OK,
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                Body::from(sse),
+            )
+                .into_response()
+        }),
+    );
+    let (base1, handle1) = spawn_mock_daemon(app_incomplete).await;
+    let remote1 = Remote::from_parts(
+        Remote::build_http(None).unwrap(),
+        reqwest::Url::parse(&format!("{base1}/")).unwrap(),
+        "read-token",
+        Some("acct".into()),
+    );
+    let err = run_listen(
+        &remote1,
+        &[script.to_string_lossy().into_owned()],
+        ListenOptions {
+            timeout: Duration::from_secs(5),
+            max_retries: 0,
+            inherit_token_env: false,
+            allow_concurrent: false,
+            once: true,
+            lock_dir: Some(dir.path().join("locks1")),
+            retry_base: Duration::from_millis(15),
+            idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
+        },
+        Output::new(false),
+    )
+    .await
+    .unwrap_err();
+    handle1.abort();
+    let (exit, code) = outcome::classify(&err);
+    assert_eq!((exit, code.as_str()), (3, "stream_incomplete"));
+
+    // Case 2: First stream drops after `hello`; second stream delivers push + `caught_up` -> exits 0.
+    let connects = Arc::new(AtomicUsize::new(0));
+    let connects_srv = Arc::clone(&connects);
+    let acked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let acked_srv = Arc::clone(&acked);
+    let app_recovers = Router::new()
+        .route(
+            "/v1/accounts/acct/unsafe/pushes/stream",
+            get(move || {
+                let connects_srv = Arc::clone(&connects_srv);
+                async move {
+                    let n = connects_srv.fetch_add(1, Ordering::SeqCst);
+                    let sse = if n == 0 {
+                        "event: hello\ndata: {\"listeners\":1,\"pendingCount\":1,\"evictedCount\":0}\n\n"
+                            .to_owned()
+                    } else {
+                        let p1 = push_event_json("push_00000000000000000001", 1, b"RECOVERED");
+                        format!(
+                            "event: hello\ndata: {{\"listeners\":1,\"pendingCount\":1,\"evictedCount\":0}}\n\n\
+                             event: push\nid: push_00000000000000000001\ndata: {p1}\n\n\
+                             event: caught_up\ndata: {{\"pendingCount\":1,\"lastSeq\":1}}\n\n"
+                        )
+                    };
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        Body::from(sse),
+                    )
+                        .into_response()
+                }
+            }),
+        )
+        .route(
+            "/v1/accounts/acct/unsafe/pushes/{id}/ack",
+            post(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let acked_srv = Arc::clone(&acked_srv);
+                async move {
+                    acked_srv.lock().unwrap().push(id.clone());
+                    axum::Json(json!({
+                        "id": id,
+                        "state": "handled",
+                        "outcome": "handled",
+                        "acknowledgedAt": "2026-12-25T00:00:00Z"
+                    }))
+                }
+            }),
+        );
+    let (base2, handle2) = spawn_mock_daemon(app_recovers).await;
+    let remote2 = Remote::from_parts(
+        Remote::build_http(None).unwrap(),
+        reqwest::Url::parse(&format!("{base2}/")).unwrap(),
+        "read-token",
+        Some("acct".into()),
+    );
+    run_listen(
+        &remote2,
+        &[script.to_string_lossy().into_owned()],
+        ListenOptions {
+            timeout: Duration::from_secs(5),
+            max_retries: 1,
+            inherit_token_env: false,
+            allow_concurrent: false,
+            once: true,
+            lock_dir: Some(dir.path().join("locks2")),
+            retry_base: Duration::from_millis(15),
+            idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
+        },
+        Output::new(false),
+    )
+    .await
+    .unwrap();
+    handle2.abort();
+    assert_eq!(connects.load(Ordering::SeqCst), 2);
+    assert_eq!(*acked.lock().unwrap(), vec!["push_00000000000000000001"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn transient_ack_failure_and_reconnect_replay_never_rerun_succeeded_handler() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let run_log = dir.path().join("runs.log");
+    let script = dir.path().join("count.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' \"$WX_PUSH_ID\" >> '{}'\nexit 0\n",
+            run_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    let stream_calls = Arc::new(AtomicUsize::new(0));
+    let stream_calls_srv = Arc::clone(&stream_calls);
+    let ack_calls = Arc::new(AtomicUsize::new(0));
+    let ack_calls_srv = Arc::clone(&ack_calls);
+    let app = Router::new()
+        .route(
+            "/v1/accounts/acct/unsafe/pushes/stream",
+            get(move || {
+                let stream_calls_srv = Arc::clone(&stream_calls_srv);
+                async move {
+                    let n = stream_calls_srv.fetch_add(1, Ordering::SeqCst);
+                    let p1 = push_event_json("push_00000000000000000001", 1, b"ONCE_ONLY");
+                    // Session 0 delivers push 1 and drops BEFORE caught_up so the listener
+                    // reconnects and receives a replayed push 1 frame on session 1!
+                    let sse = if n == 0 {
+                        format!(
+                            "event: hello\ndata: {{\"listeners\":1,\"pendingCount\":1,\"evictedCount\":0}}\n\n\
+                             event: push\nid: push_00000000000000000001\ndata: {p1}\n\n"
+                        )
+                    } else {
+                        format!(
+                            "event: hello\ndata: {{\"listeners\":1,\"pendingCount\":1,\"evictedCount\":0}}\n\n\
+                             event: push\nid: push_00000000000000000001\ndata: {p1}\n\n\
+                             event: caught_up\ndata: {{\"pendingCount\":0,\"lastSeq\":1}}\n\n"
+                        )
+                    };
+                    (
+                        StatusCode::OK,
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        Body::from(sse),
+                    )
+                        .into_response()
+                }
+            }),
+        )
+        .route(
+            "/v1/accounts/acct/unsafe/pushes/{id}/ack",
+            post(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let ack_calls_srv = Arc::clone(&ack_calls_srv);
+                async move {
+                    let attempt = ack_calls_srv.fetch_add(1, Ordering::SeqCst);
+                    if attempt == 0 {
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            axum::Json(json!({
+                                "error": {
+                                    "code": "service_unavailable",
+                                    "message": "temporary restart"
+                                }
+                            })),
+                        )
+                            .into_response();
+                    }
+                    (
+                        StatusCode::OK,
+                        axum::Json(json!({
+                            "id": id,
+                            "state": "handled",
+                            "outcome": "handled",
+                            "acknowledgedAt": "2026-12-25T00:00:00Z"
+                        })),
+                    )
+                        .into_response()
+                }
+            }),
+        );
+
+    let (base, handle) = spawn_mock_daemon(app).await;
+    let remote = Remote::from_parts(
+        Remote::build_http(None).unwrap(),
+        reqwest::Url::parse(&format!("{base}/")).unwrap(),
+        "read-token",
+        Some("acct".into()),
+    );
+    run_listen(
+        &remote,
+        &[script.to_string_lossy().into_owned()],
+        ListenOptions {
+            timeout: Duration::from_secs(5),
+            max_retries: 3,
+            inherit_token_env: false,
+            allow_concurrent: false,
+            once: true,
+            lock_dir: Some(dir.path().join("locks")),
+            retry_base: Duration::from_millis(15),
+            idle_timeout: DEFAULT_SSE_IDLE_TIMEOUT,
+        },
+        Output::new(false),
+    )
+    .await
+    .unwrap();
+    handle.abort();
+
+    // Ack was retried twice (503 -> 200), stream reconnected and replayed push 1,
+    // yet the external handler executed strictly ONCE.
+    assert_eq!(ack_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(stream_calls.load(Ordering::SeqCst), 2);
+    let runs: Vec<String> = std::fs::read_to_string(&run_log)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(runs, vec!["push_00000000000000000001"]);
 }

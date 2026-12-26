@@ -41,7 +41,7 @@ pub(super) struct ProjectionBlocked {
 /// follow-ups (group refresh, sticker reconciliation, exact contact lookup) are
 /// also acknowledged at once; unsupported contact deletion and recall forms
 /// still hold the batch.
-const SKIPPED_BLOCKERS: [&str; 3] = [
+pub(crate) const SKIPPED_BLOCKERS: [&str; 3] = [
     "unsupported_sync_control",
     "unsupported_message_projection_type",
     "invalid_sync_control_metadata",
