@@ -63,7 +63,7 @@ export function useOmniCommandSelection({
     if (selectedValue !== first) setSelectedValue(first);
   }, [pending, activeTrackedTarget, trackedEntry, selectableValues, userSelectedKey, queryKey, selectedValue]);
 
-  const markUserInteracting = () => {
+  const markKeyboardInteracting = () => {
     userInteractingRef.current = true;
     queueMicrotask(() => {
       userInteractingRef.current = false;
@@ -108,7 +108,7 @@ export function useOmniCommandSelection({
       event.key === "End" ||
       (event.ctrlKey && (event.key === "n" || event.key === "j" || event.key === "p" || event.key === "k"))
     ) {
-      markUserInteracting();
+      markKeyboardInteracting();
       if (event.key === "ArrowUp" && (holdingWechatLookup || (pending && !isUserSelectedForQuery)) && selectableValues.length > 0) {
         event.preventDefault();
         setTrackedWechat(null);
@@ -118,16 +118,23 @@ export function useOmniCommandSelection({
     }
   };
 
+  // Pointer/click events dispatch React's capture and bubble listeners as separate
+  // native listeners with a browser microtask checkpoint in between, so arm the
+  // flag in capture without a microtask and clear it in the list's bubble handlers.
   const onListPointerMove = (event: Pick<PointerEvent, "target">) => {
     if (event.target instanceof Element && event.target.closest('[cmdk-item]:not([aria-disabled="true"])')) {
-      markUserInteracting();
+      userInteractingRef.current = true;
     }
   };
 
   const onListClick = (event: Pick<PointerEvent, "target">) => {
     if (event.target instanceof Element && !event.target.closest("button") && event.target.closest('[cmdk-item]:not([aria-disabled="true"])')) {
-      markUserInteracting();
+      userInteractingRef.current = true;
     }
+  };
+
+  const clearListPointerInteraction = () => {
+    userInteractingRef.current = false;
   };
 
   let value: string;
@@ -143,5 +150,5 @@ export function useOmniCommandSelection({
     value = selectedValue;
   }
 
-  return { value, onValueChange, onDialogKeyDown, onListPointerMove, onListClick, trackWechatLookup };
+  return { value, onValueChange, onDialogKeyDown, onListPointerMove, onListClick, clearListPointerInteraction, trackWechatLookup };
 }

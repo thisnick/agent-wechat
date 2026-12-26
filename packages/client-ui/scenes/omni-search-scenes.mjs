@@ -1,8 +1,9 @@
 // Visual scenes for expanded OmniSearch across local types (Contacts, Groups, Messages,
 // Favorites, Moments, Official Accounts, Articles) and explicit tagged On WeChat lookups.
 import { ACCOUNT } from "./accounts.mjs";
+import { prepareContactScenes } from "./contact-scene-fixtures.mjs";
 import { officialAccountsWorld } from "./official-accounts-scenes.mjs";
-import { row } from "./shared.mjs";
+import { row, standardWorld } from "./shared.mjs";
 
 /** World with chats, Favorites, cached Moments, and Official Accounts + saved articles. */
 export async function searchEverythingWorld(sim) {
@@ -125,6 +126,144 @@ export const omniSearchScenes = [
       await expect(search.getByRole("group", { name: "Moments", exact: true })).toContainText("Bookmarking this weekend trail loop");
       await expect(search.locator(".omni-section-note")).toContainText("saved post");
       await expect(search.getByRole("button", { name: "Open Moments", exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: "omni-search-selection-order",
+    route: "contacts",
+    description:
+      "OmniSearch moves default highlight to row 1 when parallel sources resolve out of order while keeping explicit mouse hover and arrow-key selections locked across late arrivals.",
+    viewports: ["desktop"],
+    coveredBy: "contact-search-other-people",
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    prepare: prepareContactScenes,
+    ready: async ({ page, expect }) => {
+      await expect(row(page, "Daniel Park")).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      let holdUnknown = false;
+      let releaseUnknown = null;
+      let wechatPersonCalls = 0;
+      const unknown = { id: "sim_mei", username: "sim_mei", displayName: "Mei Chen", relation: "unknown" };
+      const nonContact = { id: "sim_outsider", username: "sim_outsider", displayName: "Mei Rivera", relation: "non_contact" };
+
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async (route) => {
+        const url = new URL(route.request().url());
+        const relation = url.searchParams.get("relation");
+        const query = url.searchParams.get("query") || "";
+        if (relation === "unknown") {
+          if (query === "Mei" && holdUnknown) {
+            await new Promise((resolve) => {
+              releaseUnknown = resolve;
+            });
+          }
+          return route.fulfill({ json: { items: query === "Mei" ? [unknown] : [], nextCursor: null } });
+        }
+        if (relation === "non_contact") {
+          return route.fulfill({ json: { items: query === "Mei" ? [nonContact] : [], nextCursor: null } });
+        }
+        if (relation === "friend" && query === "Mei") {
+          return route.fulfill({ json: { items: [], nextCursor: null } });
+        }
+        await route.fallback();
+      });
+
+      await page.route("**/v1/accounts/*/search/contacts", async (route) => {
+        wechatPersonCalls += 1;
+        await route.fulfill({
+          json: {
+            displayName: "Mei (On WeChat)",
+            recipientRef: "scene-mei-ref",
+            expiresAt: 1700001400,
+            source: "wechat",
+            request: null,
+            contactId: null,
+          },
+        });
+      });
+
+      await page.locator(".search-trigger").click();
+      const search = page.getByRole("dialog", { name: "Search everything" });
+      const input = search.getByRole("combobox");
+      const otherPeopleBtn = search.getByRole("button", { name: "Other people", exact: true });
+      const friendsBtn = search.getByRole("button", { name: "Friends", exact: true });
+      const selectedItem = search.locator('[cmdk-item][data-selected="true"]');
+      const meiChen = search.locator('[cmdk-item][data-value="otherPeople:sim_mei"]');
+      const meiRivera = search.locator('[cmdk-item][data-value="otherPeople:sim_outsider"]');
+      const findPerson = search.locator('[cmdk-item][data-value="wechat:person:find"]');
+
+      // 1. Automatic fallback: non_contact (Mei Rivera) resolves before unknown (Mei Chen);
+      // once Mei Chen arrives and sorts into row 1, default highlight must move to Mei Chen.
+      await otherPeopleBtn.click();
+      holdUnknown = true;
+      await input.fill("Mei");
+      await expect(meiRivera).toBeVisible();
+      await expect(selectedItem).toHaveAttribute("data-value", "otherPeople:sim_outsider");
+      holdUnknown = false;
+      releaseUnknown?.();
+      await expect(meiChen).toBeVisible();
+      await expect(selectedItem).toHaveAttribute("data-value", "otherPeople:sim_mei");
+
+      // 2. Settled real mouse hover: hovering row 2 (Mei Rivera) keeps it highlighted and Enter opens it.
+      await input.focus();
+      const riveraBox = await meiRivera.boundingBox();
+      await page.mouse.move(riveraBox.x + riveraBox.width / 2, riveraBox.y + riveraBox.height / 2, { steps: 3 });
+      await page.waitForTimeout(150);
+      await expect(selectedItem).toHaveAttribute("data-value", "otherPeople:sim_outsider");
+      await input.press("Enter");
+      const card = page.getByRole("dialog", { name: "Contact details" });
+      await expect(card).toContainText("Mei Rivera");
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
+
+      // 3. Real mouse hover before late-arriving source: hover Find person, pause, release Mei Chen, then Enter.
+      await friendsBtn.click();
+      await expect(meiChen).toHaveCount(0);
+      holdUnknown = true;
+      releaseUnknown = null;
+      await otherPeopleBtn.click();
+      await input.focus();
+      await expect(meiRivera).toBeVisible();
+      await expect(findPerson).toBeVisible();
+      const findBox = await findPerson.boundingBox();
+      await page.mouse.move(findBox.x + findBox.width / 2, findBox.y + findBox.height / 2, { steps: 3 });
+      await page.waitForTimeout(150);
+      await expect(selectedItem).toHaveAttribute("data-value", "wechat:person:find");
+      holdUnknown = false;
+      releaseUnknown?.();
+      await expect(meiChen).toBeVisible();
+      await page.waitForTimeout(150);
+      await expect(selectedItem).toHaveAttribute("data-value", "wechat:person:find");
+      await input.press("Enter");
+      await expect.poll(() => wechatPersonCalls).toBe(1);
+      await expect(search.locator('[cmdk-item][data-value="wechat:person:found"]')).toBeVisible();
+      await expect(selectedItem).toHaveAttribute("data-value", "wechat:person:found");
+      await expect(card).toHaveCount(0);
+
+      // 4. Arrow-key selection before late-arriving source: ArrowDown locks row 2 across Mei Chen's arrival.
+      await page.mouse.move(0, 0);
+      await friendsBtn.click();
+      await expect(meiChen).toHaveCount(0);
+      holdUnknown = true;
+      releaseUnknown = null;
+      await otherPeopleBtn.click();
+      await input.focus();
+      await expect(meiRivera).toBeVisible();
+      await expect(selectedItem).toHaveAttribute("data-value", "otherPeople:sim_outsider");
+      await input.press("ArrowDown");
+      await expect(selectedItem).toHaveAttribute("data-value", "wechat:person:found");
+      holdUnknown = false;
+      releaseUnknown?.();
+      await expect(meiChen).toBeVisible();
+      await page.waitForTimeout(150);
+      await expect(selectedItem).toHaveAttribute("data-value", "wechat:person:found");
+      await input.press("ArrowUp");
+      await expect(selectedItem).toHaveAttribute("data-value", "otherPeople:sim_outsider");
+      await input.press("Enter");
+      await expect(card).toContainText("Mei Rivera");
+      await card.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(card).toHaveCount(0);
     },
   },
 ];

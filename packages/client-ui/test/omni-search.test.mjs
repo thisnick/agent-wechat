@@ -1279,7 +1279,9 @@ test("automatic cmdk fallback does not lock selection onto a later-ranked row wh
 
     await act(async () => {
       selection.onListClick({ target: fakeButton });
+      await Promise.resolve();
       selection.onValueChange("contacts:sim_alex");
+      selection.clearListPointerInteraction();
     });
     // Button click was ignored, so selection was automatic and resets to row 1 on next update.
     await act(async () => {
@@ -1294,9 +1296,43 @@ test("automatic cmdk fallback does not lock selection onto a later-ranked row wh
     });
     assert.equal(selection.value, "contacts:sim_0");
 
+    // Real browsers drain microtasks between React's capture and bubble pointer listeners;
+    // pointer hover and row click must still survive that microtask checkpoint and lock row 2.
+    await act(async () => {
+      selection.onListPointerMove({ target: fakeItem });
+      await Promise.resolve();
+      selection.onValueChange("contacts:sim_alex");
+      selection.clearListPointerInteraction();
+    });
+    assert.equal(selection.value, "contacts:sim_alex");
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_top", "contacts:sim_0", "contacts:sim_alex"],
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "contacts:sim_alex");
+
+    // Hovering an already-selected row (where cmdk skips onValueChange) must still clear
+    // the flag in bubble cleanup so a later automatic fallback is not misclassified.
+    await act(async () => {
+      selection.onListPointerMove({ target: fakeItem });
+      await Promise.resolve();
+      selection.clearListPointerInteraction();
+      selection.onValueChange("contacts:sim_0");
+    });
+    assert.equal(selection.value, "contacts:sim_top");
+
+    // Click without prior hover survives the capture-to-bubble microtask checkpoint too.
     await act(async () => {
       selection.onListClick({ target: fakeItem });
+      await Promise.resolve();
       selection.onValueChange("contacts:sim_alex");
+      selection.clearListPointerInteraction();
     });
     assert.equal(selection.value, "contacts:sim_alex");
 
@@ -1305,7 +1341,9 @@ test("automatic cmdk fallback does not lock selection onto a later-ranked row wh
     const loadingEntries = { person: { status: "loading" }, official_account: { status: "idle" } };
     await act(async () => {
       selection.onListClick({ target: fakeItem });
+      await Promise.resolve();
       selection.trackWechatLookup("person");
+      selection.clearListPointerInteraction();
       root.render(
         createElement(SelectionHarness, {
           queryKey: "acct1\0all\0weekend",
