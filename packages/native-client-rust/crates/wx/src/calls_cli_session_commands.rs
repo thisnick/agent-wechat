@@ -1194,7 +1194,7 @@ pub(super) fn take_snapshots(
 }
 
 /// `record.start`: start recording the owned call.
-pub(super) fn start_recording(
+pub(super) async fn start_recording(
     ctx: CommandContext<'_>,
     request: Value,
     reply: oneshot::Sender<Result<Value>>,
@@ -1229,6 +1229,15 @@ pub(super) fn start_recording(
             if let Some(old_recorder) = prev {
                 ctx.rec_jobs
                     .spawn(call.call_id.clone(), old_recorder, Vec::new(), Vec::new());
+            }
+            if let Some(media) = call.media.as_mut() {
+                let mut track_ids = call.inspector.video_receive_track_ids();
+                if track_ids.is_empty() {
+                    track_ids = media.receive_video.tracks().keys().copied().collect();
+                }
+                for id in track_ids {
+                    let _ = media.request_keyframe(id).await;
+                }
             }
             ctx.bus.emit(json!({
                 "type": "recording.started",

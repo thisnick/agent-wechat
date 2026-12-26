@@ -2,6 +2,10 @@
 //! resource tables have independent transactions; callers retain a durable intent
 //! and retry the same payload rather than treating them as one atomic commit.
 use crate::{
+    message_security::{
+        extract_image_resource_basename, extract_resource_basename, validate_file_resource_packed,
+        with_resource_security,
+    },
     projection::{check_known_table, identity, map_id, ownership},
     writer::{find_database, open_write},
     *,
@@ -50,6 +54,7 @@ struct MessageBinding {
     kind: i64,
     origin: i64,
     sender: String,
+    packed_info: Vec<u8>,
 }
 fn message_binding(
     location: &ProfileLocation,
@@ -73,7 +78,26 @@ fn message_binding(
     }
     let c = open_write(location, &id.database, keys, options.allow_plaintext)?;
     crate::writer::exact_columns(&c, &id.database, &id.table, crate::writer::MESSAGE_COLUMNS)?;
-    c.query_row(&format!("SELECT m.server_id,m.create_time,m.local_type,m.origin_source,n.user_name FROM {} m JOIN Name2Id n ON n.rowid=m.real_sender_id WHERE m.local_id=?1",crate::schema::quote_identifier(&id.table)),[local],|r|Ok(MessageBinding{local,server:r.get(0)?,time:r.get(1)?,kind:r.get(2)?,origin:r.get(3)?,sender:r.get(4)?})).optional()?.ok_or(ProfileError::NotCached)
+    let sql = format!(
+        "SELECT m.server_id,m.create_time,m.local_type,m.origin_source,\
+         n.user_name,m.packed_info_data \
+         FROM {} m JOIN Name2Id n ON n.rowid=m.real_sender_id \
+         WHERE m.local_id=?1",
+        crate::schema::quote_identifier(&id.table)
+    );
+    c.query_row(&sql, [local], |r| {
+        Ok(MessageBinding {
+            local,
+            server: r.get(0)?,
+            time: r.get(1)?,
+            kind: r.get(2)?,
+            origin: r.get(3)?,
+            sender: r.get(4)?,
+            packed_info: crate::message_results::packed_bytes(r.get(5)?).unwrap_or_default(),
+        })
+    })
+    .optional()?
+    .ok_or(ProfileError::NotCached)
 }
 /// Preserve the original encoded voice, independently of any WAV derivative.
 /// The supported media shard is selected only when no other media ordinal exists.
@@ -1028,25 +1052,7 @@ pub fn cache_image_projection(
         return Err(ProfileError::InvalidMetadata);
     }
     let (base, packed) = if let Some(packed) = rows.pop() {
-        let mut bases = vec![];
-        for (f, w, b) in crate::projection::proto_fields(&packed)? {
-            if f == 2 && w == 2 {
-                for (f, w, b) in crate::projection::proto_fields(b)? {
-                    if f == 1 && w == 2 {
-                        let text = String::from_utf8(b.to_vec())
-                            .map_err(|_| ProfileError::InvalidMetadata)?;
-                        if !digest_hex(&text, 32) {
-                            return Err(ProfileError::InvalidMetadata);
-                        }
-                        bases.push(text);
-                    }
-                }
-            }
-        }
-        if bases.len() != 1 {
-            return Err(ProfileError::InvalidMetadata);
-        }
-        (bases.remove(0), packed)
+        (extract_image_resource_basename(&packed)?, packed)
     } else {
         let base = format!(
             "{:x}",
@@ -1060,6 +1066,7 @@ pub fn cache_image_projection(
         );
         let mut packed = vec![18, 34, 10, 32];
         packed.extend(base.as_bytes());
+        let packed = with_resource_security(&packed, &binding.packed_info)?;
         (base, packed)
     };
     drop(c);
@@ -1694,7 +1701,8 @@ pub fn cache_file_projection_payload(
     }
     let existing = resource_snapshot(location, keys, &binding, chat, options)?;
     if let Some((packed, details)) = &existing {
-        if !packed.is_empty() || details.len() > 1 {
+        validate_file_resource_packed(packed)?;
+        if details.len() > 1 {
             return Err(ProfileError::InvalidMetadata);
         }
         for detail in details {
@@ -1734,13 +1742,17 @@ pub fn cache_file_projection_payload(
         &digests,
         options,
     )?;
+    let resource_packed = match &existing {
+        Some((packed, _)) => packed.clone(),
+        None => with_resource_security(&[], &binding.packed_info)?,
+    };
     result.changed |= apply_media_resource_variants(
         location,
         keys,
         &MediaResourceProjection {
             source: source.clone(),
             chat: chat.into(),
-            packed_info: vec![],
+            packed_info: resource_packed,
             details: vec![detail],
         },
         options,
@@ -1820,21 +1832,7 @@ pub fn cache_video_projection_payload(
     }
     let existing = resource_snapshot(location, keys, &binding, chat, options)?;
     let (base, packed) = if let Some((packed, _)) = existing.as_ref() {
-        let fields = crate::projection::proto_fields(packed)?;
-        if fields.len() != 1 || fields[0].0 != 2 || fields[0].1 != 2 {
-            return Err(ProfileError::InvalidMetadata);
-        }
-        let nested = crate::projection::proto_fields(fields[0].2)?;
-        if nested.len() != 1 || nested[0].0 != 1 || nested[0].1 != 2 {
-            return Err(ProfileError::InvalidMetadata);
-        }
-        let base = std::str::from_utf8(nested[0].2)
-            .map_err(|_| ProfileError::InvalidMetadata)?
-            .to_string();
-        if !digest_hex(&base, 32) {
-            return Err(ProfileError::InvalidMetadata);
-        }
-        (base, packed.clone())
+        (extract_resource_basename(packed)?, packed.clone())
     } else {
         // Basename generation is our allocation policy; its representation and
         // joins are the native format, independently checked against stock rows.
@@ -1849,6 +1847,7 @@ pub fn cache_video_projection_payload(
             )
         );
         let packed = protobuf_bytes(2, &protobuf_bytes(1, base.as_bytes()));
+        let packed = with_resource_security(&packed, &binding.packed_info)?;
         (base, packed)
     };
     let filename = format!("{base}{}", quality.suffix());

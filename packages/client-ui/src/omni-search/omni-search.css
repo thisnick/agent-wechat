@@ -1,0 +1,669 @@
+/* OmniSearch modal: single-row scope bar, fast-to-content local sections, and
+ * a visually separated On WeChat lookup section with distinct Person / Official account tags. */
+
+.omni-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(18, 19, 21, 0.32);
+  backdrop-filter: blur(2px);
+  z-index: 60;
+}
+
+.dark .omni-overlay {
+  background: rgba(8, 9, 10, 0.56);
+}
+
+.omni-search {
+  position: fixed;
+  left: max(20px, calc(50% - 340px));
+  top: 8%;
+  width: min(680px, calc(100vw - 40px));
+  max-height: 82vh;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 24px 68px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.06);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.dark .omni-search {
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.omni-search [cmdk-root] {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 100%;
+  flex: 1;
+}
+
+.omni-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.omni-input > .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.omni-input input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.4;
+  outline-offset: 4px;
+}
+
+.omni-input input::placeholder {
+  color: var(--muted);
+}
+
+.omni-input .omni-esc-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.omni-input .omni-esc-btn:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+/* Single-row scope bar reusing HorizontalScroller + .filter-track */
+.omni-scopes-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.omni-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.omni-scope-pill:hover:not(:disabled) {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.omni-scope-pill[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  font-weight: 600;
+}
+
+.omni-scopes-bar .filter-track {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 6px;
+}
+
+.omni-scopes-bar .ui-horizontal-scroller-content {
+  gap: 3px;
+}
+
+.omni-scopes-bar .ui-horizontal-scroller-btn {
+  height: 28px;
+  width: 20px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.omni-search [cmdk-list] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  max-height: none;
+  padding: 6px 10px 10px;
+}
+
+.omni-group-wrap {
+  position: relative;
+  margin-bottom: 4px;
+  transition: opacity 0.12s ease;
+}
+
+.omni-group-wrap.is-stale {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.omni-group-wrap.is-stale button:disabled {
+  opacity: 1;
+}
+
+.omni-group-wrap:last-child {
+  margin-bottom: 0;
+}
+
+.omni-group-wrap.has-head-extras [cmdk-group-heading] {
+  padding-right: 92px;
+}
+
+.omni-group-extras {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  z-index: 1;
+}
+
+.omni-search [cmdk-group-heading] {
+  padding: 6px 8px 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.omni-group-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--canvas);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+
+.omni-see-all {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.omni-see-all:hover:not(:disabled) {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.omni-search [cmdk-item] {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  cursor: pointer;
+  min-height: 44px;
+  transition: background-color 0.1s ease;
+}
+
+.omni-search [cmdk-item]:hover {
+  background: var(--canvas);
+}
+
+.omni-search [cmdk-item][data-selected="true"] {
+  background: var(--accent-soft);
+}
+
+.omni-search [cmdk-item][data-disabled="true"] {
+  cursor: default;
+}
+
+.omni-search [cmdk-item][data-disabled="true"]:hover,
+.omni-search [cmdk-item][data-disabled="true"][data-selected="true"] {
+  background: transparent;
+}
+
+.omni-thumb {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--canvas);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.omni-thumb.is-avatar {
+  border: 0;
+}
+
+.omni-thumb.is-avatar .avatar {
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  border-radius: 9px;
+  font-size: 12.5px;
+}
+
+.omni-result-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.omni-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.omni-search .omni-title-line strong {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.omni-search .omni-verified-icon {
+  display: inline-flex;
+  color: #1c65b8;
+  flex-shrink: 0;
+}
+
+.dark .omni-search .omni-verified-icon {
+  color: #6ab0f3;
+}
+
+.omni-search .omni-result-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.omni-search .omni-result-meta span {
+  font-size: inherit;
+}
+
+.omni-search .omni-result-tag {
+  font-size: 10.5px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.omni-search [cmdk-item][data-selected="true"] .omni-result-tag {
+  background: var(--surface);
+}
+
+/* Distinct pills matching .oa-pill geometry for Person vs Official account inside On WeChat */
+.omni-search .omni-kind-tag,
+.oa-dialog .omni-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.omni-search .omni-kind-tag.is-person,
+.oa-dialog .omni-kind-tag.is-person {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.omni-search .omni-kind-tag.is-official,
+.oa-dialog .omni-kind-tag.is-official {
+  background: rgba(34, 118, 210, 0.14);
+  color: #1c65b8;
+}
+
+.dark .omni-search .omni-kind-tag.is-official,
+.dark .oa-dialog .omni-kind-tag.is-official {
+  background: rgba(106, 176, 243, 0.18);
+  color: #8bc2f7;
+}
+
+.omni-search .omni-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.omni-result-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.omni-search .omni-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.omni-search .omni-action:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.omni-search .omni-action .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.omni-search .omni-action.is-icon-only {
+  width: 28px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.omni-search .omni-action.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.omni-search .omni-action.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.omni-section-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 8px 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #fdf3f2;
+  border: 1px solid #f0ccc8;
+  color: #9e2a1f;
+  font-size: 12px;
+}
+
+.dark .omni-section-error {
+  background: #3a2623;
+  border-color: #6b3b34;
+  color: #f3b5ad;
+}
+
+.omni-section-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 8px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.omni-note-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.omni-note-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.omni-local-empty {
+  padding: 12px 14px 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Strictly separated WeChat Server lookup zone below local results */
+.omni-remote-zone {
+  margin: 10px 4px 2px;
+  padding: 6px 6px 8px;
+  border-radius: 10px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.omni-remote-zone [cmdk-group] {
+  margin-bottom: 0;
+}
+
+.omni-remote-zone [cmdk-group-heading] {
+  padding: 4px 8px 6px;
+}
+
+.omni-remote-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.omni-remote-zone [cmdk-item] {
+  background: transparent;
+}
+
+.omni-remote-zone [cmdk-item]:hover {
+  background: var(--surface);
+}
+
+.omni-remote-zone [cmdk-item][data-selected="true"] {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, var(--line));
+}
+
+.omni-remote-zone .omni-thumb {
+  background: var(--surface);
+}
+
+.omni-remote-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 2px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.omni-remote-status-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.omni-remote-status-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+}
+
+.omni-remote-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 2px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #fdf3f2;
+  border: 1px solid #f0ccc8;
+  color: #9e2a1f;
+  font-size: 12.5px;
+}
+
+.dark .omni-remote-error {
+  background: #3a2623;
+  border-color: #6b3b34;
+  color: #f3b5ad;
+}
+
+.omni-remote-error-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.omni-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  color: var(--muted);
+  font-size: 11.5px;
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.omni-foot-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.omni-foot kbd {
+  font-family: var(--font);
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .omni-search {
+    left: 12px;
+    width: calc(100vw - 24px);
+    top: 6%;
+    max-height: 86dvh;
+  }
+
+  .omni-input {
+    padding: 11px 12px;
+  }
+
+  .omni-input input {
+    font-size: 16px;
+  }
+
+  .omni-scopes-bar {
+    padding: 7px 10px;
+  }
+
+  .omni-search [cmdk-item] {
+    flex-wrap: wrap;
+    gap: 9px;
+  }
+
+  .omni-foot {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .omni-scope-pill {
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omni-scope-pill,
+  .omni-group-wrap,
+  .omni-search [cmdk-item] {
+    transition: none;
+  }
+}

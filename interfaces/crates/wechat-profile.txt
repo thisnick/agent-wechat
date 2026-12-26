@@ -435,6 +435,15 @@ field wechat_profile::MessageScanQuery::chat | core::option::Option<alloc::strin
 field wechat_profile::MessageScanQuery::max_bytes | usize | Maximum number of decoded `message_content` bytes to inspect in one scan (at least 1). At least one row is always visited for forward progress.
 field wechat_profile::MessageScanQuery::max_rows | usize | Maximum number of message rows to inspect in one scan (1 to 1,000,000).
 field wechat_profile::MessageScanQuery::own_username | core::option::Option<alloc::string::String> | Own WeChat username, used to populate `Message::outgoing` on rows.
+field wechat_profile::MessageSecurity::block_range | core::option::Option<i32> | `block-range`.
+field wechat_profile::MessageSecurity::bubble_type | core::option::Option<i32> | `bubble-type`.
+field wechat_profile::MessageSecurity::fold_reduce | core::option::Option<i32> | `fold-reduce`.
+field wechat_profile::MessageSecurity::fr_type | core::option::Option<i32> | `fr-type`.
+field wechat_profile::MessageSecurity::preview_type | core::option::Option<i32> | `preview-type`.
+field wechat_profile::MessageSecurity::risk_file_flag | core::option::Option<i32> | `risk-file-flag`. Only 0 has been seen live.
+field wechat_profile::MessageSecurity::risk_file_md5_list | core::option::Option<alloc::string::String> | `risk-file-md5-list`.
+field wechat_profile::MessageSecurity::risk_warning_url | core::option::Option<alloc::string::String> | `risk-warning-url`. Only empty values have been seen live.
+field wechat_profile::MessageSecurity::unread_media_expired | core::option::Option<i32> | `unread-media-expired`.
 field wechat_profile::MessageSessionProjection::created_by_this_intent | bool | Only a durable coordinator intent can establish that an existing row came from this unfinished projection. Imported/adopted rows never gain unread.
 field wechat_profile::MessageSessionProjection::outgoing | bool | MISSING DOC
 field wechat_profile::MessageSessionProjection::peer | alloc::string::String | MISSING DOC
@@ -1109,6 +1118,7 @@ fn wechat_profile::MediaGroup::with_media_expire_at | fn(self, unix_seconds: u32
 fn wechat_profile::MediaPayload::is_empty | fn(&self) -> bool | Whether the payload has no bytes.
 fn wechat_profile::MediaPayload::len | fn(&self) -> u64 | Size of the payload in bytes.
 fn wechat_profile::Message::media_group | fn(&self) -> core::option::Option<wechat_profile::media_groups::MediaGroup> | The group this photo, video or recalled member belongs to, when the official client would show it in a collage: its XML holds a group ID and `packed_info_data` field 13 marks it as a member.
+fn wechat_profile::Message::saved_security | fn(&self) -> core::option::Option<wechat_profile::message_security::MessageSecurity> | The result of WeChat's safety check saved with this message, by the official client or by [`apply_message_security`]. `None` when there is none or it can't be read.
 fn wechat_profile::Message::saved_transcript | fn(&self) -> core::option::Option<wechat_profile::message_results::SavedTranscript> | The transcript saved with this message, by the official client or by [`apply_message_result`]. `None` when there is none or it can't be read.
 fn wechat_profile::Message::saved_translation | fn(&self) -> core::option::Option<wechat_profile::message_results::SavedTranslation> | The translation saved with this message, by the official client or by [`apply_message_result`]. `None` when there is none, it was cancelled or it can't be read.
 fn wechat_profile::MessageScanRow::create_time | fn(&self) -> i64 | Unix creation timestamp in seconds (`create_time`).
@@ -1287,6 +1297,7 @@ fn wechat_profile::apply_media_group_placement | fn(location: &wechat_profile::s
 fn wechat_profile::apply_media_resource_variants | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::media::MediaResourceProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::media::AppliedMediaResource> | Add one or more verified resource variants without erasing other qualities. Only a matching pending (status0,size0) detail can transition to downloaded.
 fn wechat_profile::apply_message_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<wechat_profile::projection::AppliedMessage> | MISSING DOC
 fn wechat_profile::apply_message_result | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, source: &wechat_profile::model::SourceMessageId, result: wechat_profile::message_results::MessageResult<'_>, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Save a transcript or translation with the message `source`, as the official client does.
+fn wechat_profile::apply_message_security | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, peer: &str, source: &wechat_profile::model::SourceMessageId, change: &wechat_profile::message_security::MessageSecurity, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Save the result of WeChat's safety check with the message `source` in chat `peer`, and mirror it into any existing `MessageResourceInfo` row in `message_resource.db`, as the official Linux client does. Values that `change` doesn't have stay as they are.
 fn wechat_profile::apply_message_session_projection | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a committed message into a desktop session, preserving drafts, unrelated unread rows and preexisting counter/list discrepancies. It makes no server/phone read request and is retryable after a message-only commit. When the chat is folded and this intent saved the message, the folded-chats holder row (`@placeholder_foldgroup`) is merged in the same transaction.
 fn wechat_profile::apply_message_session_projection_with_unread_time | fn(location: &wechat_profile::snapshot::ProfileLocation, keys: &wechat_profile::keys::KeyFile, input: &wechat_profile::projection::MessageSessionProjection, unread_time: i64, options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<()> | Reconcile a committed message into its desktop session like [`apply_message_session_projection`], also considering `unread_time` (the message's original creation time before media-group normalization) alongside the saved `create_time` and `sort_seq / 1000` when deciding whether the message is newer than `SessionTable.last_clear_unread_timestamp`.
 fn wechat_profile::apply_message_sticker_cache | fn(location: &wechat_profile::snapshot::ProfileLocation, uin: u32, username: &str, month: &str, id: &str, bytes: &[u8], options: &wechat_profile::writer::WriteOptions) -> wechat_profile::Result<bool> | Publish one verified outgoing GIF, PNG, JPEG or WXGF in the native message asset cache. The caller records the local calendar month before submission; no Saved or pack membership/metadata is created. Conflicting existing bytes are preserved.
@@ -1504,6 +1515,7 @@ impl core::clone::Clone for wechat_profile::MessageResult | impl<'a> | -
 impl core::clone::Clone for wechat_profile::MessageScanBatch | impl | -
 impl core::clone::Clone for wechat_profile::MessageScanPosition | impl | -
 impl core::clone::Clone for wechat_profile::MessageScanQuery | impl | -
+impl core::clone::Clone for wechat_profile::MessageSecurity | impl | -
 impl core::clone::Clone for wechat_profile::MessageSessionProjection | impl | -
 impl core::clone::Clone for wechat_profile::MmkvPublication | impl | -
 impl core::clone::Clone for wechat_profile::MomentActionGroupInput | impl | -
@@ -1655,6 +1667,7 @@ impl core::cmp::Eq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::Eq for wechat_profile::MediaGroup | impl | -
 impl core::cmp::Eq for wechat_profile::MessageResult | impl<'a> | -
 impl core::cmp::Eq for wechat_profile::MessageScanPosition | impl | -
+impl core::cmp::Eq for wechat_profile::MessageSecurity | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCard | impl | -
 impl core::cmp::Eq for wechat_profile::MomentCardKind | impl | -
 impl core::cmp::Eq for wechat_profile::MomentChannelsPost | impl | -
@@ -1764,6 +1777,7 @@ impl core::cmp::PartialEq for wechat_profile::KeyInfoSource | impl | -
 impl core::cmp::PartialEq for wechat_profile::MediaGroup | impl | -
 impl core::cmp::PartialEq for wechat_profile::MessageResult | impl<'a> | -
 impl core::cmp::PartialEq for wechat_profile::MessageScanPosition | impl | -
+impl core::cmp::PartialEq for wechat_profile::MessageSecurity | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCard | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentCardKind | impl | -
 impl core::cmp::PartialEq for wechat_profile::MomentChannelsPost | impl | -
@@ -1846,6 +1860,7 @@ impl core::default::Default for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::default::Default for wechat_profile::FavoriteTagPageApplied | impl | -
 impl core::default::Default for wechat_profile::ListQuery | impl | -
 impl core::default::Default for wechat_profile::MessageQuery | impl | -
+impl core::default::Default for wechat_profile::MessageSecurity | impl | -
 impl core::default::Default for wechat_profile::MomentActionGroupInput | impl | -
 impl core::default::Default for wechat_profile::MomentActionInput | impl | -
 impl core::default::Default for wechat_profile::MomentChannelsPost | impl | -
@@ -1974,6 +1989,7 @@ impl core::fmt::Debug for wechat_profile::MessageResult | impl<'a> | -
 impl core::fmt::Debug for wechat_profile::MessageScanBatch | impl | -
 impl core::fmt::Debug for wechat_profile::MessageScanPosition | impl | -
 impl core::fmt::Debug for wechat_profile::MessageScanQuery | impl | -
+impl core::fmt::Debug for wechat_profile::MessageSecurity | impl | -
 impl core::fmt::Debug for wechat_profile::MessageSessionProjection | impl | -
 impl core::fmt::Debug for wechat_profile::MmkvPublication | impl | -
 impl core::fmt::Debug for wechat_profile::MomentCard | impl | -
@@ -2134,6 +2150,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::KeyInfoSource | impl 
 impl core::marker::StructuralPartialEq for wechat_profile::MediaGroup | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MessageResult | impl<'a> | -
 impl core::marker::StructuralPartialEq for wechat_profile::MessageScanPosition | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::MessageSecurity | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCard | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentCardKind | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::MomentChannelsPost | impl | -
@@ -2404,6 +2421,7 @@ struct wechat_profile::MessageScanPosition | struct { public fields } | Keyset p
 struct wechat_profile::MessageScanQuery | struct { public fields } | Deterministic scan-budget and scope parameters for [`ProfileReader::message_scanner`].
 struct wechat_profile::MessageScanRow | struct<'a> { private fields } | Lightweight metadata and lazy payload decoder for one message row visited by [`MessageScanner::next_batch`].
 struct wechat_profile::MessageScanner | struct<'a> { private fields } | Stateful k-way streaming message scanner over a [`ProfileReader`] snapshot.
+struct wechat_profile::MessageSecurity | #[non_exhaustive] struct { public fields } | The result of WeChat's safety check of a message. Each value is WeChat's own signed 32-bit integer or string, named after the element that carries it; `None` when WeChat didn't send it.
 struct wechat_profile::MessageSessionProjection | struct { public fields } | MISSING DOC
 struct wechat_profile::MmkvPublication | struct { public fields } | MISSING DOC
 struct wechat_profile::MmkvRecords | struct { private fields } | Decoded v4 records are secrets; Debug and serde intentionally unavailable.

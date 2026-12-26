@@ -64,6 +64,8 @@ pub enum MessageChange {
     VoiceNoteFinished,
     /// A forwarded chat history's full content was fetched and saved.
     ChatHistoryExpanded,
+    /// WeChat's safety check of the message was saved or updated.
+    SecurityChecked,
 }
 
 /// Data of `message.updated`.

@@ -52,6 +52,10 @@ Inspecting or opening an ordinary (non-WeCom) red packet in a one-to-one or grou
 
 When someone renames a group, is invited or joins, WeChat sends a template notice with placeholders and the names to put in them. The daemon saves supported notices in the chat as the official Linux app does and returns the finished sentence as the message's text. Unsupported template kinds fall back to the desktop plain-text wording when WeChat supplies one, or are skipped otherwise. Group notices don't count as unread.
 
+## Safety checks
+
+WeChat can check a message after delivering it, such as a shared link that WeChat asks apps to show folded (`foldReduce: 1`), and send the result as a follow-up control. The daemon saves the result on the message in the account's profile as the official Linux app does, returns it on the message as `security`, and emits a `message.updated` event with `change: "security_checked"` when the reported fields change. Other fields WeChat includes (`blockRange`, `riskFileFlag`, `riskWarningUrl`) are passed through as received; `riskFileFlag` and `riskWarningUrl` have only been seen zero or empty live. Like the official apps, a check that arrives before its message waits in memory until the message is saved and is lost if the daemon restarts in between. Recalling a message drops its saved safety check. The daemon only reports the check: it doesn't hide or block the message.
+
 ## Call records
 
 A one-to-one voice or video call that was missed, declined or ended arrives as a message in the chat, as in the official app, with a `message.committed` event. The chat list shows "Voice Call" or "Video Call", and only a missed call counts as unread. For a call this daemon places or answers itself, the chat gets a record only when WeChat sends one; the daemon doesn't build its own yet. Group calls leave no call record.

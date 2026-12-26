@@ -945,3 +945,231 @@ test("connect() wires MessageReadingStore callbacks into HubSession.patchMessage
   assert.ok(refetched);
   assert.equal(effectiveTranslation(refetched, conn.messageReading.entry("a", "m-text")), undefined);
 });
+
+function mountTranslationPickerInMessages(doc) {
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const saved = {
+    winAdd: globalThis.window.addEventListener,
+    winRem: globalThis.window.removeEventListener,
+    docAdd: doc.addEventListener,
+    docRem: doc.removeEventListener,
+    getComputedStyle: globalThis.window.getComputedStyle,
+    innerWidth: globalThis.window.innerWidth,
+    innerHeight: globalThis.window.innerHeight,
+    clientWidth: doc.documentElement.clientWidth,
+    clientHeight: doc.documentElement.clientHeight,
+    ResizeObserver: globalThis.ResizeObserver,
+    MutationObserver: globalThis.MutationObserver,
+  };
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const addTo = (map, type, fn) => {
+    const set = map.get(type) ?? new Set();
+    set.add(fn);
+    map.set(type, set);
+  };
+  const remFrom = (map, type, fn) => {
+    map.get(type)?.delete(fn);
+  };
+  globalThis.window.addEventListener = (type, fn) => addTo(winListeners, type, fn);
+  globalThis.window.removeEventListener = (type, fn) => remFrom(winListeners, type, fn);
+  doc.addEventListener = (type, fn) => addTo(docListeners, type, fn);
+  doc.removeEventListener = (type, fn) => remFrom(docListeners, type, fn);
+  globalThis.window.getComputedStyle = () => ({});
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 800;
+  doc.documentElement.clientWidth = 1280;
+  doc.documentElement.clientHeight = 800;
+
+  const resizeObservers = [];
+  globalThis.ResizeObserver = class FakeResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = new Set();
+      this.disconnected = false;
+      resizeObservers.push(this);
+    }
+    observe(target) {
+      this.targets.add(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.targets.clear();
+    }
+  };
+  globalThis.MutationObserver = class FakeMutationObserver {
+    observe() {}
+    disconnect() {}
+  };
+
+  let scrollerRect = { top: 123, bottom: 649, left: 320, right: 1280, width: 960, height: 526 };
+  let triggerRect = { top: 220, bottom: 241, left: 420, right: 500, width: 80, height: 21 };
+
+  const scroller = doc.createElement("div");
+  scroller.setAttribute("class", "messages");
+  scroller.getBoundingClientRect = () => scrollerRect;
+  const log = doc.createElement("div");
+  log.setAttribute("role", "log");
+  scroller.appendChild(log);
+  doc.body.appendChild(scroller);
+
+  const root = createRoot(log);
+  const store = new MessageReadingStore({
+    async transcribeMessage() {
+      throw new Error("unexpected");
+    },
+    async translateMessage() {
+      throw new Error("unexpected");
+    },
+    async clearMessageTranslation() {
+      throw new Error("unexpected");
+    },
+  });
+  const msg = makeMessage({ translation: { provider: "wechat", text: "Hello there", to: "en" } });
+
+  return {
+    scroller,
+    log,
+    resizeObservers,
+    setScrollerRect(rect) {
+      scrollerRect = rect;
+    },
+    setTriggerRect(rect) {
+      triggerRect = rect;
+    },
+    openMenu: () => findAll(doc.body, (n) => n.getAttribute?.("role") === "menu")[0],
+    menuVerticalBounds(menu) {
+      const parsePx = (value) => Number.parseFloat(String(value ?? "NaN"));
+      const maxHeight = parsePx(menu.style.maxHeight);
+      if (menu.style.top !== "auto") {
+        const top = parsePx(menu.style.top);
+        return { top, bottom: top + maxHeight, maxHeight };
+      }
+      const bottom = 800 - parsePx(menu.style.bottom);
+      return { top: bottom - maxHeight, bottom, maxHeight };
+    },
+    async mount() {
+      await act(async () => {
+        root.render(createElement(MessageTranslationPanel, { message: msg, connection: { messageReading: store } }));
+      });
+      const trigger = findAll(log, (n) => n.tagName === "BUTTON" && (n.getAttribute("aria-label") ?? "").startsWith("Translation language:"))[0];
+      assert.ok(trigger);
+      trigger.getBoundingClientRect = () => triggerRect;
+      trigger.closest = (selector) => (selector === ".messages" ? scroller : null);
+      return trigger;
+    },
+    async fireScroll() {
+      await act(async () => {
+        for (const fn of [...(docListeners.get("scroll") ?? [])]) fn({ target: scroller });
+      });
+    },
+    async fireResize() {
+      await act(async () => {
+        for (const fn of [...(winListeners.get("resize") ?? [])]) fn();
+      });
+    },
+    async cleanup() {
+      store.close();
+      await act(async () => {
+        root.unmount();
+      });
+      scroller.parentNode?.removeChild(scroller);
+      globalThis.window.addEventListener = saved.winAdd;
+      globalThis.window.removeEventListener = saved.winRem;
+      doc.addEventListener = saved.docAdd;
+      doc.removeEventListener = saved.docRem;
+      globalThis.window.getComputedStyle = saved.getComputedStyle;
+      globalThis.window.innerWidth = saved.innerWidth;
+      globalThis.window.innerHeight = saved.innerHeight;
+      doc.documentElement.clientWidth = saved.clientWidth;
+      doc.documentElement.clientHeight = saved.clientHeight;
+      globalThis.ResizeObserver = saved.ResizeObserver;
+      globalThis.MutationObserver = saved.MutationObserver;
+    },
+  };
+}
+
+test("TranslationLanguagePicker stays inside .messages and never covers the header or composer", async () => {
+  const ctx = mountTranslationPickerInMessages(ensureFakeDom());
+  try {
+    // Near the bottom of .messages: viewport still has 339px below, but composer starts at y=649,
+    // so the menu must flip upward instead of overlapping the composer.
+    ctx.setTriggerRect({ top: 440, bottom: 461, left: 420, right: 500, width: 80, height: 21 });
+    const trigger = await ctx.mount();
+    await act(async () => clickNode(trigger));
+    let menu = ctx.openMenu();
+    assert.ok(menu);
+    assert.equal(menu.style.top, "auto", "must flip upward above the composer");
+    let bounds = ctx.menuVerticalBounds(menu);
+    assert.ok(bounds.top >= 123, `menu top (${bounds.top}) must not cover header (< 123)`);
+    assert.ok(bounds.bottom <= 649, `menu bottom (${bounds.bottom}) must not cover composer (> 649)`);
+    assert.equal(bounds.bottom, 435);
+
+    // In a short .messages viewport, menu clamps its height and position within [120, 260].
+    ctx.setScrollerRect({ top: 120, bottom: 260, left: 320, right: 1280, width: 960, height: 140 });
+    ctx.setTriggerRect({ top: 180, bottom: 201, left: 420, right: 500, width: 80, height: 21 });
+    await ctx.fireResize();
+    menu = ctx.openMenu();
+    assert.ok(menu);
+    bounds = ctx.menuVerticalBounds(menu);
+    assert.ok(bounds.top >= 120, `clamped top (${bounds.top}) must stay >= 120`);
+    assert.ok(bounds.bottom <= 260, `clamped bottom (${bounds.bottom}) must stay <= 260`);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("TranslationLanguagePicker closes when its trigger scrolls out of .messages", async () => {
+  const ctx = mountTranslationPickerInMessages(ensureFakeDom());
+  try {
+    const trigger = await ctx.mount();
+    await act(async () => clickNode(trigger));
+    assert.ok(ctx.openMenu(), "expected open language menu");
+
+    // Scrolling above .messages closes the menu and disconnects observers.
+    const observer = ctx.resizeObservers.at(-1);
+    ctx.setTriggerRect({ top: 80, bottom: 101, left: 420, right: 500, width: 80, height: 21 });
+    await ctx.fireScroll();
+    assert.equal(Boolean(ctx.openMenu()), false, "menu must close once trigger scrolls above .messages");
+    assert.equal(observer?.disconnected, true, "closing menu must disconnect ResizeObserver");
+
+    // Reopen when visible, then scroll below .messages -> closes again.
+    ctx.setTriggerRect({ top: 520, bottom: 541, left: 420, right: 500, width: 80, height: 21 });
+    await act(async () => clickNode(trigger));
+    assert.ok(ctx.openMenu(), "menu reopens when trigger is visible");
+    ctx.setTriggerRect({ top: 660, bottom: 681, left: 420, right: 500, width: 80, height: 21 });
+    await ctx.fireScroll();
+    assert.equal(Boolean(ctx.openMenu()), false, "menu must close once trigger scrolls below .messages");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("TranslationLanguagePicker follows its button when content above changes height without scrolling", async () => {
+  const ctx = mountTranslationPickerInMessages(ensureFakeDom());
+  try {
+    const trigger = await ctx.mount();
+    await act(async () => clickNode(trigger));
+    let menu = ctx.openMenu();
+    assert.ok(menu);
+    assert.equal(menu.style.top, "246px");
+
+    const observer = ctx.resizeObservers.at(-1);
+    assert.ok(observer, "expected ResizeObserver while menu is open");
+    assert.equal(observer.targets.has(ctx.log), true, "must observe message list content for layout shifts above");
+
+    // Photo above loads (+54px) without any scroll event firing: menu moves down +54px with its button.
+    ctx.setTriggerRect({ top: 274, bottom: 295, left: 420, right: 500, width: 80, height: 21 });
+    await act(async () => observer.cb());
+    menu = ctx.openMenu();
+    assert.ok(menu);
+    assert.equal(menu.style.top, "300px", "menu must follow trigger +54px down when content above grows");
+
+    // If a layout shift pushes the trigger below .messages, the menu closes cleanly.
+    ctx.setTriggerRect({ top: 660, bottom: 681, left: 420, right: 500, width: 80, height: 21 });
+    await act(async () => observer.cb());
+    assert.equal(Boolean(ctx.openMenu()), false, "menu must close when pushed below .messages by layout shift");
+  } finally {
+    await ctx.cleanup();
+  }
+});

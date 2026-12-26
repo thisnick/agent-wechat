@@ -6,6 +6,7 @@
 
 pub mod call_types;
 pub mod pcm_envelope;
+pub mod video_sps;
 
 /// Sender budget shared by the native camera encoder and daemon at 15 fps.
 pub fn video_send_kbps(width: u16, height: u16) -> u32 {

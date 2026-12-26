@@ -74,7 +74,7 @@ pub enum MessageResult<'a> {
 
 /// The value of an embedded message field. Its parts are joined when it is
 /// written more than once, which is how protobuf merges them.
-fn embedded(data: &[u8], field: u64) -> Result<Vec<u8>> {
+pub(crate) fn embedded(data: &[u8], field: u64) -> Result<Vec<u8>> {
     let mut value = Vec::new();
     for chunk in proto_chunks(data)? {
         if chunk.field == field {
@@ -111,14 +111,14 @@ fn text(data: &[u8], field: u64) -> Result<String> {
     Ok(text)
 }
 
-fn number_field(field: u64, value: u64) -> Vec<u8> {
+pub(crate) fn number_field(field: u64, value: u64) -> Vec<u8> {
     let mut out = Vec::new();
     var_out(field << 3, &mut out);
     var_out(value, &mut out);
     out
 }
 
-fn bytes_field(field: u64, value: &[u8]) -> Vec<u8> {
+pub(crate) fn bytes_field(field: u64, value: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     var_out(field << 3 | 2, &mut out);
     var_out(value.len() as u64, &mut out);
@@ -128,7 +128,7 @@ fn bytes_field(field: u64, value: &[u8]) -> Vec<u8> {
 
 /// Put the encoded `replacement` of `field` where the field was, or in field
 /// order when it is new. Every other byte is copied.
-fn replace(data: &[u8], field: u64, replacement: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn replace(data: &[u8], field: u64, replacement: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(data.len() + replacement.len());
     let chunks = proto_chunks(data)?;
     let known = chunks.iter().any(|chunk| chunk.field == field);
@@ -255,9 +255,12 @@ pub(crate) fn packed_bytes(column: Value) -> Option<Vec<u8>> {
     }
 }
 
-/// The column without a transcript or translation, for a recalled message.
+/// The column without a transcript, translation or safety check, for a
+/// recalled message.
 pub(crate) fn without_results(packed: &[u8]) -> Result<Vec<u8>> {
-    replace(&replace(packed, TRANSCRIPT, &[])?, TRANSLATION, &[])
+    let without_transcript = replace(packed, TRANSCRIPT, &[])?;
+    let without_translation = replace(&without_transcript, TRANSLATION, &[])?;
+    replace(&without_translation, crate::message_security::SECURITY, &[])
 }
 
 impl Message {
@@ -283,7 +286,7 @@ impl Message {
 /// Changes only `packed_info_data` of that row, in one transaction that reads
 /// the column again first, so what another writer saved in it meanwhile is
 /// kept. Applying the same result again changes nothing. Returns `false`, and
-/// writes nothing, when the row is gone or holds a recall notice.
+/// writes nothing, when the row is gone or holds a system or recall notice.
 pub fn apply_message_result(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -291,6 +294,39 @@ pub fn apply_message_result(
     result: MessageResult<'_>,
     options: &WriteOptions,
 ) -> Result<bool> {
+    let outcome = change_packed_info_with(
+        location,
+        keys,
+        source,
+        options,
+        |packed| updated(packed, result),
+        |_| Ok(()),
+    )?;
+    Ok(outcome.is_some())
+}
+
+/// What [`change_packed_info_with`] observed and wrote for an eligible message row.
+pub(crate) struct PackedInfoUpdate {
+    pub(crate) local_id: i64,
+    pub(crate) create_time: Option<i64>,
+    pub(crate) server_id: Option<i64>,
+    pub(crate) wrote: bool,
+    pub(crate) packed: Vec<u8>,
+}
+
+/// Replace `packed_info_data` of the message `source` with what `change` makes
+/// of it, running `before_commit` while the message transaction is still open
+/// so secondary-database validation can abort before anything commits. Returns
+/// `None`, and writes nothing, when the row is gone or holds a system or recall
+/// notice.
+pub(crate) fn change_packed_info_with<T>(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    source: &SourceMessageId,
+    options: &WriteOptions,
+    change: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+    before_commit: impl FnOnce(&PackedInfoUpdate) -> Result<T>,
+) -> Result<Option<(PackedInfoUpdate, T)>> {
     ownership(location, keys, options)?;
     let local = source.local_id.parse::<i64>().ok();
     let Some(local) = local.filter(|id| *id > 0 && id.to_string() == source.local_id) else {
@@ -308,29 +344,60 @@ pub fn apply_message_result(
     )?;
     let table = quote_identifier(&source.table);
     let tx = messages.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let row: Option<(Option<i64>, Value)> = tx
+    struct PackedRow {
+        local_type: Option<i64>,
+        create_time: Option<i64>,
+        server_id: Option<i64>,
+        packed: Value,
+    }
+    let row = tx
         .query_row(
-            &format!("SELECT local_type,packed_info_data FROM {table} WHERE local_id=?1"),
+            &format!(
+                "SELECT local_type,create_time,server_id,packed_info_data \
+                 FROM {table} WHERE local_id=?1"
+            ),
             [local],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok(PackedRow {
+                    local_type: row.get(0)?,
+                    create_time: row.get(1)?,
+                    server_id: row.get(2)?,
+                    packed: row.get(3)?,
+                })
+            },
         )
         .optional()?;
-    let Some((local_type, packed)) = row else {
-        return Ok(false);
+    let Some(PackedRow {
+        local_type,
+        create_time,
+        server_id,
+        packed,
+    }) = row
+    else {
+        return Ok(None);
     };
-    if local_type == Some(RECALLED) {
-        return Ok(false);
+    if matches!(local_type, Some(kind) if (kind & 0xffff_ffff) >= RECALLED) {
+        return Ok(None);
     }
     let packed = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
-    let changed = updated(&packed, result)?;
-    if changed != packed {
+    let changed = change(&packed)?;
+    let wrote = changed != packed;
+    let outcome = PackedInfoUpdate {
+        local_id: local,
+        create_time,
+        server_id,
+        wrote,
+        packed: changed,
+    };
+    let prepared = before_commit(&outcome)?;
+    if outcome.wrote {
         tx.execute(
             &format!("UPDATE {table} SET packed_info_data=?2 WHERE local_id=?1"),
-            rusqlite::params![local, changed],
+            rusqlite::params![local, outcome.packed],
         )?;
         tx.commit()?;
     }
-    Ok(true)
+    Ok(Some((outcome, prepared)))
 }
 
 #[cfg(test)]

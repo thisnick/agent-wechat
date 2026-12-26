@@ -42,6 +42,20 @@ export function ConversationScroll({
   );
 }
 
+const SCROLL_EDGE_THRESHOLD = 8;
+const UPWARD_SCROLL_EPSILON = 0.5;
+
+function distanceFromEnd(element: HTMLDivElement): number {
+  return element.scrollHeight - element.scrollTop - element.clientHeight;
+}
+
+function isStuckAutoscrollingAwayFromEnd(element: HTMLDivElement): boolean {
+  if (!element.hasAttribute("data-autoscrolling")) return false;
+  if (distanceFromEnd(element) <= SCROLL_EDGE_THRESHOLD) return false;
+  const scrollable = element.getAttribute("data-scrollable") ?? "";
+  return !scrollable.split(" ").includes("end");
+}
+
 function ConversationViewport({
   children,
   history,
@@ -55,9 +69,71 @@ function ConversationViewport({
 }) {
   const { scrollToEnd } = useMessageScroller();
   const [paging] = useState(() => new HistoryPaging());
+  const viewportRef = useRef<HTMLDivElement>(null);
   const upward = useRef(false);
+  const scrollbarIntent = useRef(false);
+  const tabFocusPending = useRef(false);
+  const tabStartTop = useRef<number | null>(null);
+  const releasingFollow = useRef(false);
   const previousTop = useRef<number | null>(null);
   const touchY = useRef<number | null>(null);
+
+  useEffect(() => {
+    let frame1: number | null = null;
+    let frame2: number | null = null;
+    const clearTabFocus = () => {
+      if (frame1 !== null) {
+        cancelAnimationFrame(frame1);
+        frame1 = null;
+      }
+      if (frame2 !== null) {
+        cancelAnimationFrame(frame2);
+        frame2 = null;
+      }
+      tabFocusPending.current = false;
+      tabStartTop.current = null;
+    };
+    const clearScrollbarIntent = () => {
+      scrollbarIntent.current = false;
+    };
+    const onDocumentKeyDown = (event: KeyboardEvent) => {
+      scrollbarIntent.current = false;
+      if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        clearTabFocus();
+        tabFocusPending.current = true;
+        tabStartTop.current = viewportRef.current?.scrollTop ?? null;
+        if (typeof requestAnimationFrame === "function") {
+          frame1 = requestAnimationFrame(() => {
+            frame1 = null;
+            frame2 = requestAnimationFrame(() => {
+              frame2 = null;
+              tabFocusPending.current = false;
+              tabStartTop.current = null;
+            });
+          });
+        }
+      } else {
+        clearTabFocus();
+      }
+    };
+    const onWindowPointerMove = (event: PointerEvent) => {
+      if (scrollbarIntent.current && event.buttons === 0) scrollbarIntent.current = false;
+    };
+    document.addEventListener("keydown", onDocumentKeyDown, true);
+    window.addEventListener("pointerup", clearScrollbarIntent);
+    window.addEventListener("pointercancel", clearScrollbarIntent);
+    window.addEventListener("pointermove", onWindowPointerMove);
+    window.addEventListener("blur", clearScrollbarIntent);
+    return () => {
+      clearTabFocus();
+      document.removeEventListener("keydown", onDocumentKeyDown, true);
+      window.removeEventListener("pointerup", clearScrollbarIntent);
+      window.removeEventListener("pointercancel", clearScrollbarIntent);
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("blur", clearScrollbarIntent);
+    };
+  }, []);
+
   // HubSession reports page errors. Automatic paging waits for another visit
   // to the edge after an error; the button always permits an intentional retry.
   const load = (automatic: boolean) => void paging.request(history, automatic).catch(() => {});
@@ -65,20 +141,71 @@ function ConversationViewport({
     if (element.scrollTop <= HISTORY_SCROLL_EDGE) load(true);
   }
   function followIfAtEnd(element: HTMLDivElement) {
-    if (element.scrollHeight - element.scrollTop - element.clientHeight <= 8) scrollToEnd({ behavior: "instant" });
+    if (distanceFromEnd(element) <= SCROLL_EDGE_THRESHOLD) scrollToEnd({ behavior: "instant" });
+  }
+  // MessageScroller only registers userScrollIntent on wheel, touchmove and
+  // navigation keys. If the reader drags the scrollbar or moves focus upward
+  // with Tab during the 180 ms autoscrolling window, MessageScroller ignores
+  // the upward scroll and stays stuck in following-bottom mode. Signal user
+  // intent through its wheel handler and re-sync scrollable state immediately.
+  function releaseAutoScroll(element: HTMLDivElement) {
+    if (releasingFollow.current) return;
+    releasingFollow.current = true;
+    try {
+      const wheelEvent =
+        typeof WheelEvent === "function"
+          ? new WheelEvent("wheel", { bubbles: true, cancelable: true })
+          : new Event("wheel", { bubbles: true, cancelable: true });
+      element.dispatchEvent(wheelEvent);
+      element.dispatchEvent(new Event("scroll"));
+    } finally {
+      releasingFollow.current = false;
+    }
   }
   return (
     <MessageScroller.Root className="message-scroller">
       <MessageScroller.Viewport
+        ref={viewportRef}
         className="messages"
         onScroll={(event) => {
+          if (releasingFollow.current) return;
           const element = event.currentTarget,
             top = element.scrollTop;
+          const scrolledUpByScrollbar = scrollbarIntent.current && previousTop.current !== null && top < previousTop.current - UPWARD_SCROLL_EPSILON;
+          const scrolledUpByTab =
+            tabFocusPending.current &&
+            tabStartTop.current !== null &&
+            top < tabStartTop.current - UPWARD_SCROLL_EPSILON &&
+            element.contains(document.activeElement);
+          if ((scrolledUpByScrollbar || scrolledUpByTab) && isStuckAutoscrollingAwayFromEnd(element)) {
+            if (scrolledUpByTab) {
+              tabFocusPending.current = false;
+              tabStartTop.current = null;
+            }
+            releaseAutoScroll(element);
+          }
           paging.observe(top);
           if (upward.current && previousTop.current !== null && top < previousTop.current) olderNearStart(element);
           previousTop.current = top;
         }}
+        onFocus={(event) => {
+          if (!tabFocusPending.current || tabStartTop.current === null) return;
+          const element = event.currentTarget;
+          if (!element.contains(event.target as Node)) return;
+          if (element.scrollTop < tabStartTop.current - UPWARD_SCROLL_EPSILON && isStuckAutoscrollingAwayFromEnd(element)) {
+            tabFocusPending.current = false;
+            tabStartTop.current = null;
+            releaseAutoScroll(element);
+          }
+        }}
         onWheel={(event) => {
+          if (releasingFollow.current) {
+            event.stopPropagation();
+            return;
+          }
+          scrollbarIntent.current = false;
+          tabFocusPending.current = false;
+          tabStartTop.current = null;
           if (event.defaultPrevented || event.ctrlKey) return;
           upward.current = event.deltaY < 0;
           if (upward.current) olderNearStart(event.currentTarget);
@@ -89,12 +216,18 @@ function ConversationViewport({
         onPointerDown={(event) => {
           // Ignore portal interactions outside the viewport's DOM subtree.
           if (!event.currentTarget.contains(event.target as Node)) return;
+          tabFocusPending.current = false;
+          tabStartTop.current = null;
           // Scrollbar dragging counts as user scrolling; clicking a quote
           // or restoring a cached position must not fetch older pages.
-          upward.current = event.target === event.currentTarget;
+          const primaryButton = event.button === undefined || event.button === 0;
+          const direct = primaryButton && event.target === event.currentTarget;
+          upward.current = direct;
+          scrollbarIntent.current = direct;
           previousTop.current = event.currentTarget.scrollTop;
         }}
         onKeyDown={(event) => {
+          scrollbarIntent.current = false;
           if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || (event.key === " " && event.target !== event.currentTarget)) return;
           upward.current = ["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey);
           if (upward.current) olderNearStart(event.currentTarget);
@@ -102,6 +235,9 @@ function ConversationViewport({
         }}
         onTouchStart={(event) => {
           upward.current = false;
+          scrollbarIntent.current = false;
+          tabFocusPending.current = false;
+          tabStartTop.current = null;
           touchY.current = event.touches.length === 1 ? event.touches[0].clientY : null;
         }}
         onTouchMove={(event) => {

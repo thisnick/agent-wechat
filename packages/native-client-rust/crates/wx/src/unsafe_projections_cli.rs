@@ -80,7 +80,9 @@ Warnings:\n\
 - Saved items cannot be undone without a backup once real sync supersedes them or another copy/backup of the profile is taken.\n\
 - Real WeChat sync always wins over a locally projected row (replacing it even if body, type, or time differ).\n\
 - Refuses type 50 (calls), 51, 10002, and any VoIP signaling XML.\n\
-- Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-save scope.\n\
+- Requires schemaVersion = 1 and allowUnsafeProtocol = true in the daemon's server config\n\
+  ($XDG_CONFIG_HOME/agent-wechat/server/config.toml, default ~/.config/agent-wechat/server/config.toml,\n\
+  or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and a dedicated token with the unsafe-save scope.\n\
   Refusing the owner token directly prevents accidents, but is not a security boundary against someone\n\
   holding the owner token (which can mint unsafe-save tokens).",
         group(clap::ArgGroup::new("content_input").required(true))
@@ -92,7 +94,9 @@ Removes one active message row previously written by `wx unsafe project message`
 Warnings:\n\
 - Removes only the local row created by this projection ID; never recalls or deletes a message on WeChat.\n\
 - Refuses any row that has already been superseded by real WeChat sync or modified outside unsafe projection.\n\
-- Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-save scope.")]
+- Requires schemaVersion = 1 and allowUnsafeProtocol = true in the daemon's server config\n\
+  ($XDG_CONFIG_HOME/agent-wechat/server/config.toml, default ~/.config/agent-wechat/server/config.toml,\n\
+  or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and a dedicated token with the unsafe-save scope.")]
     Undo {
         /// Unsafe projection ID (`uproj_...`) returned by `wx unsafe project message`.
         projection_id: String,

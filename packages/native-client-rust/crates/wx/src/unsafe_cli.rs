@@ -36,7 +36,9 @@ Warnings:\n\
 - Sign-in, session-renewal, or sign-out requests can desynchronize or break your live daemon session (only session cookies are updated, never session keys) and may require a fresh phone login.\n\
 - Timed-out or interrupted requests are reported as uncertain (exit 8) and are never retried automatically.\n\
 - Request and reply bytes are never logged, stored in the sidecar, or included in error output.\n\
-- Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-rpc scope.\n\
+- Requires schemaVersion = 1 and allowUnsafeProtocol = true in the daemon's server config\n\
+  ($XDG_CONFIG_HOME/agent-wechat/server/config.toml, default ~/.config/agent-wechat/server/config.toml,\n\
+  or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and a dedicated token with the unsafe-rpc scope.\n\
   Refusing the owner token directly prevents accidents, but is not a security boundary against someone\n\
   holding the owner token (which can mint unsafe-rpc tokens).",
         group(clap::ArgGroup::new("body_input").required(true))
@@ -89,7 +91,9 @@ Boundaries and warnings:\n\
 - User handlers only observe pushes agent-wechat does not handle; they can never replace, delay, or veto built-in processing.\n\
 - When a later release of agent-wechat learns to handle a push or card subtype, built-in processing takes over automatically and that push no longer reaches user handlers.\n\
 - Audio and video call signaling is excluded completely.\n\
-- Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-read scope.\n\
+- Requires schemaVersion = 1 and allowUnsafeProtocol = true in the daemon's server config\n\
+  ($XDG_CONFIG_HOME/agent-wechat/server/config.toml, default ~/.config/agent-wechat/server/config.toml,\n\
+  or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and a dedicated token with the unsafe-read scope.\n\
   Refusing the owner token directly prevents accidents, but is not a security boundary against someone\n\
   holding the owner token (which can mint unsafe-read tokens)."
     )]
@@ -98,7 +102,9 @@ Boundaries and warnings:\n\
     #[command(long_about = "UNSUPPORTED — ADVANCED USE ONLY.\n\n\
 Read raw stored XML/content and source metadata for one saved non-call message.\n\
 Refuses recalled messages, type-50 call records, and VoIP signaling XML.\n\
-Requires allowUnsafeProtocol = true in server/config.toml and a dedicated token with the unsafe-read scope.")]
+Requires schemaVersion = 1 and allowUnsafeProtocol = true in the daemon's server config\n\
+($XDG_CONFIG_HOME/agent-wechat/server/config.toml, default ~/.config/agent-wechat/server/config.toml,\n\
+or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and a dedicated token with the unsafe-read scope.")]
     MessageRaw {
         /// Public message ID to read raw stored content for.
         message_id: String,

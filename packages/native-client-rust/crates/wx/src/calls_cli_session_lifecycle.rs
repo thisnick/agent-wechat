@@ -436,6 +436,13 @@ pub(super) async fn drain_recordings(
     bus: &Arc<SharedEventBus>,
 ) {
     let drain_deadline = tokio::time::Instant::now() + SHUTDOWN_RECORDING_DRAIN_TIMEOUT;
+    if !state.rec_jobs.is_empty() {
+        state.rec_jobs.begin_shutdown(ShutdownBudget::from_total(
+            Instant::now(),
+            SHUTDOWN_RECORDING_FINISH_BUDGET,
+            SHUTDOWN_RECORDING_COPY_RESERVE,
+        ));
+    }
     while !state.rec_jobs.is_empty() {
         let now = tokio::time::Instant::now();
         if now >= drain_deadline {
