@@ -1185,4 +1185,158 @@ async fn uploaded_file_supersedes_non_notice_unsafe_projection_at_notice_id() {
             .await
             .unwrap_err()
     ));
+    let events = core.store.events("one", 0, 100).unwrap();
+    assert!(
+        events.iter().any(|ev| {
+            ev.kind == "message.updated"
+                && ev.data["messageId"] == p_notice.message_id
+                && ev.data["origin"] == UNSAFE_LOCAL_ORIGIN
+        }),
+        "removing a projected row at notice_id must emit message.updated naming the removed row"
+    );
+}
+
+#[tokio::test]
+async fn uploaded_file_from_other_group_sender_preserves_projected_notice_id() {
+    let (_dir, core) = fixture();
+
+    // Member A has a projected row at serverId 5305 in a group.
+    let p_member_a = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: "room@chatroom".into(),
+                direction: crate::MessageDirection::Incoming,
+                sender_id: Some("member_a".into()),
+                message_type: 1,
+                server_id: "5305".into(),
+                create_time: 1_700_000_630,
+                content: "Member A projected message".into(),
+                summary: "Member A projected message".into(),
+                source: None,
+                source_push_id: Some("push_group_5305".into()),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Member B sends a real uploaded file (5306) whose overwrite_newmsgid names 5305.
+    let file_xml = b"member_b:\n<msg><appmsg><title>b-file.pdf</title><type>6</type>\
+                     <appattach><totallen>1024</totallen><attachid>att_5306</attachid>\
+                     <fileext>pdf</fileext><overwrite_newmsgid>5305</overwrite_newmsgid>\
+                     </appattach></appmsg></msg>";
+    apply_real_commands(
+        &core,
+        "real-group-file-5306",
+        vec![add(
+            49,
+            "room@chatroom",
+            "synthetic_self",
+            file_xml,
+            5306,
+            1_700_000_635,
+        )],
+    );
+
+    let group_msgs = core
+        .messages("one", "room@chatroom", Some(20), None)
+        .unwrap();
+    let items = group_msgs["items"].as_array().unwrap();
+    assert!(
+        items.iter().any(|m| m["serverId"] == "5305"),
+        "member A's projection must remain untouched when another sender names its serverId"
+    );
+    let file_row = items
+        .iter()
+        .find(|m| m["serverId"] == "5306")
+        .expect("member B's real file must still be saved");
+    assert_eq!(file_row["type"], 49);
+    assert_eq!(file_row["appMessageType"], 6);
+
+    // Member A's projection is still active and undoable.
+    let undone = core
+        .undo_unsafe_projection("one", &p_member_a.projection_id)
+        .await
+        .unwrap();
+    assert!(undone.deleted);
+}
+
+#[tokio::test]
+async fn uploaded_file_reconciliation_supersedes_projection_at_file_server_id() {
+    let (_dir, core) = fixture();
+
+    // 1. Real upload notice (49/74) arrives at serverId 5310 from peer.
+    let notice_xml = b"<msg><appmsg><title>report.pdf</title><type>74</type>\
+                       <appattach><totallen>4096</totallen><fileext>pdf</fileext></appattach>\
+                       </appmsg></msg>";
+    apply_real_commands(
+        &core,
+        "real-upload-notice-5310",
+        vec![add(
+            49,
+            "peer",
+            "synthetic_self",
+            notice_xml,
+            5310,
+            1_700_000_640,
+        )],
+    );
+
+    // 2. An unsafe local projection occupies the file's own serverId 5311.
+    let p_file = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: "peer".into(),
+                direction: crate::MessageDirection::Incoming,
+                sender_id: Some("peer".into()),
+                message_type: 1,
+                server_id: "5311".into(),
+                create_time: 1_700_000_642,
+                content: "Placeholder at file serverId".into(),
+                summary: "Placeholder at file serverId".into(),
+                source: None,
+                source_push_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 3. Real uploaded file (49/6) arrives at serverId 5311 naming notice 5310,
+    // exercising `complete_upload` with `superseded = Some(...)`.
+    let file_xml = b"<msg><appmsg><title>report.pdf</title><type>6</type>\
+                     <appattach><totallen>4096</totallen><attachid>att_5311</attachid>\
+                     <fileext>pdf</fileext><overwrite_newmsgid>5310</overwrite_newmsgid>\
+                     </appattach></appmsg></msg>";
+    apply_real_commands(
+        &core,
+        "real-upload-file-5311",
+        vec![add(
+            49,
+            "peer",
+            "synthetic_self",
+            file_xml,
+            5311,
+            1_700_000_645,
+        )],
+    );
+
+    let peer_msgs = core.messages("one", "peer", Some(20), None).unwrap();
+    let items = peer_msgs["items"].as_array().unwrap();
+    assert!(
+        items.iter().all(|m| m["serverId"] != "5310"),
+        "real upload notice 5310 must be replaced by uploaded file 5311"
+    );
+    let file_row = items
+        .iter()
+        .find(|m| m["serverId"] == "5311")
+        .expect("real uploaded file 5311 must replace the unsafe projection");
+    assert_eq!(file_row["type"], 49);
+    assert_eq!(file_row["appMessageType"], 6);
+    assert!(codes::UNSAFE_PROJECTION_SUPERSEDED.is_in(
+        &core
+            .undo_unsafe_projection("one", &p_file.projection_id)
+            .await
+            .unwrap_err()
+    ));
 }

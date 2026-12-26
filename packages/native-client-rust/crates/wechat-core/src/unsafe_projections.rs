@@ -674,6 +674,22 @@ impl Core {
         Ok(anyhow::anyhow!(codes::UNSAFE_PROJECTION_NOT_FOUND))
     }
 
+    /// Look up the recorded sender of an active unsafe local projection at
+    /// `(peer, server_id)`, if one exists.
+    pub(crate) fn active_unsafe_projection_sender(
+        &self,
+        account: &str,
+        peer: &str,
+        server_id: &str,
+    ) -> Result<Option<String>> {
+        Ok(self
+            .load_sealed_runtime::<UnsafeProjectionRecord>(
+                account,
+                &peer_server_key(peer, server_id),
+            )?
+            .map(|record| record.sender))
+    }
+
     /// Remove any active unsafe projection at `(peer, server_id)` before a
     /// pre-write sync lookup (`pin_notice_already_saved`, `apply_payment_control`)
     /// so the real sync command runs its normal write and supersedes cleanly.
@@ -788,17 +804,30 @@ impl Core {
             superseded_at: chrono::Utc::now().timestamp(),
         };
         self.save_sealed_runtime(account, &superseded_key(&record.id), &tombstone)?;
-        if let Some(real_id) = real_message_id {
+        let target_id = match real_message_id {
+            Some(real_id) => Some(real_id.to_owned()),
+            None => record
+                .source_id
+                .as_ref()
+                .map(crate::message_id)
+                .transpose()?,
+        };
+        if let Some(target_id) = target_id {
+            let (event_origin, event_direction) = if real_message_id.is_some() {
+                (origin, crate::MessageDirection::of(outgoing))
+            } else {
+                (UNSAFE_LOCAL_ORIGIN, record.direction)
+            };
             let updated = crate::MessageUpdatedEvent {
                 change: None,
-                direction: crate::MessageDirection::of(outgoing),
-                message_id: real_id.to_owned(),
-                origin: origin.to_owned(),
+                direction: event_direction,
+                message_id: target_id,
+                origin: event_origin.to_owned(),
                 thread_id: record.thread_id.clone(),
             };
             self.store.append_event_once(
                 account,
-                &format!("unsafe-superseded:{receipt}"),
+                &format!("unsafe-superseded:{receipt}:{}", record.id),
                 &updated,
             )?;
         }

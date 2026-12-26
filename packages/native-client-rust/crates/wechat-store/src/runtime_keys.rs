@@ -391,7 +391,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     event("event:unsafe-proj:", 18 + ID),
     event("event:unsafe-proj-undo:", 23 + ID),
     event("event:unsafe-proj-undo-msg:", 27 + ID),
-    event("event:unsafe-superseded:", 24 + RECEIPT),
+    event("event:unsafe-superseded:", 24 + RECEIPT + 1 + ID),
 ];
 
 /// Where a key belongs.
