@@ -244,6 +244,7 @@ fn sps_parser_applies_cropping_sub_layers_and_h264_extensions() {
         max_height: 480,
         max_fps: 15,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     for (first, second) in [(&sd_wide, &square_tall), (&square_tall, &sd_wide)] {
         let mut combined = first.clone();
@@ -290,6 +291,7 @@ fn fits_video_bounds_checks_orientation_independent_edges() {
         max_height,
         max_fps: 15,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     let sd = fmt(640, 480);
     assert!(fits_video_bounds((640, 480), sd));
@@ -1075,6 +1077,7 @@ fn p2s_size_format_for_receive_matches_client_bounds() {
         max_height,
         max_fps: 24,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     assert_eq!(p2s_size_format_for_receive(None), P2S_MAX_SIZE_FORMAT_640);
     assert_eq!(
@@ -1093,4 +1096,73 @@ fn p2s_size_format_for_receive_matches_client_bounds() {
         p2s_size_format_for_receive(Some(mk(480, 360))),
         P2S_MAX_SIZE_FORMAT_480
     );
+}
+
+#[tokio::test]
+async fn passthrough_updates_wxcm_rotation_flags_mid_call_without_restarting() {
+    let (_svc, _client, mut media, sink, fmt) = setup_direct_video_session(
+        vec![CallVideoCodec::H265],
+        Some(640),
+        Some(480),
+        CallVideoCodec::H265,
+    )
+    .await;
+    let mut tracks = BTreeMap::new();
+    tracks.insert(VIDEO_RECEIVE_TRACK_BASE, RxTrackBridge::new(1));
+    let mut early_cache = EarlyConferenceFrameCache::new();
+    let (kf_tx, kf_rx) = mpsc::sync_channel(8);
+    let runtime = tokio::runtime::Handle::current();
+
+    let mut sd_idr = build_hevc_sps(0, 480, 640, None);
+    sd_idr.extend_from_slice(&[0, 0, 0, 1, 0x26, 0x01, 0xdd]);
+    let sd_p = vec![0, 0, 0, 1, 0x02, 0x01, 0xee];
+
+    let sequence: [(u32, u8, bool, u16); 5] = [
+        (1, 1, true, 90),
+        (2, 2, false, 0),
+        (3, 3, false, 270),
+        (4, 4, false, 180),
+        (5, 1, false, 90),
+    ];
+
+    let start_attempts = tokio::task::spawn_blocking(move || {
+        let mut attempts = 0u32;
+        let mut failing_starter = |_cfg: TranscodeConfig| -> Result<VideoTranscoder> {
+            attempts += 1;
+            anyhow::bail!("unexpected transcoder start on orientation change")
+        };
+        for &(frame_index, orient, is_idr, _) in &sequence {
+            let mut frame = wire_frame(
+                VideoWireCodec::H265,
+                frame_index,
+                if is_idr { sd_idr.clone() } else { sd_p.clone() },
+            );
+            frame.orientation = orient;
+            frame.is_keyframe = is_idr;
+            frame.has_codec_config = is_idr;
+            process_rx_video_frame_with(
+                false,
+                fmt,
+                frame,
+                &mut tracks,
+                &mut early_cache,
+                &kf_tx,
+                None,
+                &sink,
+                &runtime,
+                false,
+                &mut failing_starter,
+            );
+        }
+        attempts
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(start_attempts, 0);
+    assert!(kf_rx.try_recv().is_err());
+    for &(_, _, _, expected_deg) in &sequence {
+        let (kind, rot, _) = recv_next_video(&mut media).await;
+        assert_eq!((kind, rot), (MediaPayloadKind::H265AnnexB, expected_deg));
+    }
 }

@@ -1,4 +1,36 @@
 use super::*;
+use wechat_calls::session::DirectVideoTxOrientation;
+
+pub(super) fn send_format_for_protocol(
+    format: CallVideoFormat,
+    protocol_version: u32,
+) -> CallVideoFormat {
+    if protocol_version >= CALL_PROTOCOL_VERSION {
+        format
+    } else {
+        CallVideoFormat {
+            rotation_degrees: None,
+            ..format
+        }
+    }
+}
+
+impl BackendSink {
+    pub async fn set_video_wire_codec(&self, codec: CallVideoCodec) -> Result<()> {
+        self.set_video_wire_profile(codec, DirectVideoTxOrientation::Rotated90Ccw)
+            .await
+    }
+    pub async fn set_video_wire_profile(
+        &self,
+        codec: CallVideoCodec,
+        tx_orientation: DirectVideoTxOrientation,
+    ) -> Result<()> {
+        self.service
+            .upgrade()
+            .ok_or_else(|| error(CallErrorCode::Closed))?
+            .set_video_wire_profile_inner(&self.ticket, codec, tx_orientation)
+    }
+}
 
 impl CallService {
     fn to_codec(codec: CallVideoCodec) -> wechat_calls::video_codec::VideoCodec {
@@ -59,16 +91,72 @@ impl CallService {
         }
         Ok(())
     }
+    pub(super) fn set_video_wire_profile_inner(
+        &self,
+        ticket: &Ticket,
+        codec: CallVideoCodec,
+        tx_orientation: DirectVideoTxOrientation,
+    ) -> Result<()> {
+        let mut state = self.lock()?;
+        if !self.ticket_current(&state, ticket) {
+            return Err(error(CallErrorCode::Stale));
+        }
+        let call = state
+            .call
+            .as_mut()
+            .filter(|call| call.identity == ticket.identity())
+            .ok_or_else(|| error(CallErrorCode::Stale))?;
+        let client_video = call.client_video.clone();
+        if call.video_wire_codec != codec || call.video_tx_orientation != tx_orientation {
+            call.video_wire_codec = codec;
+            call.video_tx_orientation = tx_orientation;
+            if call.call_type == CallType::Video {
+                (call.video_send_format, call.video_receive_format) = self
+                    .negotiate_video_formats_with_orientation(
+                        codec,
+                        tx_orientation,
+                        client_video.as_ref(),
+                        &call.peer,
+                    );
+            }
+        }
+        Ok(())
+    }
     pub(super) fn negotiate_video_formats(
         &self,
         wire: CallVideoCodec,
         video: Option<&CallVideoCapabilities>,
         peer: &str,
     ) -> (Option<CallVideoFormat>, Option<CallVideoFormat>) {
+        self.negotiate_video_formats_with_orientation(
+            wire,
+            DirectVideoTxOrientation::Rotated90Ccw,
+            video,
+            peer,
+        )
+    }
+    pub(super) fn negotiate_video_formats_with_orientation(
+        &self,
+        wire: CallVideoCodec,
+        tx_orientation: DirectVideoTxOrientation,
+        video: Option<&CallVideoCapabilities>,
+        peer: &str,
+    ) -> (Option<CallVideoFormat>, Option<CallVideoFormat>) {
         let hd = !peer.ends_with("@chatroom");
+        let send_orientation = if hd {
+            tx_orientation
+        } else {
+            DirectVideoTxOrientation::Rotated90Ccw
+        };
         (
-            Self::negotiate_video_format(wire, video, true, hd),
-            Self::negotiate_video_format(wire, video, false, hd),
+            Self::negotiate_video_format(wire, video, true, hd, send_orientation),
+            Self::negotiate_video_format(
+                wire,
+                video,
+                false,
+                hd,
+                DirectVideoTxOrientation::Rotated90Ccw,
+            ),
         )
     }
     fn negotiate_video_format(
@@ -76,6 +164,7 @@ impl CallService {
         client_video: Option<&CallVideoCapabilities>,
         is_send: bool,
         hd: bool,
+        tx_orientation: DirectVideoTxOrientation,
     ) -> Option<CallVideoFormat> {
         let video = client_video?;
         let codecs = if is_send {
@@ -113,6 +202,13 @@ impl CallService {
             .max_fps
             .unwrap_or(15)
             .clamp(1, if hd { 24 } else { 15 });
+        let rotation_degrees = is_send.then(|| {
+            if codec == CallVideoCodec::Jpeg {
+                0
+            } else {
+                tx_orientation.client_rotation_degrees()
+            }
+        });
         Some(CallVideoFormat {
             codec,
             mode: if passthrough {
@@ -125,6 +221,7 @@ impl CallService {
             max_fps,
             bitrate_kbps: (!passthrough && codec != CallVideoCodec::Jpeg)
                 .then(|| wechat_call_contracts::video_send_kbps(max_width, max_height)),
+            rotation_degrees,
         })
     }
 }
@@ -289,5 +386,64 @@ mod tests {
             );
             assert_eq!(recv.unwrap().bitrate_kbps, Some(1500));
         }
+    }
+
+    #[test]
+    fn desktop_orientation_sets_zero_rotation_on_v5_and_omits_for_older_clients_and_conferences() {
+        let service = CallService::new(Arc::new(DummyBackend));
+        let caps = CallVideoCapabilities {
+            send_codecs: vec![CallVideoCodec::H265, CallVideoCodec::H264],
+            receive_codecs: vec![CallVideoCodec::H265],
+            max_width: Some(1920),
+            max_height: Some(1080),
+            max_fps: Some(24),
+        };
+
+        // Direct desktop peer: send format requests 0° upright on v5, receive keeps None.
+        let (desktop_send, desktop_recv) = service.negotiate_video_formats_with_orientation(
+            CallVideoCodec::H265,
+            DirectVideoTxOrientation::Upright,
+            Some(&caps),
+            "peer",
+        );
+        let desktop_send = desktop_send.expect("desktop send format");
+        assert_eq!(desktop_send.rotation_degrees, Some(0));
+        assert!(!desktop_send.pre_rotate_send_ccw());
+        assert_eq!(desktop_recv.expect("desktop recv").rotation_degrees, None);
+        // Older v3/v4 clients never see the new `rotationDegrees` field (preventing deny_unknown_fields failure).
+        assert_eq!(
+            send_format_for_protocol(desktop_send, 4).rotation_degrees,
+            None
+        );
+        assert_eq!(
+            send_format_for_protocol(desktop_send, 3).rotation_degrees,
+            None
+        );
+        assert_eq!(
+            send_format_for_protocol(desktop_send, CALL_PROTOCOL_VERSION).rotation_degrees,
+            Some(0)
+        );
+
+        // Direct mobile/unknown peer: send format keeps 90° CCW pre-rotation hint.
+        let (mobile_send, _) = service.negotiate_video_formats_with_orientation(
+            CallVideoCodec::H265,
+            DirectVideoTxOrientation::Rotated90Ccw,
+            Some(&caps),
+            "peer",
+        );
+        let mobile_send = mobile_send.expect("mobile send format");
+        assert_eq!(mobile_send.rotation_degrees, Some(90));
+        assert!(mobile_send.pre_rotate_send_ccw());
+
+        // Conferences always stay on 90° CCW regardless of the passed orientation.
+        let (conf_send, _) = service.negotiate_video_formats_with_orientation(
+            CallVideoCodec::H265,
+            DirectVideoTxOrientation::Upright,
+            Some(&caps),
+            "room@chatroom",
+        );
+        let conf_send = conf_send.expect("conference send format");
+        assert_eq!(conf_send.rotation_degrees, Some(90));
+        assert!(conf_send.pre_rotate_send_ccw());
     }
 }

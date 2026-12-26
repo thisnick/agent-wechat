@@ -322,8 +322,13 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
         };
         self.trace.rx_pkts += 1;
         if let Some(hdr) = batch.header {
-            self.trace
-                .rsm_header(self.video_trace, opened, channel_stream_id, raw, &hdr);
+            self.trace.rsm_header(
+                self.video_trace,
+                opened.extension_byte(),
+                channel_stream_id,
+                raw,
+                &hdr,
+            );
         }
         if let Some(err) = batch.ingest_error {
             self.trace.drops += 1;
@@ -438,6 +443,8 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
         // retransmitting it; the payloads are not interpreted.
         if let Ok(Some(data)) = rudp::parse_rudp_data(opened.payload()) {
             self.rx_trace.rudp_data(&data);
+            self.trace
+                .rudp_data(self.video_trace, &data, opened.payload());
             if let Some(acked) = self.rudp_acks.record(data.stream_id, data.pkt_num) {
                 // Official clients stamp RUDP packets with wall-clock
                 // milliseconds, as in relay check-in.

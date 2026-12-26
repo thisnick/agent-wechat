@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::{broadcast, mpsc};
-use wechat_calls::audio::AudioFormat;
+use wechat_calls::{audio::AudioFormat, session::DirectVideoTxOrientation};
 #[path = "service/ingress.rs"]
 mod ingress;
 #[path = "service/output.rs"]
@@ -356,12 +356,6 @@ impl BackendSink {
                 payload,
             )
     }
-    pub async fn set_video_wire_codec(&self, codec: CallVideoCodec) -> Result<()> {
-        self.service
-            .upgrade()
-            .ok_or_else(|| error(CallErrorCode::Closed))?
-            .set_video_wire_codec(&self.ticket, codec)
-    }
     pub fn negotiated_video_formats(
         &self,
     ) -> Result<(Option<CallVideoFormat>, Option<CallVideoFormat>)> {
@@ -635,6 +629,7 @@ struct Peer {
     account: String,
     authority: AccountAuthority,
     principal: String,
+    protocol_version: u32,
     control: bool,
     incoming_ready: Option<CallReadyScope>,
     video: Option<CallVideoCapabilities>,
@@ -675,6 +670,7 @@ struct LiveCall {
     camera_enabled: bool,
     video_watch: VideoWatch,
     video_wire_codec: CallVideoCodec,
+    video_tx_orientation: DirectVideoTxOrientation,
     client_video: Option<CallVideoCapabilities>,
     video_send_format: Option<CallVideoFormat>,
     video_receive_format: Option<CallVideoFormat>,
@@ -708,6 +704,7 @@ struct MediaSyncState {
 struct MediaPeer {
     client: String,
     identity: CallIdentity,
+    protocol_version: u32,
     stream: MediaStream,
     output: wechat_calls::pcm_output::PcmOutput,
     video_started_generation: Option<u32>,
@@ -1273,6 +1270,7 @@ impl CallService {
                 account: account.into(),
                 authority,
                 principal: principal.into(),
+                protocol_version,
                 control: can_control,
                 incoming_ready: None,
                 video: None,
@@ -1385,6 +1383,7 @@ impl CallService {
             camera_enabled: false,
             video_watch: VideoWatch::default(),
             video_wire_codec: CallVideoCodec::H265,
+            video_tx_orientation: DirectVideoTxOrientation::Rotated90Ccw,
             client_video: None,
             video_send_format: None,
             video_receive_format: None,
@@ -1595,21 +1594,25 @@ impl CallService {
             }
         }
         if let Some(format) = format {
-            let event = CallEvent::TrackUpdated {
+            let track_event = |ver| CallEvent::TrackUpdated {
                 call_id: call_id.into(),
                 track: CallTrack::Video {
                     id: VIDEO_SEND_TRACK_ID,
                     generation,
                     direction: CallTrackDirection::Send,
-                    format,
+                    format: video::send_format_for_protocol(format, ver),
                     participant_id: None,
                     active: enabled,
                 },
             };
             for media in s.media.values().filter(|media| media.identity == identity) {
-                let _ = media.frames.control(event.clone());
+                let _ = media.frames.control(track_event(media.protocol_version));
             }
-            if Self::emit(s, client, event).is_err() {
+            let client_ver = s
+                .clients
+                .get(client)
+                .map_or(CALL_LEGACY_PROTOCOL_VERSION, |p| p.protocol_version);
+            if Self::emit(s, client, track_event(client_ver)).is_err() {
                 self.drop_client(s, client);
             }
         }
@@ -2078,6 +2081,7 @@ impl CallService {
                         camera_enabled: initial_camera,
                         video_watch: VideoWatch::default(),
                         video_wire_codec,
+                        video_tx_orientation: DirectVideoTxOrientation::Rotated90Ccw,
                         client_video: client_video.clone(),
                         video_send_format,
                         video_receive_format,
@@ -2852,7 +2856,7 @@ impl CallService {
                     id: VIDEO_SEND_TRACK_ID,
                     generation: c.video_send_generation,
                     direction: CallTrackDirection::Send,
-                    format,
+                    format: video::send_format_for_protocol(format, protocol_version),
                     participant_id: None,
                     active: c.camera_enabled,
                 });
@@ -2916,6 +2920,7 @@ impl CallService {
                 MediaPeer {
                     client: client.into(),
                     identity: identity.clone(),
+                    protocol_version,
                     stream: MediaStream::new(AUDIO_SEND_TRACK_ID, generation)
                         .map_err(|_| error(CallErrorCode::InvalidRequest))?,
                     output: wechat_calls::pcm_output::PcmOutput::new(
@@ -3069,27 +3074,6 @@ impl CallService {
             .checked_add(samples.len() as u64)
             .ok_or_else(|| error(CallErrorCode::Capacity))?;
         self.received_track_audio_locked(&mut s, identity, header, samples)
-    }
-
-    fn set_video_wire_codec(&self, ticket: &Ticket, codec: CallVideoCodec) -> Result<()> {
-        let mut state = self.lock()?;
-        if !self.ticket_current(&state, ticket) {
-            return Err(error(CallErrorCode::Stale));
-        }
-        let call = state
-            .call
-            .as_mut()
-            .filter(|call| call.identity == ticket.identity())
-            .ok_or_else(|| error(CallErrorCode::Stale))?;
-        let client_video = call.client_video.clone();
-        if call.video_wire_codec != codec {
-            call.video_wire_codec = codec;
-            if call.call_type == CallType::Video {
-                (call.video_send_format, call.video_receive_format) =
-                    self.negotiate_video_formats(codec, client_video.as_ref(), &call.peer);
-            }
-        }
-        Ok(())
     }
 
     fn peer_keyframe_requested(&self, identity: &CallIdentity) -> Result<()> {

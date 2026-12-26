@@ -966,7 +966,7 @@ pub struct RsmPacketHeader {
     pub virtual_frame_orientation: Option<u8>,
     /// True when `EncFecHeader` byte 0 bit 2 marks an IDR/keyframe packet.
     pub is_iframe: bool,
-    /// True when the header matches a virtual-frame metadata packet (`s = 1, r = 0, x = 1, pkg_idx = 3`).
+    /// True when the header matches a virtual-frame metadata packet (`s = 1, r = 0, pkg_idx = 3`).
     pub is_virtual_frame: bool,
     /// Number of framed sections (`(hdr[12] & 0x03) + 1`, `1..=4`).
     pub frame_count: u8,
@@ -1092,11 +1092,10 @@ pub fn parse_rsm_packet_header(packet: &[u8]) -> Result<RsmPacketHeader> {
     let payload_offset = 3 + 21 + ext_len;
     let payload = &packet[payload_offset..];
 
-    // Virtual-frame metadata packets (`s = 1, r = 0, x = 1, pkg_idx = 3`) carry the
+    // Virtual-frame metadata packets (`s = 1, r = 0, pkg_idx = 3`) carry the
     // `workMode = 3` protobuf header (including `field 3 = orientation`) after a
     // 128-byte leading block and do not advance `pkg_seq`.
-    let is_virtual_frame =
-        s_per_group == 1 && r_per_group == 0 && x_groups == 1 && pkg_idx_in_group == 3;
+    let is_virtual_frame = s_per_group == 1 && r_per_group == 0 && pkg_idx_in_group == 3;
     let virtual_frame_orientation = if is_virtual_frame && payload.len() > 0x80 {
         p::decode(&payload[0x80..])
             .ok()
@@ -1657,6 +1656,7 @@ struct StreamReassembler {
     last_timestamp_ms: Option<u32>,
     arrival_counter: u64,
     vf_orientation: Option<u8>,
+    vf_orientation_ts: Option<u32>,
     pending_drops: Vec<u32>,
     /// `(frame index, timestamp)` of recently emitted frames, so a late paced packet of an
     /// emitted frame is told apart from an encoder restart that reuses its index.
@@ -1969,8 +1969,41 @@ impl StreamReassembler {
         }
     }
 
+    /// Clear `vf_orientation` across an encoder restart only when the restarted
+    /// packet's own header carries an explicit display orientation (`1..=4`) and
+    /// the recorded virtual frame is from before the restart. Fixed `workMode = 3`
+    /// media headers (`5`) and unset codes (`0`, `6..=7`) never erase a known
+    /// orientation.
+    fn clear_stale_vf_orientation_on_restart(
+        &mut self,
+        restart_timestamp_ms: u32,
+        restart_header_orientation: u8,
+    ) {
+        let prev_ts = self
+            .last_timestamp_ms
+            .or_else(|| self.ready.values().map(|rf| rf.frame.timestamp_ms).max());
+        let vf_belongs_to_restart = self.vf_orientation_ts.is_some_and(|vf_ts| {
+            same_paced_frame(vf_ts, restart_timestamp_ms)
+                && prev_ts.is_none_or(|prev_ts| {
+                    let delta = vf_ts.wrapping_sub(prev_ts);
+                    let ts_advanced = delta > 0 && delta < 0x8000_0000;
+                    let low_reset = vf_ts < 1000 && prev_ts.saturating_sub(vf_ts) > 5000;
+                    ts_advanced || low_reset
+                })
+        });
+        let header_carries_orientation = (1..=4).contains(&restart_header_orientation);
+        if header_carries_orientation && !vf_belongs_to_restart {
+            self.vf_orientation = None;
+            self.vf_orientation_ts = None;
+        }
+    }
+
     /// Forget everything about the frames before an encoder restart.
-    fn restart(&mut self) {
+    fn restart(&mut self, restart_timestamp_ms: u32, restart_header_orientation: u8) {
+        self.clear_stale_vf_orientation_on_restart(
+            restart_timestamp_ms,
+            restart_header_orientation,
+        );
         self.active.clear();
         self.ready.clear();
         self.absent.clear();
@@ -2008,12 +2041,13 @@ impl StreamReassembler {
         let pkg_idx_in_group = usize::from(header.pkg_idx_in_group);
         let payload = &packet[header.payload_offset..];
 
-        // Virtual-frame metadata packets (`s = 1, r = 0, x = 1, pkg_idx = 3`) carry the
+        // Virtual-frame metadata packets (`s = 1, r = 0, pkg_idx = 3`) carry the
         // `workMode = 3` protobuf header (including `field 3 = orientation`) after a
         // 128-byte leading block. Record orientation before skipping non-media packets.
         if header.is_virtual_frame {
             if let Some(vf_orient) = header.virtual_frame_orientation {
                 self.vf_orientation = Some(vf_orient & 0x07);
+                self.vf_orientation_ts = Some(timestamp_ms);
             }
             return Ok(self
                 .pop_next_ready()
@@ -2074,12 +2108,14 @@ impl StreamReassembler {
             let lag = last.wrapping_sub(full_frame_idx) & 0xffff;
             if lag < 256 {
                 if encoder_reset {
-                    self.restart();
+                    self.restart(timestamp_ms, orientation);
                 } else {
                     return Ok(self
                         .pop_next_ready()
                         .map_or(RsmIngestOutcome::Pending, RsmIngestOutcome::Frame));
                 }
+            } else if encoder_reset && lag < 0x8000 {
+                self.clear_stale_vf_orientation_on_restart(timestamp_ms, orientation);
             }
         }
         if let Some(existing_ready) = self.ready.get(&full_frame_idx) {
@@ -2094,7 +2130,7 @@ impl StreamReassembler {
                 && timestamp_ms < 1000
                 && existing_ready.timestamp_ms.saturating_sub(timestamp_ms) > 5000;
             if is_iframe && (newer || low_idx_reset) {
-                self.restart();
+                self.restart(timestamp_ms, orientation);
             } else {
                 return Ok(self
                     .pop_next_ready()
@@ -2110,7 +2146,7 @@ impl StreamReassembler {
                     ridx > 32 && rf.frame.timestamp_ms.saturating_sub(timestamp_ms) > 5000
                 });
             if ready_low_idx_reset {
-                self.restart();
+                self.restart(timestamp_ms, orientation);
             } else if self.pending_drops.contains(&full_frame_idx) {
                 return Ok(self
                     .pop_next_ready()
@@ -5507,3 +5543,7 @@ mod tests {
         assert_eq!(frame.orientation, 5);
     }
 }
+
+#[cfg(test)]
+#[path = "video_packet_orientation_tests.rs"]
+mod orientation_tests;

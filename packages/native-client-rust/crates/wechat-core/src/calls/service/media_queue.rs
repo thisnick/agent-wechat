@@ -295,6 +295,7 @@ mod tests {
                 max_height: 480,
                 max_fps: 15,
                 bitrate_kbps: None,
+                rotation_degrees: None,
             },
             participant_id: None,
             active: true,

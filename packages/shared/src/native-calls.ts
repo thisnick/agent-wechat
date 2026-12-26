@@ -49,8 +49,8 @@ export type {
 
 export const NATIVE_CALL_MAX_FRAME_BYTES = 64 * 1024;
 export const NATIVE_CALL_MAX_VIDEO_FRAME_BYTES = 512 * 1024;
-export const NATIVE_CALL_PROTOCOL_VERSION = 4;
-export const NATIVE_CALL_SUPPORTED_PROTOCOL_VERSIONS = [3, 4] as const;
+export const NATIVE_CALL_PROTOCOL_VERSION = 5;
+export const NATIVE_CALL_SUPPORTED_PROTOCOL_VERSIONS = [3, 4, 5] as const;
 const WXCM_PROTOCOL_VERSION = 3;
 const MAX_SYNC_SKEW_MS = 1000;
 export const NATIVE_CALL_VIDEO_FLAG_KEYFRAME = 0x0001;
@@ -406,7 +406,12 @@ function videoFormatValue(value: unknown): boolean {
     uint32(value.maxWidth) &&
     uint32(value.maxHeight) &&
     uint32(value.maxFps) &&
-    (value.bitrateKbps === undefined || uint32(value.bitrateKbps))
+    (value.bitrateKbps === undefined || uint32(value.bitrateKbps)) &&
+    (value.rotationDegrees === undefined ||
+      value.rotationDegrees === 0 ||
+      value.rotationDegrees === 90 ||
+      value.rotationDegrees === 180 ||
+      value.rotationDegrees === 270)
   );
 }
 function trackValue(value: unknown): value is CallTrack {
@@ -906,7 +911,7 @@ export class NativeCallsClient {
   }
   /** Whether the daemon supports `call.clear_video` and `shared_clock` media sync (protocol v4+). */
   supportsSyntheticMedia(): boolean {
-    return (this.hello?.protocolVersion ?? 0) >= NATIVE_CALL_PROTOCOL_VERSION;
+    return (this.hello?.protocolVersion ?? 0) >= 4;
   }
   clearAudio(requestId: string, callId: string): Promise<CallResult> {
     return this.command({ type: "call.clear_audio", requestId, callId });

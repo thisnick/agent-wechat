@@ -26,7 +26,7 @@ use wechat_call_contracts::call_types::{
     CallAudioFormat, CallCapabilities, CallClientHello, CallCommand, CallCommandStatus,
     CallConferenceInvitation, CallEvent, CallInvitationResult, CallOffer, CallParticipantControl,
     CallParticipantStatus, CallPendingOffer, CallState, CallTrack, CallVideoCapabilities, CallView,
-    CallsAvailability, CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS,
+    CallsAvailability, CALL_SUPPORTED_PROTOCOL_VERSIONS, CALL_V4_PROTOCOL_VERSION,
 };
 
 pub type Socket = WebSocketStream<reqwest::Upgraded>;
@@ -412,7 +412,7 @@ impl ControlClient {
     /// Whether the negotiated daemon protocol supports `call.clear_video` and
     /// `shared_clock` media sync.
     pub fn supports_synthetic_media(&self) -> bool {
-        self.protocol_version >= CALL_PROTOCOL_VERSION
+        self.protocol_version >= CALL_V4_PROTOCOL_VERSION
     }
 
     pub async fn connect(endpoint: &CallEndpoint) -> Result<(Self, CallEvent)> {
@@ -600,7 +600,7 @@ impl ControlClient {
         if matches!(&command, CallCommand::ClearVideo { .. }) && !self.supports_synthetic_media() {
             bail!(
                 "call.clear_video requires call protocol v{} (connected daemon negotiated v{})",
-                CALL_PROTOCOL_VERSION,
+                CALL_V4_PROTOCOL_VERSION,
                 self.protocol_version
             );
         }
@@ -674,6 +674,7 @@ mod tests {
     use super::*;
     use wechat_call_contracts::call_types::{
         CallControl, CallDirection, CallKind, CallState, CallTrackDirection, CallType,
+        CALL_PROTOCOL_VERSION,
     };
 
     #[tokio::test]

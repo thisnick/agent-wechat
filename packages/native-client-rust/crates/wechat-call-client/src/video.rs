@@ -1439,10 +1439,8 @@ fn spawn_capture(
     };
     let fps = format.max_fps.clamp(1, max_fps);
 
-    // Pre-rotate outgoing wire H.265/H.264 90° CCW to match mobile/conference WeChat receivers
-    // (which apply +90° CW display rotation). Keep JPEG unrotated for local pre-call previews
-    // and daemon-side transcoded TX.
-    let pre_rotate_ccw = matches!(format.codec, CallVideoCodec::H265 | CallVideoCodec::H264);
+    // Pre-rotate outgoing wire H.265/H.264 90° CCW unless the negotiated send format requests 0°.
+    let pre_rotate_ccw = format.pre_rotate_send_ccw();
     let using_videotoolbox =
         resolve_h26x_encoder(ffmpeg, format.codec, options.allow_videotoolbox)?;
 
@@ -1461,9 +1459,10 @@ fn spawn_capture(
 
     let rate = frame_rate_filter(fps);
     let range = raw_range(using_videotoolbox);
+    let transpose = if pre_rotate_ccw { ",transpose=2" } else { "" };
     let scale = match format.codec {
         CallVideoCodec::H265 | CallVideoCodec::H264 => format!(
-            "{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2{range},transpose=2"
+            "{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2{range}{transpose}"
         ),
         CallVideoCodec::Jpeg => format!(
             "{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease:out_range=full,scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=full"
@@ -2065,6 +2064,7 @@ fn spawn_camera_stage(
         max_height: height,
         max_fps: fps,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     append_encoder_output_args(&mut cmd, ffmpeg, mjpeg_format, fps, false, "4");
     #[cfg(windows)]
@@ -2211,11 +2211,13 @@ fn spawn_video_encoder(
         "-i",
         "pipe:0",
     ]);
-    // Pipe input has no capture times, so stamp frames as they arrive.
+    let pre_rotate_ccw = format.pre_rotate_send_ccw();
+    let transpose = if pre_rotate_ccw { ",transpose=2" } else { "" };
+    let rotation_flags = if pre_rotate_ccw { FLAG_ROTATE_90 } else { 0 };
     let rate = frame_rate_filter(fps);
     let range = raw_range(using_videotoolbox);
     let scale = format!(
-        "settb=1/1000,setpts='(RTCTIME-RTCSTART)/1000',{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2{range},transpose=2"
+        "settb=1/1000,setpts='(RTCTIME-RTCSTART)/1000',{rate},scale=w='min(iw,{width})':h='min(ih,{height})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2{range}{transpose}"
     );
     cmd.args(["-vf", &scale, "-an", "-sn", "-dn"]);
     append_encoder_output_args(&mut cmd, ffmpeg, format, fps, using_videotoolbox, "7");
@@ -2288,7 +2290,7 @@ fn spawn_video_encoder(
                     stdout,
                     format,
                     fps,
-                    FLAG_ROTATE_90,
+                    rotation_flags,
                     &reader_stop,
                     started_at,
                     tx,
@@ -2298,7 +2300,7 @@ fn spawn_video_encoder(
             read_captured_stream(
                 stdout,
                 codec,
-                FLAG_ROTATE_90,
+                rotation_flags,
                 reader_stop,
                 started_at,
                 tx,
@@ -2751,6 +2753,24 @@ mod tests {
         },
     };
 
+    fn test_video_fmt(
+        codec: CallVideoCodec,
+        mode: CallVideoMode,
+        max_width: u16,
+        max_height: u16,
+        bitrate_kbps: Option<u32>,
+    ) -> CallVideoFormat {
+        CallVideoFormat {
+            codec,
+            mode,
+            max_width,
+            max_height,
+            max_fps: 15,
+            bitrate_kbps,
+            rotation_degrees: None,
+        }
+    }
+
     #[test]
     fn parses_macos_avfoundation_cameras_and_skips_screens_and_audio() {
         let sample = "\
@@ -2826,14 +2846,13 @@ mod tests {
             id: 65_538,
             generation: 1,
             direction: CallTrackDirection::Receive,
-            format: CallVideoFormat {
-                codec: CallVideoCodec::Jpeg,
-                mode: CallVideoMode::Transcoded,
-                max_width: 640,
-                max_height: 480,
-                max_fps: 15,
-                bitrate_kbps: None,
-            },
+            format: test_video_fmt(
+                CallVideoCodec::Jpeg,
+                CallVideoMode::Transcoded,
+                640,
+                480,
+                None,
+            ),
             participant_id: Some("peer-1".into()),
             active: true,
         };
@@ -3009,14 +3028,13 @@ esac
 exit 1
 "#,
         );
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H264,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(350),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H264,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(350),
+        );
         let caps = client_video_capabilities_inner(true, Some(&fake.bin), None, true).unwrap();
         assert_eq!(caps.max_fps, Some(15));
         assert!(caps.send_codecs.contains(&CallVideoCodec::H264));
@@ -3075,14 +3093,13 @@ exit 1
             before.send_codecs,
             vec![CallVideoCodec::H265, CallVideoCodec::Jpeg]
         );
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H265,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(350),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H265,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(350),
+        );
         let mut capture =
             LocalVideoCapture::start_inner(&CameraSource::Test, format, Some(&fake.bin), true)
                 .unwrap();
@@ -3128,14 +3145,13 @@ esac
 exit 1
 "#,
         );
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H264,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(350),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H264,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(350),
+        );
         let mut capture =
             LocalVideoCapture::start_inner(&CameraSource::Test, format, Some(&fake.bin), true)
                 .unwrap();
@@ -3210,14 +3226,13 @@ exit 1
 
     #[test]
     fn raw_stream_failures_join_the_messages_that_choose_the_fallback() {
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H264,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: None,
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H264,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            None,
+        );
         let run = |stream: &[u8]| {
             let (tx, mut rx) = mpsc::channel(4);
             let messages = Mutex::new(Vec::new());
@@ -3258,14 +3273,7 @@ exit 1
             if !has_software_encoder(&caps, codec) {
                 continue;
             }
-            let format = CallVideoFormat {
-                codec,
-                mode: CallVideoMode::Passthrough,
-                max_width: 320,
-                max_height: 240,
-                max_fps: 15,
-                bitrate_kbps: Some(300),
-            };
+            let format = test_video_fmt(codec, CallVideoMode::Passthrough, 320, 240, Some(300));
             let mut worker = spawn_video_encoder(&ffmpeg, format, Instant::now(), false).unwrap();
             for i in 0..6u8 {
                 let mut jpeg = Vec::new();
@@ -3357,18 +3365,12 @@ exit 1
         assert_eq!(capture.stage1_pid(), Some(stage1_pid));
 
         let try_codec = |capture: &mut LocalCameraCapture, codec: CallVideoCodec| {
-            let format = CallVideoFormat {
-                codec,
-                mode: if codec == CallVideoCodec::Jpeg {
-                    CallVideoMode::Transcoded
-                } else {
-                    CallVideoMode::Passthrough
-                },
-                max_width: 320,
-                max_height: 240,
-                max_fps: 15,
-                bitrate_kbps: Some(300),
+            let mode = if codec == CallVideoCodec::Jpeg {
+                CallVideoMode::Transcoded
+            } else {
+                CallVideoMode::Passthrough
             };
+            let format = test_video_fmt(codec, mode, 320, 240, Some(300));
             capture.attach_encoder(format).unwrap();
             assert_eq!(capture.stage1_pid(), Some(stage1_pid));
             let deadline = Instant::now() + Duration::from_secs(8);
@@ -3458,14 +3460,13 @@ exit 1
         .unwrap();
         let stage1_pid = capture.stage1_pid().unwrap();
 
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H265,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(350),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H265,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(350),
+        );
         capture.attach_encoder(format).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -3527,14 +3528,13 @@ exit 1
         )
         .unwrap();
         let stage1_pid = capture.stage1_pid().unwrap();
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H264,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(300),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H264,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(300),
+        );
         capture.attach_encoder(format).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -3603,14 +3603,13 @@ exit 1
             false,
         )
         .unwrap();
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H264,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(300),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H264,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(300),
+        );
         capture.attach_encoder(format).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -3684,14 +3683,13 @@ exit 1
         )
         .unwrap();
         let stage1_pid = capture.stage1_pid().unwrap();
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H265,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(350),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H265,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(350),
+        );
         capture.attach_encoder(format).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -3745,14 +3743,13 @@ exit 1
         )
         .unwrap();
         let stage1_pid = capture.stage1_pid().unwrap();
-        let format = CallVideoFormat {
-            codec: CallVideoCodec::H264,
-            mode: CallVideoMode::Passthrough,
-            max_width: 320,
-            max_height: 240,
-            max_fps: 15,
-            bitrate_kbps: Some(350),
-        };
+        let format = test_video_fmt(
+            CallVideoCodec::H264,
+            CallVideoMode::Passthrough,
+            320,
+            240,
+            Some(350),
+        );
         capture.attach_encoder(format).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(2);

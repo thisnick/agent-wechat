@@ -19,15 +19,15 @@ use wechat_protocol::{
 use zeroize::Zeroizing;
 
 mod parameters;
-pub use parameters::{independent_video_parameters, independent_voice_parameters};
-
+pub use parameters::{
+    independent_video_parameters, independent_voice_parameters, DirectVideoTxOrientation,
+};
 mod av;
 use av::av;
 mod conference;
 pub use conference::{
     ConferenceCreateTarget, ConferenceMember, ConferenceSession, ConferenceTarget,
 };
-
 /// A host RPC boundary for signaling. Implementations must authenticate transport
 /// replies, update accepted host cookies and perform exactly one submission.
 /// The default native implementation also enforces active per-CGI route policy.
@@ -39,14 +39,12 @@ pub trait PersonalTransport {
         request: &[u8],
     ) -> Result<Vec<u8>>;
 }
+pub use wechat_protocol::calls::host_transport::CallLiveSyncInterrupted;
 /// A local transport stopped before handing business request bytes to its
 /// submission layer. An already-recorded prepared intent is preserved. Only
 /// this proven pre-submission case may use this marker;
 /// timeouts, server replies and other ambiguous outcomes must use other errors.
 pub use wechat_protocol::NativeRequestNotSubmitted as CallRpcNotSubmitted;
-
-pub use wechat_protocol::calls::host_transport::CallLiveSyncInterrupted;
-
 /// The room/control exchange is understood, but its selected media profile is
 /// outside this implementation. This is distinct from an ambiguous RPC outcome;
 /// the owner can end the known call once using its current control phase.
@@ -65,9 +63,7 @@ mod termination;
 pub use incoming::{IncomingPhase, NativeIncomingSession};
 pub use termination::{LocalStopReason, RemoteTermination};
 pub use wechat_protocol::calls::personal::{CancelReason, RemoteExitReason};
-
 type AvSnapshot = BTreeMap<u16, (u32, Option<Vec<u8>>)>;
-
 /// Metadata and advertised voice support supplied by the embedding client.
 /// Request buffers are not returned codec/format/channel selections. This is
 /// independent client metadata, never a copied official profile/session.
@@ -189,6 +185,8 @@ pub struct NegotiatedMedia {
     pub video_dec_cap_mask: u32,
     /// The peer's video encoder codec mask (`Cap11` field 2); `0` when absent or a voice call.
     pub video_enc_mask: u32,
+    /// Server-returned direct-video rotation parameter (`Cap11` field 36).
+    pub video_rotate_param: Option<u32>,
 }
 
 /// One generic app session with at most one personal call. It is not Clone and
@@ -1032,13 +1030,10 @@ impl NativePersonalSession {
             udp_index,
         )?;
         active.media_taken = true;
-        let (video_dec_cap_mask, video_enc_mask) = if active.video_mode {
-            (
-                engine_video_dec_cap_mask(&active.engine),
-                engine_video_enc_mask(&active.engine),
-            )
+        let (video_dec_cap_mask, video_enc_mask, video_rotate_param) = if active.video_mode {
+            parameters::direct_video_cap_info(&active.engine)
         } else {
-            (0, 0)
+            (0, 0, None)
         };
         Ok(NegotiatedMedia {
             relay,
@@ -1047,6 +1042,7 @@ impl NativePersonalSession {
             video_enabled: active.video_mode,
             video_dec_cap_mask,
             video_enc_mask,
+            video_rotate_param,
         })
     }
 

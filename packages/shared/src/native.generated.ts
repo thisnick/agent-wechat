@@ -1119,7 +1119,7 @@ profileError: string | null, };
 export type CallClientHello = { "type": "call.hello",
 /**
  * One to eight distinct positive version numbers. The daemon picks the
- * highest supported version (currently 3 or 4) and answers
+ * highest supported version (currently 3, 4 or 5) and answers
  * `protocol.error` when the list does not include one it speaks.
  */
 supportedProtocolVersions: Array<number>, };
@@ -1289,7 +1289,14 @@ maxFps: number,
 /**
  * Target bitrate in kbps when encoding or transcoding. Omitted for pass-through or JPEG.
  */
-bitrateKbps?: number, };
+bitrateKbps?: number,
+/**
+ * Preferred clockwise display rotation in degrees (`0` or `90`) for outgoing frames so
+ * compressed streams pass through without daemon re-encoding (call protocol v5+). Omitted on
+ * receive tracks and on protocol v3/v4, where outgoing H.265/H.264 defaults to `90` (90° CCW
+ * pixels) and JPEG defaults to `0`.
+ */
+rotationDegrees?: number, };
 export type CallTicketSocket = "control" | "media";
 export type CallTicketRequest = {
 /**

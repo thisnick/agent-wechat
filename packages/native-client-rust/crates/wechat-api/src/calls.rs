@@ -29,6 +29,8 @@ use tokio::{
     time::{interval, timeout, Instant, MissedTickBehavior},
 };
 use wechat_calls::audio::AudioFormat;
+#[cfg(test)]
+use wechat_core::call_types::CALL_PROTOCOL_VERSION;
 use wechat_core::calls::pcm_envelope::{
     MediaPayloadKind, WireMediaFrame, MAX_AUDIO_PAYLOAD_BYTES, MAX_FRAME_BYTES,
 };
@@ -36,8 +38,8 @@ use wechat_core::{
     call_types::{
         CallClientHello, CallCommand, CallErrorCode, CallEvent, CallMediaCommand,
         CallProtocolErrorCode, CallSnapshot, CallTicketRequest, CallTicketResponse,
-        CallTicketSocket, CallTrack, AUDIO_SEND_TRACK_ID, CALL_PROTOCOL_VERSION,
-        CALL_SUPPORTED_PROTOCOL_VERSIONS,
+        CallTicketSocket, CallTrack, AUDIO_SEND_TRACK_ID, CALL_SUPPORTED_PROTOCOL_VERSIONS,
+        CALL_V4_PROTOCOL_VERSION,
     },
     calls::{
         service::{CallService, CallServiceError, MediaDelivery, MediaReceiveQueue},
@@ -560,7 +562,7 @@ async fn control_socket(socket: WebSocket, app: App, claims: Claims, account: St
                             let _ = send_event(&mut sink, &CallEvent::Error { code: CallErrorCode::InvalidRequest }).await;
                             break;
                         };
-                        if protocol_version < CALL_PROTOCOL_VERSION
+                        if protocol_version < CALL_V4_PROTOCOL_VERSION
                             && matches!(&command, CallCommand::ClearVideo { .. })
                         {
                             let _ = send_event(
@@ -612,7 +614,7 @@ async fn media_socket(socket: WebSocket, app: App, claims: Claims, account: Stri
     else {
         return;
     };
-    if protocol_version < CALL_PROTOCOL_VERSION
+    if protocol_version < CALL_V4_PROTOCOL_VERSION
         && (media_sync.is_some() || max_sync_skew_ms.is_some())
     {
         let _ = send_event(

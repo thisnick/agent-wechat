@@ -920,7 +920,7 @@ field wechat_protocol::calls::video_packet::RsmPacketHeader::frame_total_pkts | 
 field wechat_protocol::calls::video_packet::RsmPacketHeader::group_idx_x | u8 | Zero-based horizontal FEC group index (`0..=7`).
 field wechat_protocol::calls::video_packet::RsmPacketHeader::is_iframe | bool | True when `EncFecHeader` byte 0 bit 2 marks an IDR/keyframe packet.
 field wechat_protocol::calls::video_packet::RsmPacketHeader::is_vert_parity | bool | True when this packet carries 2D vertical RS parity data.
-field wechat_protocol::calls::video_packet::RsmPacketHeader::is_virtual_frame | bool | True when the header matches a virtual-frame metadata packet (`s = 1, r = 0, x = 1, pkg_idx = 3`).
+field wechat_protocol::calls::video_packet::RsmPacketHeader::is_virtual_frame | bool | True when the header matches a virtual-frame metadata packet (`s = 1, r = 0, pkg_idx = 3`).
 field wechat_protocol::calls::video_packet::RsmPacketHeader::member_id | u16 | Sender member ID from bytes 1..3.
 field wechat_protocol::calls::video_packet::RsmPacketHeader::orientation | u8 | Raw 3-bit orientation code from `EncFecHeader` byte 13 bits 7..5 (`0..=7`).
 field wechat_protocol::calls::video_packet::RsmPacketHeader::payload_offset | usize | Byte offset where the RSM packet payload starts (`3 + 21 + ext_len`).

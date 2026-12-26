@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 use wechat_core::call_types::{
     CallCapabilities, CallTicketResponse, CallType, AUDIO_SEND_TRACK_ID,
     CALL_LEGACY_PROTOCOL_VERSION, CALL_PROTOCOL_VERSION, CALL_SUPPORTED_PROTOCOL_VERSIONS,
-    VIDEO_RECEIVE_TRACK_BASE, VIDEO_SEND_TRACK_ID,
+    CALL_V4_PROTOCOL_VERSION, VIDEO_RECEIVE_TRACK_BASE, VIDEO_SEND_TRACK_ID,
 };
 use wechat_core::{
     calls::{
@@ -365,6 +365,16 @@ async fn protocol_negotiation_rejects_legacy_and_invalid_lists_before_actions() 
     .await;
     assert_eq!(
         json_event(&mut socket_v4).await["protocolVersion"],
+        CALL_V4_PROTOCOL_VERSION
+    );
+    let mut socket_v5 = f.raw_socket("/v1/accounts/one/calls/socket", OWNER).await;
+    command(
+        &mut socket_v5,
+        json!({"type":"call.hello","supportedProtocolVersions":[3,4,5]}),
+    )
+    .await;
+    assert_eq!(
+        json_event(&mut socket_v5).await["protocolVersion"],
         CALL_PROTOCOL_VERSION
     );
 }
@@ -1271,6 +1281,16 @@ async fn call_socket_tickets_are_single_use_scoped_and_revoked_with_bearer() {
     ));
 }
 
+async fn set_upright_h265_wire_profile(f: &Fixture) {
+    let sink = f.backend.sink.lock().unwrap().clone().unwrap();
+    sink.set_video_wire_profile(
+        wechat_core::call_types::CallVideoCodec::H265,
+        wechat_calls::session::DirectVideoTxOrientation::Upright,
+    )
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 #[expect(clippy::too_many_lines)]
 async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyframe_requests() {
@@ -1311,6 +1331,7 @@ async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyfr
         e["type"] == "call.state" && e["call"]["state"] == "connected"
     })
     .await;
+    set_upright_h265_wire_profile(&f).await;
 
     let mut media = f
         .socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
@@ -1334,7 +1355,8 @@ async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyfr
         .any(|t| t["media"] == "video"
             && t["id"] == VIDEO_SEND_TRACK_ID
             && t["format"]["codec"] == "h265"
-            && t["format"]["mode"] == "passthrough"));
+            && t["format"]["mode"] == "passthrough"
+            && t["format"]["rotationDegrees"] == 0));
     assert!(ready_event["receiveTracks"]
         .as_array()
         .unwrap()
@@ -1679,6 +1701,7 @@ async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
         v["type"] == "call.state" && v["call"]["state"] == "connected"
     })
     .await;
+    set_upright_h265_wire_profile(&f).await;
 
     // v3 media.attach rejecting v4-only mediaSync field.
     let mut bad_v3 = f
@@ -1686,64 +1709,46 @@ async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
         .await;
     command(
         &mut bad_v3,
-        json!({
-            "type":"media.attach",
-            "supportedProtocolVersions":[3],
-            "clientId":client_id,
-            "ownerToken":owner_token,
-            "mediaSync":"shared_clock"
-        }),
+        json!({"type":"media.attach","supportedProtocolVersions":[3],"clientId":client_id,"ownerToken":owner_token,"mediaSync":"shared_clock"}),
     )
     .await;
     assert_eq!(json_event(&mut bad_v3).await["code"], "invalid_request");
-
     // v4 media.attach rejecting out-of-range maxSyncSkewMs.
     let mut bad_skew = f
         .raw_socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
         .await;
     command(
         &mut bad_skew,
-        json!({
-            "type":"media.attach",
-            "supportedProtocolVersions":[3, 4],
-            "clientId":client_id,
-            "ownerToken":owner_token,
-            "mediaSync":"shared_clock",
-            "maxSyncSkewMs":1500
-        }),
+        json!({"type":"media.attach","supportedProtocolVersions":[3, 4],"clientId":client_id,"ownerToken":owner_token,"mediaSync":"shared_clock","maxSyncSkewMs":1500}),
     )
     .await;
     assert_eq!(json_event(&mut bad_skew).await["code"], "invalid_request");
 
-    // Valid v4 media.attach with shared_clock sync.
+    // Valid v4 media.attach with shared_clock sync; rotationDegrees is omitted before v5.
     let mut media = f
         .raw_socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
         .await;
     command(
         &mut media,
-        json!({
-            "type":"media.attach",
-            "supportedProtocolVersions":[3, 4],
-            "clientId":client_id,
-            "ownerToken":owner_token,
-            "mediaSync":"shared_clock",
-            "maxSyncSkewMs":300
-        }),
+        json!({"type":"media.attach","supportedProtocolVersions":[3, 4],"clientId":client_id,"ownerToken":owner_token,"mediaSync":"shared_clock","maxSyncSkewMs":300}),
     )
     .await;
     let ready_ev = json_event(&mut media).await;
     assert_eq!(ready_ev["type"], "media.ready");
-    assert_eq!(ready_ev["protocolVersion"], CALL_PROTOCOL_VERSION);
-
+    assert_eq!(ready_ev["protocolVersion"], CALL_V4_PROTOCOL_VERSION);
+    let send_video = ready_ev["sendTracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == VIDEO_SEND_TRACK_ID);
+    assert!(send_video.unwrap()["format"]
+        .get("rotationDegrees")
+        .is_none());
     // call.clear_video advances video generation without toggling camera off and
     // sends video.keyframe_requested on the media socket.
     command(
         &mut control,
-        json!({
-            "type":"call.clear_video",
-            "requestId":"cv1",
-            "callId":call_id
-        }),
+        json!({"type":"call.clear_video","requestId":"cv1","callId":call_id}),
     )
     .await;
     let track_ev = until(&mut control, |v| v["type"] == "track.updated").await;
@@ -1755,13 +1760,11 @@ async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
     })
     .await;
     assert_eq!(res["status"], "accepted");
-
     let media_track = until(&mut media, |v| v["type"] == "track.updated").await;
     assert_eq!(media_track["track"]["generation"], 2);
     let kf_req = until(&mut media, |v| v["type"] == "video.keyframe_requested").await;
     assert_eq!(kf_req["trackId"], VIDEO_SEND_TRACK_ID);
     assert_eq!(kf_req["generation"], 2);
-
     // A v3 control socket rejects the v4-only call.clear_video command.
     let mut v3_control = f.raw_socket("/v1/accounts/one/calls/socket", OWNER).await;
     command(
@@ -1773,11 +1776,7 @@ async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
     assert_eq!(v3_hello["protocolVersion"], 3);
     command(
         &mut v3_control,
-        json!({
-            "type":"call.clear_video",
-            "requestId":"cv-v3",
-            "callId":call_id
-        }),
+        json!({"type":"call.clear_video","requestId":"cv-v3","callId":call_id}),
     )
     .await;
     assert_eq!(json_event(&mut v3_control).await["code"], "invalid_request");

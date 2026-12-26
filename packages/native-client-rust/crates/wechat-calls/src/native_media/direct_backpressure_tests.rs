@@ -427,6 +427,7 @@ fn direct_loop_retries_exact_video_datagram_keeps_audio_flowing_and_gates_arq_ca
         video_enabled: true,
         video_dec_cap_mask: 0x1d,
         video_enc_mask: 0x1d,
+        video_rotate_param: None,
     };
 
     let result = run_direct_media_with_video(
@@ -451,4 +452,150 @@ fn direct_loop_retries_exact_video_datagram_keeps_audio_flowing_and_gates_arq_ca
         sent[0], blocked[0],
         "first delivered video datagram must be the exact retained blocked datagram"
     );
+}
+
+#[test]
+fn direct_loop_desktop_rotate_param_sends_code_2_in_header_and_vf() {
+    let key = [0x42u8; 32];
+    let room_id = 92u64;
+    let room_key = 110u64;
+    let epoch = MediaEpoch {
+        account_generation: 1,
+        logout_epoch: 0,
+        call_generation: 1,
+        key_generation: 1,
+    };
+    let h264_idr = synthetic_h264_idr();
+
+    let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let endpoint = server.local_addr().unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+
+    let running = Arc::new(AtomicBool::new(true));
+    let client_done = Arc::new(AtomicBool::new(false));
+    let peer_running = running.clone();
+    let peer_client_done = client_done.clone();
+    let expected_idr = h264_idr.clone();
+    let peer_thread = thread::spawn(move || {
+        let _stop_on_drop = StopOnDrop(peer_running.clone());
+        let _client_addr = accept_relay_checkin(&server, room_id, room_key);
+        server
+            .set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let mut peer_chan = Live96::new(
+            key,
+            room_key,
+            MediaContext {
+                room_id,
+                own_member: 7,
+                peer_member: 3,
+                connection_id: 1,
+            },
+            epoch,
+        )
+        .unwrap();
+        let mut reassembler = RsmVideoReassembler::new();
+        let mut vf_orients = Vec::new();
+        let mut media_orients = Vec::new();
+        let mut saw_frame = false;
+        wait_for_video_payload(
+            &server,
+            &mut peer_chan,
+            epoch,
+            |payload| {
+                let VideoChannelPayload::RsmVideo(raw) = payload else {
+                    return false;
+                };
+                let hdr = parse_rsm_packet_header(raw).unwrap();
+                if hdr.is_virtual_frame {
+                    assert_eq!(hdr.orientation, 5);
+                    vf_orients.push(
+                        hdr.virtual_frame_orientation
+                            .expect("virtual frame must carry orientation"),
+                    );
+                } else {
+                    media_orients.push(hdr.orientation);
+                }
+                if let Ok(RsmIngestOutcome::Frame(frame)) = reassembler.ingest(raw) {
+                    assert!(frame.is_keyframe);
+                    assert_eq!(frame.payload, expected_idr);
+                    assert_eq!(frame.orientation, 2);
+                    saw_frame = true;
+                }
+                saw_frame && !vf_orients.is_empty() && !media_orients.is_empty()
+            },
+            "peer should receive desktop upright video keyframe and virtual frame",
+        );
+        assert!(
+            !vf_orients.is_empty() && vf_orients.iter().all(|&o| o == 2),
+            "expected virtual-frame orientation 2, got {vf_orients:?}"
+        );
+        assert!(
+            !media_orients.is_empty() && media_orients.iter().all(|&o| o == 2),
+            "expected media-header orientation 2, got {media_orients:?}"
+        );
+        peer_running.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !peer_client_done.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(2));
+        }
+    });
+
+    let (audio_tx, audio_rx) = mpsc::channel();
+    for _ in 0..4 {
+        audio_tx.send(DummyFrame(vec![1000i16; 320])).unwrap();
+    }
+    let (video_tx, video_rx) = mpsc::channel();
+    video_tx
+        .send(DirectVideoTx {
+            generation: 1,
+            codec: VideoWireCodec::H264,
+            timestamp_ms: 100,
+            fps: 15,
+            kbps: 3500,
+            annexb: h264_idr,
+        })
+        .unwrap();
+
+    let host = BackpressureHost {
+        running,
+        allow_video: Arc::new(AtomicBool::new(true)),
+        peer_audio_received: Arc::new(AtomicBool::new(false)),
+        sent_audio_packets: Arc::new(AtomicUsize::new(0)),
+        blocked_video_datagrams: Arc::new(Mutex::new(Vec::new())),
+        sent_video_datagrams: Arc::new(Mutex::new(Vec::new())),
+    };
+    let media = NegotiatedMedia {
+        relay: SelectedRelay {
+            room_id,
+            room_key,
+            own_member: 3,
+            connection_id: 1,
+            endpoint,
+            media_key: Zeroizing::new(key),
+            merge_mode: false,
+        },
+        peer_member: 7,
+        frames_per_packet: 1,
+        video_enabled: true,
+        video_dec_cap_mask: 0x1d,
+        video_enc_mask: 0x1d,
+        video_rotate_param: Some(1),
+    };
+
+    let result = run_direct_media_with_video(
+        &host,
+        DirectMediaOptions {
+            epoch,
+            peer_idle_timeout: Duration::from_secs(3),
+        },
+        media,
+        audio_rx,
+        Some(video_rx),
+    );
+    client_done.store(true, Ordering::Release);
+    peer_thread.join().unwrap();
+    result.unwrap();
 }

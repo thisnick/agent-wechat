@@ -806,9 +806,9 @@ class BrowserCallMediaSession implements CallMediaHandle {
         const w = Math.max(16, Math.round((vw * scale) / 2) * 2);
         const h = Math.max(16, Math.round((vh * scale) / 2) * 2);
         if (activeTrack.format.codec === "h264" && typeof VideoEncoder === "function" && typeof VideoFrame === "function") {
-          // Pre-rotate H.264 frames 90° CCW to match WeChat mobile/conference wire orientation
-          // (+90° CW display rotation), enabling zero-transcode pass-through on H.264 wire calls.
-          const rotated = ctx2d !== null;
+          // Pre-rotate H.264 frames 90° CCW unless the negotiated send format asks for 0° upright
+          // frames (desktop peers on call protocol v5+), enabling zero-transcode pass-through.
+          const rotated = activeTrack.format.rotationDegrees !== 0 && ctx2d !== null;
           const encW = rotated ? h : w;
           const encH = rotated ? w : h;
           this.ensureH264Encoder(encW, encH, Math.max(5, Math.min(activeTrack.format.maxFps, 24)), activeTrack.format.bitrateKbps ?? 600, rotated);
@@ -822,8 +822,10 @@ class BrowserCallMediaSession implements CallMediaHandle {
                 }
                 ctx2d.save();
                 ctx2d.setTransform(1, 0, 0, 1, 0, 0);
-                ctx2d.translate(0, encH);
-                ctx2d.rotate(-Math.PI / 2);
+                if (rotated) {
+                  ctx2d.translate(0, encH);
+                  ctx2d.rotate(-Math.PI / 2);
+                }
                 ctx2d.drawImage(this.videoElement, 0, 0, w, h);
                 ctx2d.restore();
                 vf = new VideoFrame(canvas, {

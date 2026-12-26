@@ -87,7 +87,7 @@ pub(super) async fn assert_client_hello(
     };
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&text).unwrap(),
-        serde_json::json!({"type":"call.hello","supportedProtocolVersions":[3, 4]})
+        serde_json::json!({"type":"call.hello","supportedProtocolVersions":[3, 4, 5]})
     );
 }
 
@@ -820,6 +820,7 @@ async fn video_media_socket_accepts_large_frames_and_sends_video_track_start() {
             max_height: 480,
             max_fps: 10,
             bitrate_kbps: None,
+            rotation_degrees: None,
         };
         let ready = CallEvent::MediaReady {
             protocol_version: 3,

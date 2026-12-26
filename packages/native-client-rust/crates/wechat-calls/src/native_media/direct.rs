@@ -8,7 +8,7 @@ use crate::{
     opus::{OpusDecoder, OpusEncoder},
     ordering::RtpOrder,
     playout::FramePacer,
-    session::NegotiatedMedia,
+    session::{DirectVideoTxOrientation, NegotiatedMedia},
     video_stream::{VideoStreamReceiver, VideoTxPacer, VideoTxSendAction},
 };
 use anyhow::{bail, ensure, Result};
@@ -188,7 +188,11 @@ pub fn run_direct_media_with_preconnected_relay<H: DirectMediaHost>(
         rx_order: RtpOrder::new(),
         rx_timeline: DirectRxAudioTimeline::new(),
         video_rx,
-        video_tx: VideoTxPacer::new(selected.own_member, 1),
+        video_tx: VideoTxPacer::with_orientation(
+            selected.own_member,
+            1,
+            DirectVideoTxOrientation::from_rotate_param(media.video_rotate_param).wire_code(),
+        ),
         video_arq_cache: VideoArqSendCache::new(),
         last_p2s_tx: None,
         p2s_live: false,

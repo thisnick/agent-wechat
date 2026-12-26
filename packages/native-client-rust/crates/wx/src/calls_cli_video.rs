@@ -287,6 +287,7 @@ mod tests {
                 max_height: 240,
                 max_fps: 10,
                 bitrate_kbps: None,
+                rotation_degrees: None,
             },
             participant_id: participant_id.map(str::to_owned),
             active: true,
