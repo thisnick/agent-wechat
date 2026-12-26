@@ -1303,7 +1303,7 @@ test("history, search and exact lookup show readable system notice text, keep th
       senderId: null,
       direction: null,
       type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
-      body: '  <Ada> changed the group name to "Book <club>"  ',
+      body: '  "<Ada>" changed the group name to "Book <club>"  ',
     },
     {
       id: "notice-arrow-and-msg-tag",
@@ -1389,7 +1389,7 @@ test("history, search and exact lookup show readable system notice text, keep th
       assert.ok(!JSON.stringify(result).includes("Original notice text"));
       assert.equal(result.details.items.length, 8);
 
-      assert.equal(result.details.items[0].body, '<Ada> changed the group name to "Book <club>"');
+      assert.equal(result.details.items[0].body, '"<Ada>" changed the group name to "Book <club>"');
       assert.equal(result.details.items[0].bodyTruncated, false);
       assert.equal(result.details.items[0].attachment, undefined);
 
@@ -1412,7 +1412,7 @@ test("history, search and exact lookup show readable system notice text, keep th
 
     value.setMessages([notices[0]]);
     const exact = (await value.run(`${prefix}message`, { messageId: "notice-rename" })) as ToolResult<SingleDetails>;
-    assert.equal(exact.details.body, '<Ada> changed the group name to "Book <club>"');
+    assert.equal(exact.details.body, '"<Ada>" changed the group name to "Book <club>"');
     assert.equal(exact.details.attachment, undefined);
     assert.equal(exact.details.untrustedExternalData, true);
     assert.match(exact.details.untrustedDataNotice ?? "", /untrusted data/i);

@@ -7,7 +7,7 @@ import { Aside } from '@astrojs/starlight/components';
 
 Besides replying, your agent can look back through the chat it is in, open files people sent and send link cards. Most tools work only in the **current chat**. Optional tools reach other chats, contacts or calls, and you switch them on.
 
-History and search read only what is stored on your computer. They never fetch older messages from WeChat, and none of these tools mark a chat as read. System notices (such as group renames or joins) show their text in open-policy chats and in the archive tools; current-chat tools still leave them out in allowlist chats because a notice has no sender.
+History and search read only what is stored on your computer. They never fetch older messages from WeChat, and none of these tools mark a chat as read. In open-policy chats and in the archive tools, system notices (such as group renames, invitations, QR joins, pinned-message notices or transfer notices) show their text when agent-wechat can read them and the unsupported-message placeholder otherwise; current-chat tools still leave them out in allowlist chats because a notice has no sender.
 
 | The agent can | Tools | Availability |
 | --- | --- | --- |
