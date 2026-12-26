@@ -3,4 +3,4 @@
 "@agent-wechat/desktop": patch
 ---
 
-Decode strict video stream-copy verification single-threaded (`-threads 1`) so FFmpeg's frame-threaded H.264 decoder cannot miss concealed damaged B-frames and accept a damaged video without re-encoding it.
+Damaged videos are now always repaired before sending instead of sometimes being sent as they are.
