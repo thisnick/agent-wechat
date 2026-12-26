@@ -11,13 +11,16 @@ export async function searchEverythingWorld(sim) {
     const world = await officialAccountsWorld(sim);
     await sim.seedFavorites();
     await sim.advance(60);
-    await sim.momentPost({
+    const momentId = await sim.momentPost({
       author: "sim_mei",
       text: "Bookmarking this weekend trail loop for Saturday.",
       location: { name: "Marin Headlands", city: "San Francisco" },
     });
-    // Load page 1 once during setup so the post is cached locally in sns.db.
-    await sim.client.moments(ACCOUNT.id, { limit: 10 });
+    // Wait for Moments sync to record SnsTopItem_1, cache page 1 in sns.db, and clear
+    // the feed unread dot before snapshotting so the Moments nav icon stays deterministic.
+    await sim.momentFeedSettled(momentId);
+    await sim.client.moments(ACCOUNT.id, { limit: 10, refresh: true });
+    await sim.client.markMomentsRead(ACCOUNT.id);
     return world;
   });
 }
@@ -62,6 +65,7 @@ export const omniSearchScenes = [
       const onWechat = search.getByRole("group", { name: "On WeChat", exact: true });
       await expect(onWechat.locator(".omni-kind-tag.is-person")).toHaveText("Person");
       await expect(onWechat.locator(".omni-kind-tag.is-official")).toHaveText("Official account");
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
       expect(wechatLookups).toBe(0);
     },
   },
@@ -79,6 +83,17 @@ export const omniSearchScenes = [
     actions: async ({ page, expect }) => {
       let wechatLookups = 0;
       let oaLookups = 0;
+      let releaseLocalSearch;
+      const localSearchReleased = new Promise((resolve) => {
+        releaseLocalSearch = resolve;
+      });
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts\?/, async (route) => {
+        const url = new URL(route.request().url());
+        if (url.searchParams.get("query") === "harbourweather" && url.searchParams.get("relation") === "friend") {
+          await localSearchReleased;
+        }
+        await route.fallback().catch(() => {});
+      });
       page.on("request", (request) => {
         const path = new URL(request.url()).pathname;
         if (path.endsWith("/search/contacts")) wechatLookups += 1;
@@ -91,11 +106,16 @@ export const omniSearchScenes = [
       const search = page.getByRole("dialog", { name: "Search everything" });
       await expect(search.getByRole("group", { name: "Friends", exact: true })).toContainText("Alex Morgan");
       const input = search.getByRole("combobox");
-      await input.fill("harbourweather");
-      // Pressing Enter while the new query is debouncing/loading must neither open a stale friend nor call WeChat.
-      await input.press("Enter");
-      await expect(search).toBeVisible();
-      expect(wechatLookups).toBe(0);
+      try {
+        await input.fill("harbourweather");
+        // Pressing Enter while the new query is debouncing/loading must neither open a stale friend nor call WeChat.
+        await input.press("Enter");
+        await expect(search).toBeVisible();
+        expect(wechatLookups).toBe(0);
+      } finally {
+        releaseLocalSearch();
+      }
+      await expect(search.locator(".omni-local-empty")).toBeVisible();
       const onWechat = search.getByRole("group", { name: "On WeChat", exact: true });
       await expect(onWechat.locator("[cmdk-item]")).toHaveCount(2);
       expect(oaLookups).toBe(0);
@@ -105,6 +125,7 @@ export const omniSearchScenes = [
       await expect(search.locator('[cmdk-item][data-selected="true"]')).toHaveAttribute("data-value", "wechat:official_account:found");
       await expect(onWechat.locator(".omni-kind-tag.is-official")).toHaveText("Official account");
       await expect(onWechat.locator(".omni-kind-tag.is-person")).toHaveText("Person");
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
       expect(oaLookups).toBe(1);
     },
   },
@@ -126,6 +147,7 @@ export const omniSearchScenes = [
       await expect(search.getByRole("group", { name: "Moments", exact: true })).toContainText("Bookmarking this weekend trail loop");
       await expect(search.locator(".omni-section-note")).toContainText("saved post");
       await expect(search.getByRole("button", { name: "Open Moments", exact: true })).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
     },
   },
   {
