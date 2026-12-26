@@ -83,6 +83,11 @@ pub struct NativeMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub mini_program: Option<wechat_core::MiniProgramCard>,
+    /// Target chat and message for a due message reminder delivered on the reminders or service
+    /// notifications chat. Omitted for other messages and when recalled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reminder: Option<wechat_core::DueMessageReminder>,
     /// The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a
     /// `49/40` stub that carries one). Omitted for other messages and when the history cannot be
     /// read; `body` then shows its title or an unavailable marker.
@@ -992,6 +997,7 @@ pub fn typescript() -> String {
         wechat_core::TemplateNotificationField::decl(),
         wechat_core::MessageSummary::decl(),
         wechat_core::MiniProgramCard::decl(),
+        wechat_core::DueMessageReminder::decl(),
         NativeRecallInfo::decl(),
         NativeMediaGroup::decl(),
         NativeMessage::decl(),

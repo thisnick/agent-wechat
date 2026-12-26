@@ -748,6 +748,16 @@ pub(crate) fn normalized_message(
     if let Some(summary) = summary {
         value["summary"] = serde_json::to_value(summary)?;
     }
+    if let Some(reminder) = app.as_ref().and_then(|a| a.reminder.as_ref()).filter(|r| {
+        crate::due_reminders::allows_reminder_target(
+            thread.as_deref(),
+            msg.outgoing,
+            msg.server_message_id.as_deref(),
+            r,
+        )
+    }) {
+        value["reminder"] = serde_json::to_value(reminder)?;
+    }
     if let Some(history) = chat_history.flatten() {
         value["chatHistory"] = serde_json::to_value(history)?;
     }

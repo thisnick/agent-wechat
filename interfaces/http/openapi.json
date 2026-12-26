@@ -2207,6 +2207,52 @@
           }
         ]
       },
+      "DueMessageReminder": {
+        "description": "Target chat and message carried by a WeChat due-reminder notification card.",
+        "properties": {
+          "messageId": {
+            "description": "Local message ID of the reminded message when a single matching message is saved in\n`threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scheduledTime": {
+            "description": "Reminder display time carried on the card as formatted by WeChat (for example\n`YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serverId": {
+            "description": "WeChat's server ID for the reminded message, as a decimal string.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Reminder text carried on the card for the reminded message, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "description": "ID of the chat the reminded message belongs to.",
+            "type": "string"
+          },
+          "threadName": {
+            "description": "Display name of the chat carried on the reminder card, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "serverId"
+        ],
+        "type": "object"
+      },
       "EventAckRequest": {
         "additionalProperties": false,
         "description": "Request to record how far a consumer has read the events.",
@@ -10879,6 +10925,17 @@
               }
             ],
             "description": "Recall details. Present only when the message was recalled, in which case `body` is\n`[Message recalled]`."
+          },
+          "reminder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DueMessageReminder"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target chat and message for a due message reminder delivered on the reminders or service\nnotifications chat. Omitted for other messages and when recalled."
           },
           "senderId": {
             "description": "ID of the sender. Null for system notices and when the sender cannot be determined.",
