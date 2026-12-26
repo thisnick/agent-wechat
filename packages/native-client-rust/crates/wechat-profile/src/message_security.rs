@@ -259,6 +259,15 @@ fn is_unusable_resource_db(error: &ProfileError) -> bool {
     )
 }
 
+/// Whether a SQLite error from reading optional `message_resource.db` is a
+/// permanent page/file corruption code rather than a transient failure.
+fn is_sqlite_corruption(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
 struct PreparedResourceSync {
     connection: rusqlite::Connection,
     updates: Vec<(i64, Vec<u8>)>,
@@ -323,27 +332,38 @@ fn prepare_resource_security(
             Err(error)
         };
     }
-    let chat_id: Option<i64> = resources
+    let chat_id: Option<i64> = match resources
         .query_row(
             "SELECT rowid FROM ChatName2Id WHERE user_name=?1",
             [peer],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()
+    {
+        Ok(chat_id) => chat_id,
+        Err(error) if is_sqlite_corruption(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     let Some(chat_id) = chat_id else {
         return Ok(None);
     };
-    let rows: Vec<(i64, Value)> = resources
+    let rows: Vec<(i64, Value)> = match resources
         .prepare(
             "SELECT message_id,packed_info FROM MessageResourceInfo \
              WHERE chat_id=?1 AND message_create_time=?2 \
                AND message_local_id=?3 AND message_svr_id=?4 LIMIT 3",
-        )?
-        .query_map(
-            params![chat_id, create_time, update.local_id, server_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map(
+                params![chat_id, create_time, update.local_id, server_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()
+        }) {
+        Ok(rows) => rows,
+        Err(error) if is_sqlite_corruption(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     if rows.is_empty() {
         return Ok(None);
     }
@@ -390,9 +410,9 @@ impl Message {
 ///
 /// Changes only `packed_info_data` on the message row (and `packed_info` field
 /// 1 on matching `MessageResourceInfo` rows when present). When
-/// `message_resource.db` is absent, duplicated, has an unknown layout, or
-/// cannot be opened with the supplied keys, it is left untouched and only
-/// `source.database` is updated. When `message_resource.db` is usable, both
+/// `message_resource.db` is absent, duplicated, has an unknown layout, has a
+/// damaged page, or cannot be opened with the supplied keys, it is left
+/// untouched and only `source.database` is updated. When `message_resource.db` is usable, both
 /// databases are validated before either commits, so a row-count or metadata
 /// error leaves both untouched. `source.database` and `message_resource.db`
 /// commit in separate transactions: if a crash interrupts between the two

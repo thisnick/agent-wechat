@@ -641,3 +641,84 @@ fn duplicate_message_resource_db_updates_message_without_blocking_sync_or_waitin
     assert_eq!(std::fs::read(&first_res).unwrap(), first_before);
     assert_eq!(std::fs::read(&second_res).unwrap(), second_before);
 }
+
+#[test]
+fn damaged_message_resource_db_page_updates_message_without_blocking_sync_or_waiting() {
+    let (_temp, core) = core();
+    let (location, _) = core.profile_location_keys("one").unwrap();
+    let res_path = location
+        .root()
+        .join("db_storage/message/message_resource.db");
+
+    apply(&core, &link_card(900), "projected:batch:0");
+    let local_id: i64 = saved_row(&core, ROOM, "900").id.local_id.parse().unwrap();
+    let pages: Vec<usize> = {
+        let res = open_encrypted_db(&res_path);
+        res.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [ROOM])
+            .unwrap();
+        let chat_id = res.last_insert_rowid();
+        res.execute(
+            "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+             message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+             VALUES(?1,1,21474836529,100,?2,900,0,X'')",
+            rusqlite::params![chat_id, local_id],
+        )
+        .unwrap();
+        let pages: Vec<usize> = res
+            .prepare(
+                "SELECT rootpage FROM sqlite_master \
+                 WHERE name IN ('MessageResourceInfo','MessageResourceInfo_CCL_INDEX','MessageResourceInfo_CS_INDEX')",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        res.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        pages
+    };
+    assert_eq!(pages.len(), 3);
+    let mut raw = std::fs::read(&res_path).unwrap();
+    // Flip bytes inside MessageResourceInfo's encrypted table and index pages (all > page 1).
+    for page in pages {
+        assert!(page > 1);
+        raw[(page - 1) * 4096 + 64] ^= 0xff;
+    }
+    std::fs::write(&res_path, &raw).unwrap();
+
+    // Confirm page 1 (schema) still opens cleanly while querying MessageResourceInfo hits corruption.
+    {
+        let check_db = open_encrypted_db(&res_path);
+        let err = check_db
+            .query_row(
+                "SELECT message_id,packed_info FROM MessageResourceInfo \
+                 WHERE chat_id=1 AND message_create_time=100 AND message_local_id=?1 AND message_svr_id=900",
+                [local_id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                err.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    // Sync path: secmsg updates the message row without holding the batch or writing the damaged DB.
+    apply(&core, &check(ROOM, 900, 1, 901), "projected:batch:1");
+    assert_eq!(shown(&core, "900")["security"]["foldReduce"], 1);
+    assert_eq!(updates(&core).len(), 1);
+    assert_eq!(std::fs::read(&res_path).unwrap(), raw);
+
+    // Waiting path (apply_waiting_security): secmsg arrives before its message.
+    apply(&core, &check(ROOM, 910, 1, 911), "projected:batch:2");
+    assert!(core.waiting_security_memory().contains("one", ROOM, "910"));
+    apply(&core, &link_card(910), "projected:batch:3");
+    assert!(!core.waiting_security_memory().contains("one", ROOM, "910"));
+    assert_eq!(shown(&core, "910")["security"]["foldReduce"], 1);
+    assert_eq!(updates(&core).len(), 1);
+    assert_eq!(std::fs::read(&res_path).unwrap(), raw);
+}

@@ -544,3 +544,109 @@ fn apply_message_security_treats_altered_or_duplicate_resource_db_as_no_mirror()
     assert_eq!(std::fs::read(&first).unwrap(), first_before);
     assert_eq!(std::fs::read(&second).unwrap(), second_before);
 }
+
+#[test]
+fn apply_message_security_treats_damaged_resource_page_as_no_mirror() {
+    let peer = "peer_damaged_resource";
+    let (directory, db, table, location, keys, options) = open_message_fixture(peer);
+    db.execute(
+        &format!(
+            "INSERT INTO {table}(server_id,local_type,create_time,packed_info_data) \
+             VALUES(91,1,100,X'')"
+        ),
+        [],
+    )
+    .unwrap();
+    let res_path = directory
+        .path()
+        .join("account/db_storage/message/message_resource.db");
+    let (pages, page_size): (Vec<usize>, usize) = {
+        let res = rusqlite::Connection::open(&res_path).unwrap();
+        res.execute_batch(include_str!("layout/message_resource.db.sql"))
+            .unwrap();
+        res.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [peer])
+            .unwrap();
+        let chat_id = res.last_insert_rowid();
+        res.execute(
+            "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+             message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+             VALUES(?1,1,1,100,1,91,0,X'')",
+            [chat_id],
+        )
+        .unwrap();
+        let pages: Vec<usize> = res
+            .prepare(
+                "SELECT rootpage FROM sqlite_master \
+                 WHERE name IN ('MessageResourceInfo','MessageResourceInfo_CCL_INDEX','MessageResourceInfo_CS_INDEX')",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        let page_size: usize = res.query_row("PRAGMA page_size", [], |r| r.get(0)).unwrap();
+        (pages, page_size)
+    };
+    assert_eq!(pages.len(), 3);
+    let mut raw = std::fs::read(&res_path).unwrap();
+    // Corrupt MessageResourceInfo's B-tree table and index headers while leaving page 1 intact.
+    for rootpage in pages {
+        assert!(rootpage > 1);
+        let page_start = (rootpage - 1) * page_size;
+        raw[page_start..page_start + 8].fill(0xff);
+    }
+    std::fs::write(&res_path, &raw).unwrap();
+
+    // Confirm open + schema check succeed while querying MessageResourceInfo fails with corruption.
+    {
+        let check = rusqlite::Connection::open(&res_path).unwrap();
+        check_known_table(&check, "MessageResourceInfo").unwrap();
+        let err = check
+            .query_row(
+                "SELECT message_id,packed_info FROM MessageResourceInfo \
+                 WHERE chat_id=1 AND message_create_time=100 AND message_local_id=1 AND message_svr_id=91",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_err();
+        assert!(is_sqlite_corruption(&err), "unexpected error: {err:?}");
+    }
+
+    let source = SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: table.clone(),
+        local_id: "1".into(),
+    };
+    assert!(apply_message_security(&location, &keys, peer, &source, &folded(), &options).unwrap());
+    let msg_packed: Vec<u8> = db
+        .query_row(
+            &format!("SELECT packed_info_data FROM {table} WHERE local_id=1"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(security(&msg_packed).unwrap(), Some(folded()));
+    assert_eq!(std::fs::read(&res_path).unwrap(), raw);
+
+    // Also verify a damaged ChatName2Id page is treated as no-mirror on the first query.
+    let chat_root: usize = {
+        let res = rusqlite::Connection::open(&res_path).unwrap();
+        res.query_row(
+            "SELECT rootpage FROM sqlite_master WHERE type='table' AND name='ChatName2Id'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert!(chat_root > 1);
+    let chat_start = (chat_root - 1) * page_size;
+    raw[chat_start] = 0xff;
+    raw[chat_start + 1..chat_start + 8].fill(0xff);
+    std::fs::write(&res_path, &raw).unwrap();
+    let cleared = MessageSecurity {
+        fold_reduce: Some(0),
+        ..Default::default()
+    };
+    assert!(apply_message_security(&location, &keys, peer, &source, &cleared, &options).unwrap());
+    assert_eq!(std::fs::read(&res_path).unwrap(), raw);
+}
