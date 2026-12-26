@@ -18,7 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 use wechat_call_contracts::{call_types::CallVideoCodec, pcm_envelope::MAX_VIDEO_PAYLOAD_BYTES};
-use worker::{extract_config_and_sps, is_idr_frame, retire_worker, FfmpegDecodeWorker};
+pub(crate) use worker::{extract_config_and_sps, has_vcl_slice, is_idr_frame};
+use worker::{retire_worker, FfmpegDecodeWorker};
 
 const MAX_COMPRESSED_INPUT_BYTES: usize = MAX_VIDEO_PAYLOAD_BYTES * 2;
 const MIN_SIZE_RESTART_INTERVAL: Duration = Duration::from_secs(1);

@@ -4,7 +4,7 @@
 //! No camera device is ever opened during enumeration, monitoring, or while the
 //! camera is turned off.
 
-mod compressed_rx;
+pub(crate) mod compressed_rx;
 mod ffmpeg_probe;
 mod receive;
 mod send_size;

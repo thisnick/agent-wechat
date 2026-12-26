@@ -343,7 +343,7 @@ fn for_each_annexb_nalu<'a>(annexb: &'a [u8], mut f: impl FnMut(&'a [u8])) {
     }
 }
 
-pub(super) fn is_idr_frame(codec: CallVideoCodec, flags: u16, annexb: &[u8]) -> bool {
+pub(crate) fn is_idr_frame(codec: CallVideoCodec, flags: u16, annexb: &[u8]) -> bool {
     if (flags & FLAG_KEYFRAME) != 0 {
         return true;
     }
@@ -370,7 +370,30 @@ pub(super) fn is_idr_frame(codec: CallVideoCodec, flags: u16, annexb: &[u8]) -> 
     found
 }
 
-pub(super) fn extract_config_and_sps(
+pub(crate) fn has_vcl_slice(codec: CallVideoCodec, annexb: &[u8]) -> bool {
+    let mut found = false;
+    for_each_annexb_nalu(annexb, |nalu| {
+        let Some(&b0) = nalu.first() else {
+            return;
+        };
+        match codec {
+            CallVideoCodec::H264 => {
+                if matches!(b0 & 0x1f, 1..=5) {
+                    found = true;
+                }
+            }
+            CallVideoCodec::H265 => {
+                if ((b0 >> 1) & 0x3f) <= 31 {
+                    found = true;
+                }
+            }
+            CallVideoCodec::Jpeg => {}
+        }
+    });
+    found
+}
+
+pub(crate) fn extract_config_and_sps(
     codec: CallVideoCodec,
     annexb: &[u8],
 ) -> (Option<Vec<u8>>, Option<Vec<u8>>) {
