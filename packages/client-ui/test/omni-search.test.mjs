@@ -1022,3 +1022,93 @@ test("stale results from an earlier query stay dimmed, disabled, and unselectabl
     doc.body.removeChild(container);
   }
 });
+
+test("a single failing local source keeps pending true while other sources load, and capture-phase pointer hover still selects enabled items", async () => {
+  const doc = ensureFakeDom();
+  const pendingContacts = [];
+  const fakeConnection = {
+    session: {
+      snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      client: {
+        contacts: async (_a, opts) => {
+          if (!opts.query) {
+            return {
+              items: [{ id: "sim_alex", displayName: "Alex Morgan", relation: "friend", classification: { category: "person" } }],
+              nextCursor: null,
+            };
+          }
+          return await new Promise((resolve) => {
+            pendingContacts.push(() =>
+              resolve({
+                items: opts.relation === "friend" ? [{ id: "sim_mei", displayName: "Mei Chen", relation: "friend" }] : [],
+                nextCursor: null,
+              }),
+            );
+          });
+        },
+        groups: async () => ({ items: [], nextCursor: null }),
+        officialAccounts: async () => ({ items: [], nextCursor: null, total: 0 }),
+        officialAccountsFeed: async () => ({ items: [], nextCursor: null, scanComplete: true }),
+        searchMessages: async () => {
+          throw new NativeApiError(503, "unavailable", "Offline");
+        },
+        favorites: async () => ({ items: [], nextCursor: null, usage: null, scanComplete: true, synced: true, pendingDetailsCount: 0 }),
+        moments: async () => ({ items: [], next: null, notice: null, scanComplete: true, savedCount: 0, partial: true }),
+      },
+    },
+  };
+
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  let localState;
+  let selectionState;
+  const onState = ({ local, selection }) => {
+    localState = local;
+    selectionState = selection;
+  };
+
+  try {
+    await act(async () => {
+      root.render(createElement(CombinedSelectionHarness, { connection: fakeConnection, account: "acct1", query: "", scope: "all", onState }));
+    });
+    await settle();
+    assert.equal(selectionState.value, "contacts:sim_alex");
+
+    // Type "Mei": messages rejects immediately after debounce while contacts is still in flight.
+    await act(async () => {
+      root.render(createElement(CombinedSelectionHarness, { connection: fakeConnection, account: "acct1", query: "Mei", scope: "all", onState }));
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    await act(async () => {});
+
+    // Stale hits cleared so the error banner is never mixed with old rows, yet pending stays true so On WeChat is NOT auto-selected.
+    assert.ok(localState.pages.messages?.error);
+    assert.equal(localState.stale, false);
+    assert.equal(localState.pending, true);
+    assert.match(selectionState.value, /^__pending__:/);
+
+    // Explicit capture-phase pointer hover over an enabled On WeChat row works while pending.
+    const fakeItem = doc.createElement("div");
+    fakeItem.closest = (selector) => (selector.includes("[cmdk-item]") ? fakeItem : null);
+    await act(async () => {
+      selectionState.onListPointerMove({ target: fakeItem });
+      selectionState.onValueChange("wechat:official_account:find");
+    });
+    assert.equal(selectionState.value, "wechat:official_account:find");
+
+    // Once contacts resolves with Mei Chen, local search settles cleanly.
+    await act(async () => {
+      for (const resolve of pendingContacts.splice(0)) resolve();
+    });
+    await settle();
+    assert.equal(localState.pending, false);
+    assert.deepEqual(
+      localState.hits.map((hit) => hit.id),
+      ["sim_mei"],
+    );
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
+});

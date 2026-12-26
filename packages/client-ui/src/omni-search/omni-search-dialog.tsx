@@ -104,6 +104,7 @@ export function OmniSearchDialog({
   const pendingPersonRefreshRef = useRef(false);
   const wasSuspendedRef = useRef(suspended);
   const scopesBarRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const trimmed = query.trim();
   const queryKey = `${account}\0${scope}\0${trimmed}`;
@@ -346,6 +347,7 @@ export function OmniSearchDialog({
       <div className="omni-input">
         <Icon name="search" />
         <Command.Input
+          ref={inputRef}
           aria-label={t("contactsUi.searchEverything")}
           placeholder={t("contactsUi.searchPlaceholder")}
           value={query}
@@ -367,7 +369,10 @@ export function OmniSearchDialog({
             label={t("omniSearch.clearQuery")}
             title={false}
             onKeyDown={stopButtonCommandKey}
-            onClick={() => setQuery("")}
+            onClick={() => {
+              setQuery("");
+              inputRef.current?.focus();
+            }}
           />
         )}
         <button type="button" className="omni-esc-btn" onKeyDown={stopButtonCommandKey} onClick={close} aria-label={t("contactsUi.close")}>
@@ -393,7 +398,7 @@ export function OmniSearchDialog({
         </HorizontalScroller>
       </div>
 
-      <Command.List aria-busy={local.anyLoading || undefined} onKeyDown={stopButtonCommandKey} onPointerMove={selection.onListPointerMove}>
+      <Command.List aria-busy={local.anyLoading || undefined} onKeyDown={stopButtonCommandKey} onPointerMoveCapture={selection.onListPointerMove}>
         <OmniLocalSections
           connection={connection}
           account={account}

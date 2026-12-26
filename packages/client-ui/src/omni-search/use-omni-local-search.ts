@@ -168,9 +168,9 @@ export function useOmniLocalSearch({
           if (staleCursor) cursors.set(source, null);
           if (!replacedForKey) {
             replacedForKey = true;
-            setHitsKey(requestKey);
             setHits([]);
-          } else if (isInitial && initialRemaining === 0) {
+          }
+          if (isInitial && initialRemaining === 0) {
             setHitsKey(requestKey);
           }
           setPages((current) => ({

@@ -165,6 +165,10 @@
   pointer-events: none;
 }
 
+.omni-group-wrap.is-stale button:disabled {
+  opacity: 1;
+}
+
 .omni-group-wrap:last-child {
   margin-bottom: 0;
 }
