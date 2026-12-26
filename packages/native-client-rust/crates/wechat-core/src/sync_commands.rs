@@ -16,6 +16,9 @@ mod chatroom_deletion;
 mod media_groups;
 #[path = "message_commit.rs"]
 mod message_commit;
+#[path = "sync_message_security.rs"]
+mod message_security;
+pub(crate) use message_security::WaitingMessageSecurity;
 #[path = "sync_own_profile.rs"]
 mod own_profile;
 #[path = "sync_upload_notices.rs"]
@@ -80,14 +83,17 @@ struct StoredRow {
 }
 
 impl Core {
-    /// Announce an accepted local send once and record its projection receipt.
+    /// Announce an accepted local send once (with any safety check that arrived
+    /// before the row) and record its projection receipt.
     pub(super) fn announce_local_send(
         &self,
         account: &str,
         destination: &str,
+        server_id: &str,
         source: &SourceMessageId,
         receipt: &str,
     ) -> Result<()> {
+        self.apply_waiting_security(account, destination, server_id, source, receipt)?;
         let id = crate::message_id(source)?;
         let event = crate::MessageCommittedEvent {
             direction: crate::MessageDirection::Outgoing,
@@ -234,6 +240,10 @@ impl Core {
                 }
                 crate::payments::PaymentOutcome::Unsupported => {}
             }
+        }
+        if let Some(control) = message_security::incoming(&message) {
+            self.apply_message_security(step, &control, &state.own_username)?;
+            return Ok(None);
         }
         let pin_notice = crate::group_pin_notices::incoming(&message);
         let pinned = pin_notice.is_some();
@@ -739,8 +749,10 @@ impl Core {
         }
         let row = self.store_message_row(step, target, incoming, stored_fields)?;
         if let Some(marker) = recall.as_ref() {
+            self.discard_waiting_security(account, &message.peer, sid);
             return self.commit_recalled_message(step, target, &message, marker, &row);
         }
+        self.apply_waiting_security(account, &message.peer, sid, &row.source, receipt)?;
         self.settle_message(step, target, incoming, row, summary, download_media)
     }
 

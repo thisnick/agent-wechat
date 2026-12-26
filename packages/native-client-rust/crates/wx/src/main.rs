@@ -330,7 +330,7 @@ enum Command {
         #[command(subcommand)]
         command: StoreCommand,
     },
-    /// UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; require allowUnsafeProtocol = true in server/config.toml and dedicated unsafe-* scopes).
+    /// UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG, with dedicated unsafe-* scopes).
     #[command(hide = true)]
     Unsafe {
         #[command(subcommand)]

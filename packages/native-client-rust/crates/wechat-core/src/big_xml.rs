@@ -321,6 +321,22 @@ impl Core {
         )
     }
 
+    /// Whether a message's `message.committed` still waits for its expansion.
+    pub(super) fn expansion_holds_commit(
+        &self,
+        account: &str,
+        peer: &str,
+        server_id: &str,
+    ) -> Result<bool> {
+        let key = job_key(peer, server_id);
+        let Some(sealed) = self.store.runtime(account, &key)? else {
+            return Ok(false);
+        };
+        let job: BigXmlJob =
+            serde_json::from_slice(&self.vault.open_record(account, &key, &sealed)?)?;
+        Ok(!job.committed_emitted)
+    }
+
     fn emit_big_xml_committed(&self, account: &str, job: &BigXmlJob) -> Result<()> {
         self.store.append_event_once(
             account,
@@ -1033,9 +1049,12 @@ mod tests {
         let cmd = add_msg_command(ROOM, STUB_XML, 7002, 1700000200);
         core.apply_sync_command("one", &cmd, "r-bigxml-2", "live")
             .unwrap();
+        let held = || core.expansion_holds_commit("one", ROOM, "7002").unwrap();
+        assert!(held());
 
         // First attempt fails transiently: emits message.committed so UI/API aren't blocked.
         assert_eq!(core.refresh_big_xml("one", true).unwrap(), 0);
+        assert!(!held(), "announced, though the job waits for its retry");
         let events = core.store.events("one", 0, 50).unwrap();
         assert_eq!(
             events

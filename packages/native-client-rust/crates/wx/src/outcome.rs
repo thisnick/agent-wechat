@@ -214,7 +214,7 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
     };
     let next = match code.as_str() {
         "unsafe_protocol_disabled" => vec![
-            "Set allowUnsafeProtocol = true in server/config.toml and restart the daemon.".into(),
+            "Set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml ($XDG_CONFIG_HOME/agent-wechat/server/config.toml, or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and restart the daemon.".into(),
         ],
         "unsafe_rpc_scope_required" => vec![
             "Create a dedicated token with `wx tokens create <NAME> --accounts <ACCOUNT> --scopes unsafe-rpc` and pass it with --token-file or AGENT_WECHAT_TOKEN.".into(),

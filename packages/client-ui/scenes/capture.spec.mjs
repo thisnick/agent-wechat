@@ -20,7 +20,7 @@ import { FIXED_TIME, scenes, viewports } from "./scenes.mjs";
 import { uiBundle } from "./shared.mjs";
 import { startUiServer } from "./server.mjs";
 import { seeder, templateStore } from "./seed.mjs";
-import { activeVideosInView, freezeVideos, restoreImageSizes, roundImageSizes, settle, trackRequests } from "./settle.mjs";
+import { activeAudiosInView, activeVideosInView, freezeAudios, freezeVideos, restoreImageSizes, roundImageSizes, settle, trackRequests } from "./settle.mjs";
 import { startStack } from "./stack.mjs";
 
 /**
@@ -194,6 +194,7 @@ for (const scene of scenes) {
             disableHover: !scene.preservePointer,
             beforeScreenshot: async () => {
               await freezeVideos(page);
+              await freezeAudios(page);
               await requests.idle();
               await roundImageSizes(page);
             },
@@ -205,6 +206,7 @@ for (const scene of scenes) {
           // screenshot showed it playing or not loaded yet: settle() did not wait for it.
           expect(await markBlobGifs(page), "GIFs in view that loaded after the page settled").toEqual([]);
           expect(await activeVideosInView(page), "videos in view that loaded or resumed playing during capture").toEqual([]);
+          expect(await activeAudiosInView(page), "audio players in view that were still loading or playing during capture").toEqual([]);
           // Keep a copy outside Playwright's result folders for looking at locally.
           const png = attachments.find((attachment) => attachment.contentType === "image/png");
           if (png) {

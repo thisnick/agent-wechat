@@ -33,7 +33,10 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::Message;
 use wechat_call_client::{
-    inspect::{CallMediaInspector, CallRecorder, MediaInspectionReport, RecordingReport},
+    inspect::{
+        CallMediaInspector, CallRecorder, MediaInspectionReport, RecordingReport,
+        RecordingShutdown, ShutdownBudget,
+    },
     media::MediaClient,
     synthetic_audio::{AudioSinkSpec, AudioSourceSpec, CallAudioIo},
     transport::{event_json, parse_call_event_str, send_json},
@@ -59,6 +62,8 @@ const MAX_IPC_LINE_BYTES: usize = 256 * 1024;
 const MAX_EVENT_LOG_BYTES: u64 = 16 * 1024 * 1024;
 const STDIO_QUEUE_CAP: usize = 512;
 const SHUTDOWN_RECORDING_DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+const SHUTDOWN_RECORDING_FINISH_BUDGET: Duration = Duration::from_secs(50);
+const SHUTDOWN_RECORDING_COPY_RESERVE: Duration = Duration::from_secs(15);
 
 /// Connection details captured by `main.rs` so `wx calls session start` can spawn
 /// `wx calls session run` without placing bearer tokens on command-line arguments.
@@ -1386,6 +1391,7 @@ struct RecordingJobs {
     next_id: u64,
     in_flight: HashMap<u64, InFlightRecording>,
     done_tx: mpsc::UnboundedSender<FinishedRecording>,
+    shutdown: RecordingShutdown,
 }
 
 impl RecordingJobs {
@@ -1396,9 +1402,14 @@ impl RecordingJobs {
                 next_id: 1,
                 in_flight: HashMap::new(),
                 done_tx,
+                shutdown: RecordingShutdown::new(),
             },
             done_rx,
         )
+    }
+
+    fn begin_shutdown(&self, budget: ShutdownBudget) {
+        self.shutdown.begin_shutdown(budget);
     }
 
     fn is_empty(&self) -> bool {
@@ -1454,8 +1465,9 @@ impl RecordingJobs {
             },
         );
         let tx = self.done_tx.clone();
+        let shutdown = self.shutdown.clone();
         tokio::task::spawn_blocking(move || {
-            let result = recorder.finish();
+            let result = recorder.finish_with_shutdown(&shutdown);
             let _ = tx.send(FinishedRecording {
                 id,
                 call_id,
@@ -1956,7 +1968,7 @@ async fn handle_engine_command(
         "video" => commands::set_video_source(ctx, request, reply, before_seq).await,
         "keyframe" => commands::request_keyframes(ctx, request, reply, before_seq).await,
         "snapshot" => commands::take_snapshots(ctx, request, reply, before_seq),
-        "record.start" => commands::start_recording(ctx, request, reply, before_seq),
+        "record.start" => commands::start_recording(ctx, request, reply, before_seq).await,
         "record.stop" => commands::stop_recording(ctx, reply, before_seq),
         other => {
             let _ = reply.send(Err(failure(
@@ -2408,6 +2420,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct MockDaemonState {
         commands: Arc<Mutex<Vec<Value>>>,
+        keyframe_requests: Arc<Mutex<Vec<u32>>>,
         reject_next_hangups: Arc<AtomicUsize>,
     }
 
@@ -2646,11 +2659,14 @@ mod tests {
         }
     }
 
-    async fn mock_media_ws(ws: WebSocketUpgrade) -> impl IntoResponse {
-        ws.on_upgrade(handle_mock_media)
+    async fn mock_media_ws(
+        ws: WebSocketUpgrade,
+        State(state): State<MockDaemonState>,
+    ) -> impl IntoResponse {
+        ws.on_upgrade(move |socket| handle_mock_media(socket, state))
     }
 
-    async fn handle_mock_media(mut socket: WebSocket) {
+    async fn handle_mock_media(mut socket: WebSocket, state: MockDaemonState) {
         let _ = socket.recv().await; // media.attach
         let ready = CallEvent::MediaReady {
             protocol_version: CALL_PROTOCOL_VERSION,
@@ -2712,6 +2728,19 @@ mod tests {
         let mut video_seq = 0u64;
         let mut rx_audio_seq = 0u64;
         while let Some(Ok(msg)) = socket.recv().await {
+            if let AxumMsg::Text(text) = &msg {
+                if let Ok(cmd) = serde_json::from_str::<Value>(text) {
+                    if cmd["type"] == "video.request_keyframe" {
+                        if let Some(track_id) = cmd["trackId"].as_u64() {
+                            state
+                                .keyframe_requests
+                                .lock()
+                                .unwrap()
+                                .push(track_id as u32);
+                        }
+                    }
+                }
+            }
             if let AxumMsg::Binary(bytes) = msg {
                 if let Ok(wire) = WireMediaFrame::decode(&bytes) {
                     if wire.kind == MediaPayloadKind::PcmS16le {
@@ -3108,7 +3137,9 @@ mod tests {
         .unwrap();
 
         // Starting a new recording while auto-recording is active must return promptly,
-        // detach the first recording asynchronously, and emit `recording.stopped` for it.
+        // request a fresh keyframe for the active remote video track, detach the first
+        // recording asynchronously, and emit `recording.stopped` for it.
+        let kf_before = state.keyframe_requests.lock().unwrap().len();
         let rec2_start = ipc_call_dir(
             &session_dir,
             json!({ "op": "record.start", "dir": rec_second.display().to_string() }),
@@ -3118,6 +3149,16 @@ mod tests {
         .unwrap();
         assert_eq!(rec2_start["recording"]["active"], true);
         let after_rec2_start = rec2_start["eventSeq"].as_u64().unwrap();
+        let kf_deadline = Instant::now() + Duration::from_secs(2);
+        while state.keyframe_requests.lock().unwrap().len() == kf_before
+            && Instant::now() < kf_deadline
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            state.keyframe_requests.lock().unwrap()[kf_before..].contains(&65_538),
+            "record.start should request a keyframe on active remote video track 65538"
+        );
 
         // First recording completes asynchronously and emits `recording.stopped`.
         let first_stopped = ipc_call_dir(

@@ -1337,3 +1337,6 @@ fn wecom_video_thumbnail_writeback_uses_tpthumblength_when_cdnthumblength_is_zer
         Err(ProfileError::InvalidMetadata)
     ));
 }
+
+#[path = "media_write/security.rs"]
+mod security;

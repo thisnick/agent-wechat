@@ -1258,7 +1258,7 @@ wx tokens revoke <ID> | position 1, required | Token ID from wx tokens list
 wx transfers | - | List transfers still waiting for their receiver
 wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
 wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
-wx unsafe | hidden | UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; require allowUnsafeProtocol = true in server/config.toml and dedicated unsafe-* scopes)
+wx unsafe | hidden | UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG, with dedicated unsafe-* scopes)
 wx unsafe message-raw | - | UNSUPPORTED: Read raw stored XML/content for one saved non-call message
 wx unsafe message-raw --out-file | takes <PATH> | Write raw stored content bytes to a private (0600) file instead of printing to stdout
 wx unsafe message-raw --out-format | takes <OUT_FORMAT>, default text, values text|base64|hex | Encoding used when printing raw content to stdout (text, base64 or hex; default text)

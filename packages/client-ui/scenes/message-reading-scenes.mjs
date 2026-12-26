@@ -210,7 +210,9 @@ export const messageReadingScenes = [
             const br = btn.getBoundingClientRect();
             const mr = menu.getBoundingClientRect();
             const sr = scroller.getBoundingClientRect();
-            return br.top >= sr.top && br.bottom <= sr.bottom && Math.abs(mr.top - (br.bottom + 5)) <= 2;
+            const anchoredBelow = Math.abs(mr.top - (br.bottom + 5)) <= 2;
+            const anchoredAbove = Math.abs(mr.bottom - (br.top - 5)) <= 2;
+            return br.top >= sr.top && br.bottom <= sr.bottom && mr.top >= sr.top && mr.bottom <= sr.bottom && (anchoredBelow || anchoredAbove);
           }, world.translatedMsg),
         )
         .toBe(true);

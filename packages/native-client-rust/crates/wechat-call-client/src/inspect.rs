@@ -1,9 +1,12 @@
 //! Pure-Rust call media stream analysis (RMS, FFT dominant tone, video RGB/luma/motion),
 //! WAV/raw video recording, and inspectable frame snapshots.
 
+mod video_export;
+mod video_recording;
+
 use crate::{
     audio::{SignalLevel, LEVEL_FLOOR_DB},
-    video::{find_ffmpeg, DecodedFrame},
+    video::{compressed_rx::extract_config_and_sps, DecodedFrame},
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
@@ -13,9 +16,12 @@ use std::{
     fs::{self, File},
     io::{BufWriter, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use video_export::FinishLimits;
+pub use video_export::{RecordingShutdown, ShutdownBudget};
+use video_recording::RawVideoWriter;
+pub use video_recording::RecordedVideoFrame;
 use wechat_call_contracts::{
     call_types::{CallTrack, CallVideoCodec, CallVideoMode, CallView},
     pcm_envelope::{WireMediaFrame, FLAG_CODEC_CONFIG, FLAG_KEYFRAME},
@@ -475,6 +481,7 @@ pub struct VideoTrackAnalyzer {
     luma_stddev: Option<f64>,
     motion_delta: Option<f64>,
     prev_grid: Option<Vec<u8>>,
+    latest_codec_config: Option<Vec<u8>>,
     latest_decoded: Option<DecodedFrame>,
     pub latest_frame_path: Option<PathBuf>,
     pub recording_path: Option<PathBuf>,
@@ -509,6 +516,7 @@ impl VideoTrackAnalyzer {
             luma_stddev: None,
             motion_delta: None,
             prev_grid: None,
+            latest_codec_config: None,
             latest_decoded: None,
             latest_frame_path: None,
             recording_path: None,
@@ -517,6 +525,9 @@ impl VideoTrackAnalyzer {
 
     pub fn update_track(&mut self, track: &CallTrack) {
         if let Some(format) = track.video_format() {
+            if self.codec != format.codec {
+                self.latest_codec_config = None;
+            }
             self.codec = format.codec;
             self.mode = format.mode;
         }
@@ -537,6 +548,11 @@ impl VideoTrackAnalyzer {
         }
         if wire.flags & FLAG_CODEC_CONFIG != 0 {
             self.codec_configs += 1;
+        }
+        if matches!(self.codec, CallVideoCodec::H264 | CallVideoCodec::H265) {
+            if let (Some(cfg), _) = extract_config_and_sps(self.codec, wire.payload()) {
+                self.latest_codec_config = Some(cfg);
+            }
         }
         self.bytes += wire.payload().len() as u64;
         self.rotation_degrees = wire.rotation_degrees();
@@ -748,143 +764,6 @@ fn analyze_rgb24(frame: &DecodedFrame) -> RgbAnalysis {
     }
 }
 
-struct RawVideoWriter {
-    codec: CallVideoCodec,
-    raw_path: PathBuf,
-    file: BufWriter<File>,
-    frames: u64,
-    started_at: Instant,
-    last_at: Instant,
-}
-
-impl RawVideoWriter {
-    fn create(dir: &Path, stem: &str, codec: CallVideoCodec) -> Result<Self> {
-        let ext = match codec {
-            CallVideoCodec::Jpeg => "mjpeg",
-            CallVideoCodec::H265 => "h265",
-            CallVideoCodec::H264 => "h264",
-        };
-        let raw_path = dir.join(format!("{stem}.{ext}"));
-        let file = BufWriter::new(File::create(&raw_path)?);
-        let now = Instant::now();
-        Ok(Self {
-            codec,
-            raw_path,
-            file,
-            frames: 0,
-            started_at: now,
-            last_at: now,
-        })
-    }
-
-    fn write_frame(&mut self, bytes: &[u8]) -> Result<()> {
-        self.file.write_all(bytes)?;
-        self.frames += 1;
-        self.last_at = Instant::now();
-        Ok(())
-    }
-
-    fn finish(mut self) -> Result<PathBuf> {
-        self.file.flush()?;
-        drop(self.file);
-        if self.frames == 0 {
-            return Ok(self.raw_path);
-        }
-        // Best-effort remux/transcode to .mp4 via FFmpeg for universal playback.
-        if let Some(ffmpeg) = find_ffmpeg(None) {
-            let span = self
-                .last_at
-                .saturating_duration_since(self.started_at)
-                .as_secs_f64();
-            let fps = if span > 0.25 && self.frames > 1 {
-                ((self.frames - 1) as f64 / span).clamp(1.0, 30.0)
-            } else {
-                10.0
-            };
-            let abs_raw =
-                std::fs::canonicalize(&self.raw_path).unwrap_or_else(|_| self.raw_path.clone());
-            let mp4_path = self.raw_path.with_extension("mp4");
-            let abs_mp4 = abs_raw.with_extension("mp4");
-            let mut input_arg = std::ffi::OsString::from("file:");
-            input_arg.push(abs_raw.as_os_str());
-            let mut output_arg = std::ffi::OsString::from("file:");
-            output_arg.push(abs_mp4.as_os_str());
-            let input_fmt = match self.codec {
-                CallVideoCodec::Jpeg => "mjpeg",
-                CallVideoCodec::H265 => "hevc",
-                CallVideoCodec::H264 => "h264",
-            };
-            let mut cmd = Command::new(ffmpeg);
-            cmd.args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-r",
-                &format!("{fps:.2}"),
-                "-f",
-                input_fmt,
-                "-i",
-            ])
-            .arg(&input_arg);
-            match self.codec {
-                CallVideoCodec::Jpeg => {
-                    cmd.args([
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "ultrafast",
-                        "-pix_fmt",
-                        "yuv420p",
-                        "-movflags",
-                        "+faststart",
-                        "-y",
-                    ]);
-                }
-                CallVideoCodec::H265 | CallVideoCodec::H264 => {
-                    cmd.args(["-c:v", "copy", "-movflags", "+faststart", "-y"]);
-                }
-            }
-            cmd.arg(&output_arg)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x08000000);
-            }
-            if let Ok(mut child) = cmd.spawn() {
-                let deadline = Instant::now() + std::time::Duration::from_secs(30);
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(status)) => {
-                            if status.success() && mp4_path.is_file() {
-                                return Ok(mp4_path);
-                            }
-                            break;
-                        }
-                        Ok(None) => {
-                            if Instant::now() >= deadline {
-                                let _ = child.kill();
-                                let _ = child.wait();
-                                let _ = std::fs::remove_file(&mp4_path);
-                                break;
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(25));
-                        }
-                        Err(_) => {
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        Ok(self.raw_path)
-    }
-}
-
 /// Summary of finalized recording files for one call.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -976,15 +855,14 @@ impl CallRecorder {
         &mut self,
         track_id: u32,
         label: Option<&str>,
-        codec: CallVideoCodec,
-        bytes: &[u8],
+        frame: RecordedVideoFrame<'_>,
     ) -> Option<PathBuf> {
         let needs_new = self
             .video_rx_tracks
             .get(&track_id)
-            .is_none_or(|existing| existing.codec != codec);
+            .is_none_or(|existing| existing.codec != frame.codec);
         if needs_new {
-            let codec_tag = match codec {
+            let codec_tag = match frame.codec {
                 CallVideoCodec::Jpeg => "mjpeg",
                 CallVideoCodec::H265 => "h265",
                 CallVideoCodec::H264 => "h264",
@@ -995,13 +873,13 @@ impl CallRecorder {
             } else {
                 base_stem
             };
-            if let Ok(writer) = RawVideoWriter::create(&self.dir, &stem, codec) {
+            if let Ok(writer) = RawVideoWriter::create(&self.dir, &stem, frame.codec) {
                 self.video_rx_tracks.insert(track_id, writer);
             }
         }
         if let Some(writer) = self.video_rx_tracks.get_mut(&track_id) {
-            let _ = writer.write_frame(bytes);
-            return Some(writer.raw_path.clone());
+            let _ = writer.write_frame(frame);
+            return writer.has_frames().then(|| writer.raw_path.clone());
         }
         None
     }
@@ -1038,13 +916,26 @@ impl CallRecorder {
             video_rx_tracks: self
                 .video_rx_tracks
                 .iter()
+                .filter(|(_, w)| w.has_frames())
                 .map(|(&id, w)| (id, w.raw_path.display().to_string()))
                 .collect(),
             manifest: None,
         }
     }
 
-    pub fn finish(mut self) -> Result<RecordingReport> {
+    pub fn finish(self) -> Result<RecordingReport> {
+        self.finish_with_shutdown(&RecordingShutdown::new())
+    }
+
+    pub fn finish_with_shutdown(self, shutdown: &RecordingShutdown) -> Result<RecordingReport> {
+        self.finish_with_shutdown_and_limits(shutdown, FinishLimits::default())
+    }
+
+    fn finish_with_shutdown_and_limits(
+        mut self,
+        shutdown: &RecordingShutdown,
+        limits: FinishLimits,
+    ) -> Result<RecordingReport> {
         let audio_tx = self
             .audio_tx
             .take()
@@ -1060,8 +951,17 @@ impl CallRecorder {
                 self.finalized_audio_rx.insert(id, path);
             }
         }
-        for (id, writer) in std::mem::take(&mut self.video_rx_tracks) {
-            if let Ok(path) = writer.finish() {
+        let mut video_tracks: VecDeque<(u32, RawVideoWriter)> =
+            std::mem::take(&mut self.video_rx_tracks)
+                .into_iter()
+                .collect();
+        while let Some((id, writer)) = video_tracks.pop_front() {
+            let is_copyable = |w: &RawVideoWriter| {
+                w.has_frames() && matches!(w.codec, CallVideoCodec::H264 | CallVideoCodec::H265)
+            };
+            let any_copyable_remaining =
+                is_copyable(&writer) || video_tracks.iter().any(|(_, w)| is_copyable(w));
+            if let Ok(Some(path)) = writer.finish(shutdown, limits, any_copyable_remaining) {
                 self.finalized_video_rx.insert(id, path);
             }
         }
@@ -1375,6 +1275,7 @@ impl CallMediaInspector {
                 luma_stddev: None,
                 motion_delta: None,
                 prev_grid: None,
+                latest_codec_config: None,
                 latest_decoded: None,
                 latest_frame_path: None,
                 recording_path: None,
@@ -1385,9 +1286,17 @@ impl CallMediaInspector {
             .as_deref()
             .or(track.participant_id.as_deref());
         if let Some(rec) = self.recorder.as_mut() {
-            if let Some(path) =
-                rec.record_rx_track_video(track_id, label, track.codec, wire.payload())
-            {
+            if let Some(path) = rec.record_rx_track_video(
+                track_id,
+                label,
+                RecordedVideoFrame {
+                    codec: track.codec,
+                    bytes: wire.payload(),
+                    flags: wire.flags,
+                    rotation_degrees: wire.rotation_degrees(),
+                    codec_config: track.latest_codec_config.as_deref(),
+                },
+            ) {
                 track.recording_path = Some(path);
             }
         }
@@ -1564,7 +1473,17 @@ mod tests {
         image::DynamicImage::ImageRgb8(img)
             .write_to(&mut jpeg, image::ImageFormat::Jpeg)
             .unwrap();
-        recorder.record_rx_track_video(65_538, Some("peer"), CallVideoCodec::Jpeg, jpeg.get_ref());
+        recorder.record_rx_track_video(
+            65_538,
+            Some("peer"),
+            RecordedVideoFrame {
+                codec: CallVideoCodec::Jpeg,
+                bytes: jpeg.get_ref(),
+                flags: 0,
+                rotation_degrees: 0,
+                codec_config: None,
+            },
+        );
         let report = recorder.finish().unwrap();
         assert!(!report.active);
         assert!(Path::new(report.manifest.as_deref().unwrap()).is_file());
