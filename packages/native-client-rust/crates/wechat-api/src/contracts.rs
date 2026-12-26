@@ -1184,7 +1184,12 @@ pub fn typescript() -> String {
         wechat_core::media_types::MediaJob::decl(),
         wechat_store::OwnedMediaSource::decl(),
     ];
-    let mut output=format!("// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",wechat_core::MAX_SOURCE_BYTES,wechat_core::MAX_ORDINARY_SOURCE_BYTES,wechat_core::MAX_VIDEO_SOURCE_BYTES);
+    let mut output = format!(
+        "// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",
+        wechat_core::MAX_SOURCE_BYTES,
+        wechat_core::MAX_ORDINARY_SOURCE_BYTES,
+        wechat_core::MAX_VIDEO_SOURCE_BYTES
+    );
     let moments = crate::moments::declarations();
     let article = crate::article::declarations();
     let mini_programs = crate::mini_programs::declarations();
@@ -1214,3 +1219,7 @@ pub fn typescript() -> String {
 #[cfg(test)]
 #[path = "contracts_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "contracts_read_tests.rs"]
+mod read_contract_tests;

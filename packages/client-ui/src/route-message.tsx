@@ -22,18 +22,30 @@ export function RouteMessage({
   missing: () => void;
 }) {
   const navigation = useConversationNavigation();
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
+  const hasNavigation = Boolean(navigation);
   const report = useRef(missing);
   report.current = missing;
   useEffect(() => {
-    if (!message || !navigation) return;
-    let cancelled = false;
+    if (!message || !hasNavigation) return;
+    const controller = new AbortController();
     void (async () => {
-      const found = (await messageAvailable(session.client, account, thread, message)) && (await navigation.reveal(message));
-      if (!found && !cancelled) report.current();
+      const available = await messageAvailable(session.client, account, thread, message);
+      if (controller.signal.aborted) return;
+      if (!available) {
+        report.current();
+        return;
+      }
+      const nav = navigationRef.current;
+      if (!nav) return;
+      const outcome = await nav.reveal(message, { accountId: account, threadId: thread, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (outcome.status === "not_found") report.current();
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [session, account, thread, message]);
+  }, [session, account, thread, message, hasNavigation]);
   return null;
 }

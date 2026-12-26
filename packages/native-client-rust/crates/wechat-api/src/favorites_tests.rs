@@ -440,6 +440,89 @@ async fn favorite_media_http_returns_410_media_expired_and_serves_range_content(
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn favorites_search_validates_query_supports_alias_and_returns_metadata() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+    let core = Core::new(store, None).unwrap();
+    core.create_account("one").unwrap();
+    let (location, keys) = crate::test_accounts::profile(&core);
+    let options = wechat_profile::WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "api-fav-search-test".into(),
+    };
+    wechat_profile::apply_favorite_item_page(
+        &location,
+        &keys,
+        &[
+            wechat_profile::FavoriteItemChange {
+                id: 11,
+                item_type: 1,
+                flag: 0,
+                update_time: 1_700_000_011,
+                update_seq: 11,
+            },
+            wechat_profile::FavoriteItemChange {
+                id: 12,
+                item_type: 1,
+                flag: 0,
+                update_time: 1_700_000_012,
+                update_seq: 12,
+            },
+        ],
+        b"cursor-search",
+        &options,
+    )
+    .unwrap();
+    wechat_profile::apply_favorite_details(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteDetail {
+            id: 11,
+            flag: 0,
+            update_time: 1_700_000_011,
+            update_seq: 11,
+            edit_count: 1,
+            xml: "<favitem type=\"1\"><desc>发票清单 ２０２６</desc></favitem>".into(),
+        }],
+        &options,
+    )
+    .unwrap();
+    let app = router(core, OWNER);
+
+    // Empty, whitespace-only, control characters, and >256 bytes fail with 400 invalid_request.
+    let too_long = format!("/v1/accounts/one/favorites?search={}", "a".repeat(257));
+    for uri in [
+        "/v1/accounts/one/favorites?search=",
+        "/v1/accounts/one/favorites?search=%20%20",
+        "/v1/accounts/one/favorites?query=",
+        "/v1/accounts/one/favorites?search=a%0Ab",
+        &too_long,
+    ] {
+        let (status, body) = send(&app, "GET", uri, "").await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str().unwrap_or_default()),
+            (400, "invalid_request"),
+            "{uri}"
+        );
+    }
+
+    // Both `search=` and alias `query=` work locally and return search metadata.
+    for uri in [
+        "/v1/accounts/one/favorites?search=%E5%8F%91%E7%A5%A8%202026",
+        "/v1/accounts/one/favorites?query=%E5%8F%91%E7%A5%A8",
+    ] {
+        let (status, body) = send(&app, "GET", uri, "").await;
+        assert_eq!(status, 200, "{uri}: {body}");
+        assert_eq!(body["items"].as_array().unwrap().len(), 1);
+        assert_eq!(body["items"][0]["id"], 11);
+        assert_eq!(body["scanComplete"], true);
+        assert_eq!(body["pendingDetailsCount"], 1);
+        assert_eq!(body["synced"], true);
+    }
+}
+
 #[tokio::test]
 async fn favorites_list_accepts_starred_query_and_rejects_bad_cursor_or_limit() {
     let temp = tempfile::tempdir().unwrap();

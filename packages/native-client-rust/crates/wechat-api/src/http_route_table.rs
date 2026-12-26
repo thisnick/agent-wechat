@@ -47,7 +47,20 @@ pub(crate) const ROUTES: &[Route] = &[
     Route {method:"PUT",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"addStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::Type("StickerPackMembershipRequest"),query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Establish eligible-free pack membership, independently of content acquisition."},
     Route {method:"DELETE",path:"/v1/accounts/{a}/sticker-packs/{id}/membership",id:"removeStickerPack",tag:"stickers",scope:Scope::One("send"),idempotency:Idempotency::Required,request:Body::None,query:Body::None,response:Body::Type("MediaJob"),status:202,sdk:&[("response","MediaJob")],summary:"Remove account membership and reconcile canonical pack storage asynchronously."},
 
-    Route {method:"GET",path:"/v1/accounts/{a}/favorites",id:"favorites",tag:"favorites",scope:Scope::One("read"),idempotency:Idempotency::No,request:Body::None,query:Body::Type("FavoriteQuery"),response:Body::Type("FavoriteList"),status:200,sdk:&[("response","FavoriteList")],summary:"List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background."},
+    Route {
+        method: "GET",
+        path: "/v1/accounts/{a}/favorites",
+        id: "favorites",
+        tag: "favorites",
+        scope: Scope::One("read"),
+        idempotency: Idempotency::No,
+        request: Body::None,
+        query: Body::Type("FavoriteQuery"),
+        response: Body::Type("FavoriteList"),
+        status: 200,
+        sdk: &[("response", "FavoriteList")],
+        summary: "List saved favorites, newest change first, or search saved favorites locally with search without syncing from WeChat. Without search, reading the first page also starts reading changes from WeChat in the background.",
+    },
     Route {
         method: "POST",
         path: "/v1/accounts/{a}/favorites",

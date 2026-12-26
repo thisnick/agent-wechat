@@ -15,6 +15,7 @@ mod channels_stream;
 mod computer_name;
 mod contact_cards;
 mod contact_profile;
+mod search_text;
 mod video_stream;
 pub use contact_cards::ContactCardSendRequest;
 pub use contact_profile::{ContactRegion, ContactSource, ContactSourceKind};

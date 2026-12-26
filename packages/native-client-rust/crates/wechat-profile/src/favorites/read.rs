@@ -16,6 +16,22 @@ const MAX_PENDING: usize = 1_000;
 const MAX_TAGS: usize = 10_000;
 const MAX_SOURCE_ROWS: usize = 100;
 
+/// Maximum number of `fav_db_item` rows read in one call to
+/// [`ProfileReader::favorite_items_batch`].
+pub const MAX_FAVORITE_BATCH: usize = 500;
+
+/// Sync and pending-detail status of stored Favorites in `favorite.db`,
+/// from [`ProfileReader::favorite_storage_status`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FavoriteStorageStatus {
+    /// Whether `fav_sync_key` is stored in `favorite.db`'s `config` table.
+    pub synced: bool,
+    /// Number of `fav_db_item` rows whose details are still pending
+    /// (`sync_status IN (1, 2)` and `(server_id & 0xffffffff) != 0`).
+    pub pending_details_count: u64,
+}
+
 /// An item whose details need fetching, from
 /// [`ProfileReader::favorite_pending_ids`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,6 +242,37 @@ fn with_tags(db: &Connection, mut item: FavoriteItem) -> Result<FavoriteItem> {
     Ok(item)
 }
 
+fn with_tags_batch(db: &Connection, items: &mut [FavoriteItem]) -> Result<()> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let index_by_local: std::collections::HashMap<i64, usize> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.local_id, index))
+        .collect();
+    let placeholders: String = (1..=items.len())
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT fav_local_id,tag_server_id FROM fav_bind_tag_db_item \
+         WHERE fav_local_id IN ({placeholders}) ORDER BY rowid"
+    );
+    let mut query = db.prepare(&sql)?;
+    let ids: Vec<i64> = items.iter().map(|item| item.local_id).collect();
+    let rows = query.query_map(rusqlite::params_from_iter(ids), |row| {
+        Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
+    })?;
+    for row in rows {
+        let (local_id, tag_id) = row?;
+        if let Some(&index) = index_by_local.get(&local_id) {
+            items[index].tag_ids.push(tag_id.unwrap_or(0) as u32);
+        }
+    }
+    Ok(())
+}
+
 impl ProfileReader {
     /// The Favorites database, None when the profile has none yet.
     fn favorite_database(&self) -> Result<Option<ReadConnection<'_>>> {
@@ -329,6 +376,79 @@ impl ProfileReader {
             .map(|item| with_tags(&db, item))
             .collect::<Result<Vec<_>>>()?;
         Ok(FavoritePage { items, next_cursor })
+    }
+
+    /// Read up to `limit` (1 to [`MAX_FAVORITE_BATCH`]) stored favorites
+    /// newest-first (`COALESCE(update_time, 0) DESC, local_id DESC`), skipping
+    /// rows not on the server (`COALESCE(server_id, 0) != 0`), with optional
+    /// type and tag filters and continuing strictly after `after`
+    /// (`(update_time, local_id)`). Each returned item includes its linked tag
+    /// IDs. Returns an empty list when `favorite.db` is absent.
+    pub fn favorite_items_batch(
+        &self,
+        item_type: Option<i32>,
+        tag: Option<u32>,
+        after: Option<(u32, i64)>,
+        limit: usize,
+    ) -> Result<Vec<FavoriteItem>> {
+        if !(1..=MAX_FAVORITE_BATCH).contains(&limit) {
+            return Err(ProfileError::InvalidQuery);
+        }
+        let Some(db) = self.favorite_database()? else {
+            return Ok(Vec::new());
+        };
+        let (time, local) = match after {
+            Some((update_time, local_id)) => (i64::from(update_time), local_id),
+            None => (i64::MAX, i64::MAX),
+        };
+        let sql = format!(
+            "SELECT {ITEM_COLUMNS} FROM fav_db_item i \
+             WHERE COALESCE(server_id,0)!=0 \
+               AND (?1 IS NULL OR type=?1) \
+               AND (?2 IS NULL OR EXISTS(SELECT 1 FROM fav_bind_tag_db_item b \
+                   WHERE b.fav_local_id=i.local_id AND b.tag_server_id=?2)) \
+               AND (COALESCE(update_time,0)<?3 \
+                   OR (COALESCE(update_time,0)=?3 AND local_id<?4)) \
+             ORDER BY COALESCE(update_time,0) DESC, local_id DESC \
+             LIMIT ?5"
+        );
+        let mut statement = db.prepare(&sql)?;
+        let mut items = statement
+            .query_map(
+                params![item_type, tag.map(i64::from), time, local, limit as i64],
+                item_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        with_tags_batch(&db, &mut items)?;
+        Ok(items)
+    }
+
+    /// Sync and pending-detail status of stored Favorites in `favorite.db`.
+    /// Returns `synced: false` and `pending_details_count: 0` when
+    /// `favorite.db` is absent.
+    pub fn favorite_storage_status(&self) -> Result<FavoriteStorageStatus> {
+        let Some(db) = self.favorite_database()? else {
+            return Ok(FavoriteStorageStatus::default());
+        };
+        let synced = db
+            .query_row(
+                "SELECT CAST(ValueStdStr AS BLOB) FROM config WHERE Key=?1",
+                [FavoriteSyncKey::Items.config_key()],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .optional()?
+            .flatten()
+            .is_some_and(|value| !value.is_empty());
+        let pending_details_count: i64 = db.query_row(
+            "SELECT COUNT(*) FROM fav_db_item \
+             WHERE sync_status IN (1,2) AND (server_id & 4294967295)!=0",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(FavoriteStorageStatus {
+            synced,
+            pending_details_count: pending_details_count.max(0) as u64,
+        })
     }
 
     /// One stored favorite by server ID, including one whose details have not
@@ -441,3 +561,7 @@ impl ProfileReader {
         Ok(ids)
     }
 }
+
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod tests;

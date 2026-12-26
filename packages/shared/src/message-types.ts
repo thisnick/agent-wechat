@@ -52,6 +52,8 @@ export const WECHAT_APP_SUBTYPE = {
   FILE_VARIANT: 130,
   /** The other upload-notice form. No sample of it has been seen on the desktop platforms. */
   FILE_UPLOAD_NOTICE_VARIANT: 131,
+  /** Text with Markdown formatting. */
+  MARKDOWN_TEXT: 139,
   TRANSFER: 2000,
   /** A red packet or a group split bill. */
   RED_PACKET: 2001,
@@ -101,6 +103,88 @@ export function isFavoritableMessage(message: Pick<NativeMessage, "type" | "appM
     default:
       return false;
   }
+}
+
+const EXCLUDED_REMINDER_CHATS = new Set([
+  "blogapp",
+  "brandservicesessionholder",
+  "brandsessionholder",
+  "floatbottle",
+  "fmessage",
+  "masssendapp",
+  "medianote",
+  "newsapp",
+  "notification_messages",
+  "notifymessage",
+  "@opencustomerservicemsg",
+  "qmessage",
+  "qqmail",
+  "tmessage",
+  "weibo",
+]);
+
+const REMINDABLE_MESSAGE_TYPES = new Set<number>([
+  WECHAT_MESSAGE_TYPE.TEXT,
+  WECHAT_MESSAGE_TYPE.IMAGE,
+  WECHAT_MESSAGE_TYPE.VOICE,
+  WECHAT_MESSAGE_TYPE.CONTACT_CARD,
+  WECHAT_MESSAGE_TYPE.VIDEO,
+  WECHAT_MESSAGE_TYPE.STICKER,
+  WECHAT_MESSAGE_TYPE.LOCATION,
+  WECHAT_MESSAGE_TYPE.WECOM_CONTACT_CARD,
+]);
+
+/** App subtypes the official Linux client offers a reminder for (matching `wechat-core/src/app_subtypes.rs`). */
+const REMINDABLE_APP_SUBTYPES = new Set<number>([
+  WECHAT_APP_SUBTYPE.TEXT,
+  WECHAT_APP_SUBTYPE.MUSIC,
+  WECHAT_APP_SUBTYPE.LINK,
+  WECHAT_APP_SUBTYPE.FILE,
+  WECHAT_APP_SUBTYPE.STICKER,
+  WECHAT_APP_SUBTYPE.CHAT_HISTORY,
+  WECHAT_APP_SUBTYPE.NOTE,
+  WECHAT_APP_SUBTYPE.MINI_PROGRAM,
+  WECHAT_APP_SUBTYPE.MINI_PROGRAM_ALTERNATE,
+  WECHAT_APP_SUBTYPE.CHANNELS_CARD,
+  WECHAT_APP_SUBTYPE.CHANNELS_VIDEO,
+  WECHAT_APP_SUBTYPE.GROUP_NOTE,
+  WECHAT_APP_SUBTYPE.QUOTE_REPLY,
+  WECHAT_APP_SUBTYPE.CHANNELS_LIVE,
+  WECHAT_APP_SUBTYPE.GROUP_ANNOUNCEMENT,
+  WECHAT_APP_SUBTYPE.FILE_VARIANT,
+  WECHAT_APP_SUBTYPE.MARKDOWN_TEXT,
+]);
+
+/** Unnamed app subtypes accepted by the official client's reminder check (`wechat-core/src/app_subtypes.rs`). */
+const REMINDABLE_UNNAMED_APP_SUBTYPES = new Set<number>([68, 88, 92, 93, 101, 104, 105]);
+
+/** Whether a chat's messages are eligible for WeChat message reminders. */
+export function isReminderExcludedChat(threadId: string): boolean {
+  return (
+    EXCLUDED_REMINDER_CHATS.has(threadId) ||
+    threadId.includes("@kefu.openim") ||
+    threadId.includes("@weclaw") ||
+    threadId.endsWith("@qy_u") ||
+    threadId.endsWith("@qy_g") ||
+    threadId.endsWith("@app")
+  );
+}
+
+/**
+ * Whether a stored message can have a WeChat reminder set on it, matching
+ * `wechat-core/src/message_reminders.rs`.
+ */
+export function isRemindableMessage(message: Pick<NativeMessage, "type" | "appMessageType" | "direction" | "threadId" | "recall" | "serverId">): boolean {
+  if (message.recall) return false;
+  if (!message.serverId || !/^[1-9]\d{0,19}$/.test(message.serverId) || BigInt(message.serverId) > 18446744073709551615n) return false;
+  if (isReminderExcludedChat(message.threadId)) return false;
+  if (message.type === WECHAT_MESSAGE_TYPE.APP) {
+    const subtype = message.appMessageType;
+    if (subtype == null) return false;
+    if (REMINDABLE_APP_SUBTYPES.has(subtype) || REMINDABLE_UNNAMED_APP_SUBTYPES.has(subtype)) return true;
+    return subtype === WECHAT_APP_SUBTYPE.TRANSFER && message.direction === "incoming";
+  }
+  return REMINDABLE_MESSAGE_TYPES.has(message.type);
 }
 
 const PINNABLE_APP_SUBTYPES: ReadonlySet<number> = new Set([

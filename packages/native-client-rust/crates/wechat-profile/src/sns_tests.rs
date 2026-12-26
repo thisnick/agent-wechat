@@ -742,3 +742,153 @@ fn a_null_break_flag_reads_as_joined() {
         Some(0)
     );
 }
+
+#[test]
+fn stored_timeline_rows_orders_unsigned_tids_keeps_notice_muted_and_reports_coverage() {
+    let temp = tempfile::tempdir().unwrap();
+    let (location, mut keys, _) =
+        initialize_profile(temp.path().join("profile"), &[9; 32]).unwrap();
+    let options = WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: false,
+        durable_intent_id: "sns-search-test".into(),
+    };
+    // Profile without sns.db reports has_database=false and empty rows.
+    std::fs::remove_file(location.root().join("db_storage/sns/sns.db")).unwrap();
+    keys.databases.remove("sns/sns.db");
+    let empty_reader = reader(&location, &keys);
+    assert!(empty_reader
+        .stored_timeline_rows(None, None, 10)
+        .unwrap()
+        .is_empty());
+    let empty_cov = empty_reader.stored_moments_coverage(None, None).unwrap();
+    assert!(!empty_cov.has_database);
+    assert_eq!(empty_cov.saved_count, 0);
+    assert!(!empty_cov.has_gaps);
+
+    let feed = MomentTimeline::Feed;
+    let make = |tid: u64, author: &str| {
+        let xml = format!(
+            "<TimelineObject><username>{author}</username><contentDesc>p {tid}</contentDesc>\
+             <ContentObject><type>2</type></ContentObject></TimelineObject>"
+        );
+        crate::stage_moment(
+            &MomentObject {
+                id: tid,
+                create_time: 100,
+                object_desc: xml.into_bytes(),
+                ..Default::default()
+            },
+            true,
+        )
+        .unwrap()
+    };
+    let rows = vec![
+        make(u64::MAX, "wxid_a"),
+        make(BIG + 5, "wxid_b"),
+        make(BIG, "wxid_a"),
+        make(BIG - 1, "wxid_a"),
+        make(42, "wxid_b"),
+    ];
+    let key = crate::apply_initialize_moments(&location, &keys, &[9; 32], &options).unwrap();
+    keys.databases.insert("sns/sns.db".into(), key);
+    crate::apply_moments_page(&location, &keys, &feed, 0, &rows, &options).unwrap();
+    // Muting notices on BIG+5 writes SnsIgnoredDataItem; the post stays visible in the feed.
+    crate::apply_moments_sync(
+        &location,
+        &keys,
+        &[crate::MomentSyncWrite::Mute {
+            tid: BIG + 5,
+            muted: true,
+        }],
+        &options,
+    )
+    .unwrap();
+
+    let r = reader(&location, &keys);
+    let all: Vec<u64> = r
+        .stored_timeline_rows(None, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(all, [u64::MAX, BIG + 5, BIG, BIG - 1, 42]);
+
+    // `before = Some(BIG)` crosses the signed i64 boundary cleanly.
+    let below_big: Vec<u64> = r
+        .stored_timeline_rows(None, Some(BIG), 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(below_big, [BIG - 1, 42]);
+
+    // Author filter scopes both rows and coverage.
+    let only_a: Vec<u64> = r
+        .stored_timeline_rows(Some("wxid_a"), None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(only_a, [u64::MAX, BIG, BIG - 1]);
+
+    // Without terminal_tid, break_flag=1 on oldest row 42 reports has_gaps=true.
+    let feed_cov = r.stored_moments_coverage(None, None).unwrap();
+    assert!(feed_cov.has_database);
+    assert_eq!(feed_cov.saved_count, 5);
+    assert!(feed_cov.has_gaps);
+
+    // With terminal_tid=Some(42) (the oldest row), has_gaps becomes false; an
+    // earlier terminal_tid like BIG still reports has_gaps=true because older
+    // rows exist below it.
+    assert!(!r.stored_moments_coverage(None, Some(42)).unwrap().has_gaps);
+    assert!(r.stored_moments_coverage(None, Some(BIG)).unwrap().has_gaps);
+
+    // Album pages leave break_flag=1 on the oldest row; supplying its terminal_tid
+    // reports has_gaps=false without mutating stored break flags.
+    let album_a = MomentTimeline::Album("wxid_a".into());
+    let album_rows = vec![
+        make(u64::MAX, "wxid_a"),
+        make(BIG, "wxid_a"),
+        make(BIG - 1, "wxid_a"),
+    ];
+    crate::apply_moments_page(&location, &keys, &album_a, 0, &album_rows, &options).unwrap();
+    let r2 = reader(&location, &keys);
+    let author_gap = r2.stored_moments_coverage(Some("wxid_a"), None).unwrap();
+    assert!(author_gap.has_database);
+    assert_eq!(author_gap.saved_count, 3);
+    assert!(author_gap.has_gaps);
+    let author_done = r2
+        .stored_moments_coverage(Some("wxid_a"), Some(BIG - 1))
+        .unwrap();
+    assert_eq!(author_done.saved_count, 3);
+    assert!(!author_done.has_gaps);
+    // An older row below terminal_tid=BIG still flags a gap.
+    assert!(
+        r2.stored_moments_coverage(Some("wxid_a"), Some(BIG))
+            .unwrap()
+            .has_gaps
+    );
+
+    // Deleting a feed-only post (BIG + 5, not in any album) removes it from
+    // `stored_timeline_rows` and reduces `saved_count`.
+    crate::apply_moments_sync(
+        &location,
+        &keys,
+        &[crate::MomentSyncWrite::DeletePost { tid: BIG + 5 }],
+        &options,
+    )
+    .unwrap();
+    let r3 = reader(&location, &keys);
+    let after_del: Vec<u64> = r3
+        .stored_timeline_rows(None, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(after_del, [u64::MAX, BIG, BIG - 1, 42]);
+    assert_eq!(
+        r3.stored_moments_coverage(None, None).unwrap().saved_count,
+        4
+    );
+}

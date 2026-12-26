@@ -87,6 +87,10 @@ export function GroupPinsProvider({
   const mountedRef = useRef(true);
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const detailsOpenRef = useRef(detailsOpen);
+  detailsOpenRef.current = detailsOpen;
+  const onCloseDetailsRef = useRef(onCloseDetails);
+  onCloseDetailsRef.current = onCloseDetails;
   const connectionRef = useRef(connection);
   const wasConnectedRef = useRef(connected);
   const generationRef = useRef(0);
@@ -254,19 +258,19 @@ export function GroupPinsProvider({
       if (!pin.messageId || !navigation) return "unavailable";
       const seq = ++jumpSeqRef.current;
       const generation = generationRef.current;
-      const ok = await navigation.reveal(pin.messageId);
-      if (!mountedRef.current || seq !== jumpSeqRef.current || generation !== generationRef.current) {
+      const outcome = await navigation.reveal(pin.messageId);
+      if (!mountedRef.current || seq !== jumpSeqRef.current || generation !== generationRef.current || outcome.status === "cancelled") {
         return "cancelled";
       }
-      if (ok) {
-        if (detailsOpen && typeof window !== "undefined" && window.innerWidth <= NARROW_OVERLAY_MAX_WIDTH) {
-          onCloseDetails();
+      if (outcome.status === "found") {
+        if (detailsOpenRef.current && typeof window !== "undefined" && window.innerWidth <= NARROW_OVERLAY_MAX_WIDTH) {
+          onCloseDetailsRef.current();
         }
         return "revealed";
       }
       return "unavailable";
     },
-    [detailsOpen, navigation, onCloseDetails],
+    [navigation],
   );
 
   const hasActiveLoad = useCallback(() => Boolean(loadAbortRef.current && !loadAbortRef.current.signal.aborted), []);

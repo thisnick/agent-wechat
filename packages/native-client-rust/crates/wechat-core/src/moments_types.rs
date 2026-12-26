@@ -273,6 +273,28 @@ pub struct MomentPage {
     /// The server's footer text for an album that ends on this page, such as
     /// a limit on what the author shows; null otherwise.
     pub notice: Option<String>,
+    /// Set on `search` responses: `true` when the scan exhausted stored posts or
+    /// filled the page with an exact `next` cursor, `false` when it hit the per-page
+    /// row scan budget so `next` continues scanning older stored posts. Omitted on
+    /// unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_complete: Option<bool>,
+    /// Set on `search` responses: count of stored listed posts in `sns.db`
+    /// within the requested scope (posts listed in `SnsMainTimeLineBreakFlag`
+    /// or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes
+    /// any deleted post whose album row awaits refresh). Omitted on unfiltered
+    /// listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub saved_count: Option<u64>,
+    /// Set on `search` responses: `true` when local Moments storage may be
+    /// incomplete — always `true` when `author` is omitted; with `author`,
+    /// `true` when `sns.db` is missing, has break-flag gaps, or has not reached
+    /// the end of that album. Omitted on unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub partial: Option<bool>,
 }
 
 /// A like, comment, reply or mention on this account's posts or comments, as
