@@ -6367,14 +6367,18 @@ notice: string | null,
  */
 scanComplete?: boolean,
 /**
- * Set on `search` responses: how many visible posts are saved locally in
- * `sns.db` within the requested scope. Omitted on unfiltered listings.
+ * Set on `search` responses: count of stored listed posts in `sns.db`
+ * within the requested scope (posts listed in `SnsMainTimeLineBreakFlag`
+ * or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes
+ * any deleted post whose album row awaits refresh). Omitted on unfiltered
+ * listings.
  */
 savedCount?: number,
 /**
  * Set on `search` responses: `true` when local Moments storage may be
- * incomplete (`sns.db` is missing, has break-flag gaps, or has not reached
- * the end of the feed or album). Omitted on unfiltered listings.
+ * incomplete — always `true` when `author` is omitted; with `author`,
+ * `true` when `sns.db` is missing, has break-flag gaps, or has not reached
+ * the end of that album. Omitted on unfiltered listings.
  */
 partial?: boolean, };
 export type MomentNotice = {

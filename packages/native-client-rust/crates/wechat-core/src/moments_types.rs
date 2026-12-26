@@ -280,14 +280,18 @@ pub struct MomentPage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub scan_complete: Option<bool>,
-    /// Set on `search` responses: how many visible posts are saved locally in
-    /// `sns.db` within the requested scope. Omitted on unfiltered listings.
+    /// Set on `search` responses: count of stored listed posts in `sns.db`
+    /// within the requested scope (posts listed in `SnsMainTimeLineBreakFlag`
+    /// or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes
+    /// any deleted post whose album row awaits refresh). Omitted on unfiltered
+    /// listings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub saved_count: Option<u64>,
     /// Set on `search` responses: `true` when local Moments storage may be
-    /// incomplete (`sns.db` is missing, has break-flag gaps, or has not reached
-    /// the end of the feed or album). Omitted on unfiltered listings.
+    /// incomplete — always `true` when `author` is omitted; with `author`,
+    /// `true` when `sns.db` is missing, has break-flag gaps, or has not reached
+    /// the end of that album. Omitted on unfiltered listings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub partial: Option<bool>,

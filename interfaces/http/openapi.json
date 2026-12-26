@@ -8276,14 +8276,14 @@
             ]
           },
           "partial": {
-            "description": "Set on `search` responses: `true` when local Moments storage may be\nincomplete (`sns.db` is missing, has break-flag gaps, or has not reached\nthe end of the feed or album). Omitted on unfiltered listings.",
+            "description": "Set on `search` responses: `true` when local Moments storage may be\nincomplete — always `true` when `author` is omitted; with `author`,\n`true` when `sns.db` is missing, has break-flag gaps, or has not reached\nthe end of that album. Omitted on unfiltered listings.",
             "type": [
               "boolean",
               "null"
             ]
           },
           "savedCount": {
-            "description": "Set on `search` responses: how many visible posts are saved locally in\n`sns.db` within the requested scope. Omitted on unfiltered listings.",
+            "description": "Set on `search` responses: count of stored listed posts in `sns.db`\nwithin the requested scope (posts listed in `SnsMainTimeLineBreakFlag`\nor `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes\nany deleted post whose album row awaits refresh). Omitted on unfiltered\nlistings.",
             "format": "uint64",
             "minimum": 0,
             "type": [
