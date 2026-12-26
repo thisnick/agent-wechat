@@ -30,11 +30,13 @@ registerHooks({
   },
 });
 
+const { ConversationNavigation, useConversationNavigation } = await import("../src/conversation-navigation.tsx");
 const { GroupAdminControls } = await import("../src/group-admin-controls.tsx");
 const { GroupMembersSection } = await import("../src/group-members-section.tsx");
 const { GroupPinBanner } = await import("../src/group-pin-banner.tsx");
 const { GroupPinsProvider, useGroupPins } = await import("../src/group-pins-context.tsx");
 const { GroupPinsSection } = await import("../src/group-pins-section.tsx");
+const { HubSession } = await import("../src/session.ts");
 
 function walk(node, predicate, out = []) {
   if (!node) return out;
@@ -164,6 +166,11 @@ const fakeAvatarConnection = (client, auth) => ({
 
 function CapturePinsHandle({ onCapture }) {
   onCapture(useGroupPins());
+  return null;
+}
+
+function CaptureNavHandle({ onCapture }) {
+  onCapture(useConversationNavigation());
   return null;
 }
 
@@ -517,6 +524,268 @@ test("GroupPinsProvider fences stale refresh against pin commits and disables/cl
     await env.render(renderTree({ group: { ...baseGroup, isInGroup: false } }));
     assert.equal(walk(env.doc.body, (n) => n.tagName === "DIALOG").length, 0);
   } finally {
+    await env.unmount();
+  }
+});
+
+test("GroupPinsProvider.jumpToPin handles found, failed/not_found, and cancelled reveal outcomes accurately", async (t) => {
+  const env = createDomEnv();
+  const prevInnerWidth = globalThis.window.innerWidth;
+  globalThis.window.innerWidth = 800; // Narrow overlay width (<= 980) to verify details close only on found.
+
+  const foundPin = { id: 201, messageId: "m-found", serverId: "2001", messageType: 1, summary: "Found pin", senderId: "wxid_mei", pinnedById: "wxid_owner" };
+  const missingPin = {
+    id: 202,
+    messageId: "m-missing",
+    serverId: "2002",
+    messageType: 1,
+    summary: "Missing pin",
+    senderId: "wxid_mei",
+    pinnedById: "wxid_owner",
+  };
+  const slowPin = { id: 203, messageId: "m-slow", serverId: "2003", messageType: 1, summary: "Slow pin", senderId: "wxid_mei", pinnedById: "wxid_owner" };
+
+  let failOlder = false;
+  let holdOlder = false;
+  let sourceGen = 1;
+  let olderAborted = false;
+
+  const makeMsg = (id, serverId, createdAt) => ({
+    id,
+    accountId: "acc",
+    threadId: baseGroup.id,
+    peerId: baseGroup.id,
+    senderId: "wxid_mei",
+    direction: "incoming",
+    type: 1,
+    appMessageType: null,
+    serverId,
+    body: `Body ${id}`,
+    createdAt,
+  });
+
+  const client = {
+    groupPins: async () => ({ items: [missingPin, foundPin, slowPin] }),
+    pinGroupMessage: async () => foundPin,
+    unpinGroupMessage: async () => foundPin,
+    threads: async () => ({
+      items: [
+        {
+          id: baseGroup.id,
+          accountId: "acc",
+          peerId: baseGroup.id,
+          kind: "group",
+          displayName: "Design Guild",
+          unreadCount: 0,
+          readStateVersion: "1",
+          history: {},
+        },
+      ],
+      nextCursor: null,
+      asOfEventCursor: "1",
+      coverage: {},
+      sourceGeneration: "1",
+    }),
+    thread: async (_a, id) => ({
+      id,
+      accountId: "acc",
+      peerId: id,
+      kind: "group",
+      displayName: "Design Guild",
+      unreadCount: 0,
+      readStateVersion: "1",
+      history: {},
+    }),
+    markRead: async () => ({}),
+    contacts: async () => ({ items: [], nextCursor: null, asOfEventCursor: "1", coverage: {}, sourceGeneration: "1" }),
+    capabilities: async () => ({ mediaKinds: [] }),
+    accounts: async () => ({ items: [{ id: "acc", authenticated: true }] }),
+    messages: async (_account, _thread, query = {}, signal) => {
+      if (!query.cursor) {
+        return {
+          items: [makeMsg("m-top", "3000", "2026-12-25T10:00:00Z")],
+          nextCursor: "c-older",
+          asOfEventCursor: "1",
+          coverage: {},
+          sourceGeneration: String(sourceGen),
+        };
+      }
+      if (failOlder) throw new Error("Hub offline");
+      if (holdOlder) {
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              olderAborted = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            },
+            { once: true },
+          );
+        });
+      }
+      return {
+        items: [makeMsg("m-found", "2001", "2026-12-25T09:00:00Z")],
+        nextCursor: null,
+        asOfEventCursor: "1",
+        coverage: {},
+        sourceGeneration: String(sourceGen),
+      };
+    },
+    async *watch(_a, _c, signal) {
+      await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+    },
+  };
+
+  const hub = new HubSession(client);
+  t.after(() => hub.close());
+  await hub.activate("acc");
+  await hub.select(baseGroup.id);
+
+  const connection = {
+    avatars: fakeAvatarConnection(client).avatars,
+    session: hub,
+  };
+
+  let pinsHandle = null;
+  let navHandle = null;
+  let openDetailsCalls = 0;
+  let closeDetailsCalls = 0;
+
+  const renderJumpTree = (detailsOpen) =>
+    createElement(
+      ConversationNavigation,
+      { session: hub, closeSearch: () => {} },
+      createElement(CaptureNavHandle, {
+        onCapture: (value) => {
+          navHandle = value;
+        },
+      }),
+      createElement(
+        GroupPinsProvider,
+        {
+          connection,
+          accountId: "acc",
+          group: baseGroup,
+          connected: true,
+          ownUsername: "wxid_owner",
+          detailsOpen,
+          resolveName: (id) => id,
+          onOpenDetails: () => {
+            openDetailsCalls += 1;
+          },
+          onCloseDetails: () => {
+            closeDetailsCalls += 1;
+          },
+        },
+        createElement(CapturePinsHandle, {
+          onCapture: (value) => {
+            pinsHandle = value;
+          },
+        }),
+        createElement(GroupPinBanner, { resolveName: (id) => id }),
+        createElement(GroupPinsSection, { canManage: true, resolveSender: (id) => id }),
+      ),
+    );
+
+  try {
+    await env.render(renderJumpTree(true));
+    await env.flush();
+
+    // 1) Failed load (older page throws) -> returns "unavailable", does NOT close narrow details.
+    failOlder = true;
+    let failedResult;
+    await act(async () => {
+      failedResult = await pinsHandle.jumpToPin(missingPin);
+    });
+    assert.equal(failedResult, "unavailable");
+    assert.equal(closeDetailsCalls, 0);
+
+    // 2) Not-found pin via GroupPinsSection button -> shows "Couldn't jump to this message.", does NOT close narrow details.
+    failOlder = false;
+    const missingPinBtn = walk(
+      env.host,
+      (n) => n.tagName === "BUTTON" && textOf(n).includes("Missing pin") && String(n.getAttribute("class") ?? "").includes("group-pin-item-main"),
+    )[0];
+    assert.ok(missingPinBtn);
+    await act(async () => {
+      clickNode(missingPinBtn);
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.match(textOf(env.host), /Couldn’t jump to this message\./);
+    assert.equal(closeDetailsCalls, 0);
+
+    // 3) Not-found pin via GroupPinBanner (when details are closed) -> falls back to opening the pins list in details.
+    await env.render(renderJumpTree(false));
+    const bannerBtn = walk(env.host, (n) => n.tagName === "BUTTON" && String(n.getAttribute("class") ?? "").includes("group-pin-banner-body"))[0];
+    assert.ok(bannerBtn);
+    await act(async () => {
+      clickNode(bannerBtn);
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(openDetailsCalls, 1);
+
+    // 4) Cancelled jump (an external navigation.reveal cancels in-flight jumpToPin) -> returns "cancelled", no close, no unavailable notice.
+    await env.render(renderJumpTree(true));
+    sourceGen += 1;
+    await act(async () => {
+      await hub.select(baseGroup.id, true);
+    });
+    holdOlder = true;
+    let cancelledResult;
+    await act(async () => {
+      const firstJump = pinsHandle.jumpToPin(slowPin).then((res) => {
+        cancelledResult = res;
+      });
+      await new Promise((r) => setImmediate(r));
+      // External navigation cancels the in-flight pin reveal.
+      const override = navHandle.reveal("m-top");
+      await Promise.all([firstJump, override]);
+    });
+    assert.equal(olderAborted, true);
+    assert.equal(cancelledResult, "cancelled");
+    assert.equal(closeDetailsCalls, 0);
+
+    // 5) Successful jump -> returns "revealed", sets navigation target, and closes narrow details overlay.
+    holdOlder = false;
+    let successResult;
+    await act(async () => {
+      successResult = await pinsHandle.jumpToPin(foundPin);
+    });
+    assert.equal(successResult, "revealed");
+    assert.equal(navHandle.target?.id, "m-found");
+    assert.equal(closeDetailsCalls, 1);
+
+    // 6) Closing details while a pin jump is still paging does NOT invoke stale onCloseDetails when found.
+    sourceGen += 1;
+    await act(async () => {
+      await hub.select(baseGroup.id, true);
+    });
+    let releaseDelayedOlder;
+    const origMessages = client.messages;
+    client.messages = async (a, th, q = {}, sig) => {
+      if (!q.cursor) return origMessages(a, th, q, sig);
+      return new Promise((resolve) => {
+        releaseDelayedOlder = () => resolve(origMessages(a, th, q, sig));
+      });
+    };
+    let delayedResult;
+    const delayedJump = pinsHandle.jumpToPin(foundPin).then((res) => {
+      delayedResult = res;
+    });
+    await new Promise((r) => setImmediate(r));
+    // User closes Details before the older page resolves.
+    await env.render(renderJumpTree(false));
+    await act(async () => {
+      releaseDelayedOlder();
+      await delayedJump;
+    });
+    client.messages = origMessages;
+    assert.equal(delayedResult, "revealed");
+    assert.equal(closeDetailsCalls, 1, "must not call stale onCloseDetails after Details was already closed");
+  } finally {
+    globalThis.window.innerWidth = prevInnerWidth;
     await env.unmount();
   }
 });

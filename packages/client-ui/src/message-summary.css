@@ -14,18 +14,21 @@
   font: inherit;
 }
 button.bubble.summary-contact-card.is-interactive,
-button.bubble.summary-redpacket.is-interactive {
+button.bubble.summary-redpacket.is-interactive,
+button.bubble.summary-miniprogram.is-interactive {
   cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
-button.bubble.summary-contact-card.is-interactive:hover {
+button.bubble.summary-contact-card.is-interactive:hover,
+button.bubble.summary-miniprogram.is-interactive:hover {
   border-color: color-mix(in srgb, var(--accent-ink, var(--ink)) 40%, var(--line));
 }
 button.bubble.summary-redpacket.is-interactive:hover {
   border-color: rgba(214, 62, 62, 0.72);
 }
 button.bubble.summary-contact-card.is-interactive:focus-visible,
-button.bubble.summary-redpacket.is-interactive:focus-visible {
+button.bubble.summary-redpacket.is-interactive:focus-visible,
+button.bubble.summary-miniprogram.is-interactive:focus-visible {
   outline: 2px solid var(--accent-ink, var(--ink));
   outline-offset: 2px;
 }

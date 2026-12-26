@@ -330,6 +330,7 @@ fn remote_acceptance_survives_lost_acknowledgment_and_service_restart() {
         .control(Control::SendFault {
             account: "personal".into(),
             fault: SendFault::LostAcknowledgment,
+            service_code: None,
         })
         .unwrap();
     assert!(engine.request(send(&session, 123)).is_err());
@@ -369,16 +370,88 @@ fn remote_acceptance_survives_lost_acknowledgment_and_service_restart() {
         .control(Control::SendFault {
             account: "personal".into(),
             fault: SendFault::Reject,
+            service_code: Some(-24),
         })
         .unwrap();
-    assert_eq!(
-        engine.request(send(&session, 124)).unwrap()["accepted"],
-        false
-    );
+    let rejected = engine.request(send(&session, 124)).unwrap();
+    assert_eq!(rejected["accepted"], false);
+    assert_eq!(rejected["service_code"], -24);
     assert_eq!(
         engine.snapshot().unwrap()["accounts"][0]["acceptedSends"],
         1
     );
+
+    // SendFault with a specific service_code also rejects Request::SendPat with that code.
+    engine
+        .control(Control::SendFault {
+            account: "personal".into(),
+            fault: SendFault::Reject,
+            service_code: Some(-24),
+        })
+        .unwrap();
+    let rejected_pat = engine
+        .request(Request::SendPat {
+            session: Session {
+                account: session.account.clone(),
+                generation: session.generation,
+            },
+            chat: "sim_mei".into(),
+            patted: "sim_mei".into(),
+            client_id: "sim_mei_125".into(),
+        })
+        .unwrap();
+    assert_eq!(rejected_pat["accepted"], false);
+    assert_eq!(rejected_pat["service_code"], -24);
+
+    // GroupNotice delivers a group-named type-10002 sysmsgtemplate command via sync.
+    let room = "simroom_notice@chatroom";
+    engine
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO groups(account,room,name,members) VALUES('personal',?1,'Notice','[\"sim_mei\"]')",
+            [room],
+        )
+        .unwrap();
+    let before_notice = engine.snapshot().unwrap()["accounts"][0]["head"]
+        .as_u64()
+        .unwrap();
+    let delivered = engine
+        .control(Control::GroupNotice(GroupNoticeControl {
+            account: "personal".into(),
+            room: room.into(),
+            template_type: "tmpl_type_profile".into(),
+            template: "\"$username$\" changed the group name to \"$remark$\"".into(),
+            pc_plain: None,
+            links_xml: Some(
+                "<link name=\"username\" type=\"link_profile\"><memberlist>\
+                 <member><username>sim_mei</username><nickname><![CDATA[Mei]]></nickname></member>\
+                 </memberlist></link>\
+                 <link name=\"remark\" type=\"link_plain\"><plain><![CDATA[Hikes]]></plain></link>"
+                    .into(),
+            ),
+            notify: true,
+        }))
+        .unwrap();
+    assert_eq!(delivered["ok"], true);
+    let synced = engine
+        .request(Request::Sync {
+            session: Session {
+                account: session.account.clone(),
+                generation: session.generation,
+            },
+            cursor: encode_cursor(before_notice).unwrap(),
+        })
+        .unwrap();
+    let commands = synced["commands"].as_array().unwrap();
+    assert_eq!(commands.len(), 1);
+    let payload: Vec<u8> = serde_json::from_value(commands[0]["payload"].clone()).unwrap();
+    let msg = wechat_protocol::wire::decode_add_message(&payload, "sim_personal").unwrap();
+    assert_eq!(msg.message_type, 10002);
+    assert_eq!(msg.peer, room);
+    let text = std::str::from_utf8(&msg.content).unwrap();
+    assert!(text.starts_with(&format!("{room}:\n<sysmsg type=\"sysmsgtemplate\">")));
 }
 
 #[test]

@@ -15,19 +15,23 @@ import {
 } from "@agent-wechat/shared";
 import { canForwardMessage } from "./forward-helpers.ts";
 import { t } from "./i18n.ts";
+import { canRecall } from "./message-recall.ts";
 import { readableError } from "./session.ts";
 
 export const MAX_SELECTED_MESSAGES = 100;
 
 /** Whether a message can be selected in multi-select mode given active account capabilities. */
 export function canSelectMessage(
-  message: Pick<NativeMessage, "type" | "appMessageType" | "recall" | "summary">,
-  capabilities: { forwardEnabled: boolean; downloadEnabled: boolean },
+  message: Pick<NativeMessage, "type" | "appMessageType" | "recall" | "summary"> & Partial<Pick<NativeMessage, "direction" | "serverId">>,
+  capabilities: { forwardEnabled: boolean; downloadEnabled: boolean; recallEnabled?: boolean },
 ): boolean {
   if (capabilities.downloadEnabled && isDownloadableMessage(message)) {
     return true;
   }
   if (capabilities.forwardEnabled && canForwardMessage(message)) {
+    return true;
+  }
+  if (capabilities.recallEnabled && message.direction !== undefined && canRecall(message as NativeMessage)) {
     return true;
   }
   return false;

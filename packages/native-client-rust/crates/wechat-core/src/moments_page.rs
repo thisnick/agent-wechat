@@ -36,12 +36,11 @@ pub(super) fn stored_page(
     let mut last = None;
     let mut ended = false;
     for row in rows {
-        // This account's post deleted within the last 30 days can
-        // stay in its album until the album's next read drops it;
-        // lists never show it.
+        // Posts deleted by this account or by Moments sync can stay in an
+        // album until that album's next read drops them; lists never show them.
         if let Some(post) = &row.post {
-            let mine = own.as_deref() == Some(post.username.as_str());
-            if !(mine && core.has_deletion_receipt(account, row.tid)?) {
+            let deleted = core.is_moment_deleted(account, row.tid)?;
+            if !deleted {
                 let card = cards.get(&row.tid);
                 let channels_post = channels.get(&row.tid);
                 let offered = files.get(&row.tid);
@@ -75,5 +74,8 @@ pub(super) fn stored_page(
         items,
         next,
         notice,
+        scan_complete: None,
+        saved_count: None,
+        partial: None,
     })
 }

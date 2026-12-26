@@ -1208,17 +1208,35 @@ fn retained_search_pages_resolve_current_recall_state_instead_of_retaining_bodie
             },
         )
         .unwrap();
+    assert_eq!(next["items"].as_array().unwrap().len(), 1);
     assert_eq!(next["items"][0]["body"], "search own comment");
     assert_eq!(next["items"][0]["quote"]["state"], "recalled");
     assert!(next["items"][0]["quote"]["embeddedText"].is_null());
-    assert_eq!(next["items"][1]["body"], crate::recalls::RECALLED_BODY);
-    assert!(next["items"][1]["recall"].is_object());
     assert!(!next.to_string().contains("original private body"));
     assert_eq!(
         core.message("one", next["items"][0]["id"].as_str().unwrap())
             .unwrap()["quote"]["state"],
         "recalled"
     );
+    let recalled_search = core
+        .catalog_page(
+            "one",
+            "messages",
+            None,
+            &crate::CatalogQuery {
+                search: Some("recalled".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        recalled_search["items"][0]["body"],
+        crate::recalls::RECALLED_BODY
+    );
+    assert!(recalled_search["items"][0]["recall"].is_object());
+    assert!(!recalled_search
+        .to_string()
+        .contains("original private body"));
     let fresh = core
         .catalog_page(
             "one",

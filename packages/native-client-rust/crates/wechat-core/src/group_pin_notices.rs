@@ -7,8 +7,6 @@ use crate::quotes::{child, leaf};
 use wechat_protocol::wire::AddMessage;
 
 const SYSMSG_TYPE: &str = "mmchatroomtopmsg";
-/// The message type of a system notice, which the official client stores.
-pub(crate) const STORED_TYPE: i32 = 10000;
 const MAX_XML_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -19,7 +17,11 @@ struct PinNotice {
 }
 
 fn parse(content: &str) -> Option<PinNotice> {
-    let xml = crate::readonly_summaries::strip_xml_prolog(content);
+    if !content.contains(SYSMSG_TYPE) {
+        return None;
+    }
+    let xml = crate::system_notices::strip_envelope(content)?;
+    let xml = crate::readonly_summaries::strip_xml_prolog(xml);
     let doc = crate::readonly_summaries::parse_xml_bounded(xml, MAX_XML_BYTES)?;
     let root = doc.root_element();
     if root.tag_name().name() != "sysmsg"
@@ -41,25 +43,12 @@ fn parse(content: &str) -> Option<PinNotice> {
 
 /// The XML to store for a received pin notice of a group.
 pub(crate) fn incoming(message: &AddMessage) -> Option<String> {
-    if message.message_type != crate::pats::SYSTEM_CONTROL_TYPE
-        || !message.peer.ends_with("@chatroom")
-    {
+    if !message.peer.ends_with("@chatroom") {
         return None;
     }
-    let text = std::str::from_utf8(&message.content).ok()?;
-    // An incoming group control can carry the ordinary "sender:\n" envelope.
-    let xml = if text.trim_start().starts_with('<') {
-        text
-    } else {
-        text.split_once(":\n")?.1
-    };
+    let xml = crate::system_notices::control_xml(message)?;
     parse(xml)?;
     Some(xml.to_owned())
-}
-
-/// Whether a message is a pin notice in its stored form.
-pub(crate) fn is_stored_notice(message_type: i32, body: &[u8]) -> bool {
-    message_type == STORED_TYPE && std::str::from_utf8(body).is_ok_and(|text| parse(text).is_some())
 }
 
 /// The sentence of a stored pin notice.
@@ -122,6 +111,16 @@ mod tests {
         assert_eq!(
             stored_notice("<sysmsg type=\"paymsg\">mmchatroomtopmsg</sysmsg>", None),
             None
+        );
+        // Official Linux 4.1.13.26 keeps the `room@chatroom:\n` prefix on
+        // stored group pin rows (synthetic room ID and names).
+        let official_prefixed = format!(
+            "synthetic_room@chatroom:\n<?xml version=\"1.0\"?>\n{}",
+            xml("1")
+        );
+        assert_eq!(
+            stored_notice(&official_prefixed, Some("bob")).as_deref(),
+            Some("\"Ada & co\" pinned a message to top")
         );
     }
 }

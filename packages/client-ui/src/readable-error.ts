@@ -136,6 +136,23 @@ export function readableError(error: unknown): string {
           media_encoder_unavailable: t("session.mediaEncoderUnavailable"),
           voice_transcription_failed: t("session.voiceTranscriptionFailed"),
           voice_transcription_timeout: t("session.voiceTranscriptionTimeout"),
+          invalid_reminder_id: t("session.invalidReminderId"),
+          invalid_reminder_time: t("session.invalidReminderTime"),
+          reminder_message_unsupported: t("session.reminderMessageUnsupported"),
+          reminder_refused: t("session.reminderRefused"),
+          reminder_uncertain: t("session.reminderUncertain"),
+          invalid_recall_request: t("session.invalidRecallRequest"),
+          invalid_recall_server_id: t("session.invalidRecallServerId"),
+          recall_batch_mixed_chats: t("session.recallBatchMixedChats"),
+          invalid_location_request: t("session.invalidLocationRequest"),
+          invalid_location_metadata: t("session.invalidLocationRequest"),
+          invalid_mini_program_app: t("session.invalidMiniProgramApp"),
+          mini_program_download_failed: t("session.miniProgramDownloadFailed"),
+          mini_program_package_changed: t("session.miniProgramPackageChanged"),
+          mini_program_package_invalid: t("session.miniProgramPackageInvalid"),
+          mini_program_package_too_large: t("session.miniProgramPackageTooLarge"),
+          mini_program_package_unavailable: t("session.miniProgramPackageUnavailable"),
+          mini_program_rejected: t("session.miniProgramRejected"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );

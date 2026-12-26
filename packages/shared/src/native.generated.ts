@@ -480,7 +480,26 @@ nextCursor: string | null,
 /**
  * Storage usage, once WeChat has reported it since the daemon started. Null before that.
  */
-usage: FavoriteUsage | null, };
+usage: FavoriteUsage | null,
+/**
+ * Set on `search` responses: `true` when the scan exhausted stored favorites or
+ * filled the page with an exact `nextCursor`, `false` when it hit the per-page
+ * row scan budget so `nextCursor` continues scanning older rows. Omitted on
+ * unfiltered listings.
+ */
+scanComplete?: boolean,
+/**
+ * Set on `search` responses: count of stored favorites whose details are still
+ * pending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits
+ * refreshed details while its previously stored body remains searchable). Omitted
+ * on unfiltered listings.
+ */
+pendingDetailsCount?: number,
+/**
+ * Set on `search` responses: whether Favorites has completed at least one sync
+ * pass (`fav_sync_key` exists in `favorite.db`). Omitted on unfiltered listings.
+ */
+synced?: boolean, };
 export type FavoriteLink = {
 /**
  * The page address. Null when the favorite carries none.
@@ -2630,6 +2649,33 @@ pagePath?: string,
  * is never returned.
  */
 hasShareToken: boolean, };
+export type DueMessageReminder = {
+/**
+ * ID of the chat the reminded message belongs to.
+ */
+threadId: string,
+/**
+ * WeChat's server ID for the reminded message, as a decimal string.
+ */
+serverId: string,
+/**
+ * Local message ID of the reminded message when a single matching message is saved in
+ * `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+ */
+messageId?: string,
+/**
+ * Display name of the chat carried on the reminder card, when present.
+ */
+threadName?: string,
+/**
+ * Reminder text carried on the card for the reminded message, when present.
+ */
+text?: string,
+/**
+ * Reminder display time carried on the card as formatted by WeChat (for example
+ * `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+ */
+scheduledTime?: string, };
 export type NativeRecallInfo = {
 /**
  * When the daemon first saw the recall, as an RFC 3339 time.
@@ -2717,6 +2763,11 @@ summary?: MessageSummary,
  * search, exports, events, quoted/combined cards, and other messages.
  */
 miniProgram?: MiniProgramCard,
+/**
+ * Target chat and message for a due message reminder delivered on the reminders or service
+ * notifications chat. Omitted for other messages and when recalled.
+ */
+reminder?: DueMessageReminder,
 /**
  * The forwarded messages, when this is a Combine and Forward chat history (`49/19`, or a
  * `49/40` stub that carries one). Omitted for other messages and when the history cannot be
@@ -3618,7 +3669,14 @@ sourceGeneration: string,
  * Event cursor that was current when the list was first read. Resume the event stream from it
  * to catch changes made after the read.
  */
-asOfEventCursor?: string, };
+asOfEventCursor?: string,
+/**
+ * For streaming message search, `true` when all older matching history has been scanned and
+ * `false` when older history remains (pass `nextCursor` with the same query to scan older
+ * messages, even if this page returned fewer than `limit` items after reaching the scan
+ * budget). Omitted on non-streaming list routes.
+ */
+scanComplete?: boolean, };
 export type NativeOperation = {
 /**
  * Operation ID.
@@ -3683,6 +3741,11 @@ serverId: string | null,
  * Why the send failed or needs review. Null otherwise.
  */
 errorCode: string | null,
+/**
+ * WeChat's own result code when it refused the send (`service_rejected`), such as -24.
+ * Omitted otherwise.
+ */
+serviceCode?: number,
 /**
  * ID of the saved message that represents this send, once it appears in the profile. Omitted
  * until then.
@@ -3937,14 +4000,21 @@ before?: string,
 limit?: number,
 /**
  * Read this page from WeChat again even when its posts are stored. The
- * first page is always read from WeChat.
+ * first page is always read from WeChat. Cannot be combined with `search`.
  */
 refresh?: boolean,
 /**
  * List only the posts `author` pinned to the top of their album, newest
- * first. The first page is read from WeChat. Needs `author`.
+ * first. The first page is read from WeChat. Needs `author` and cannot be
+ * combined with `search`.
  */
-pinned?: boolean, };
+pinned?: boolean,
+/**
+ * Search saved Moments locally in `sns.db` without contacting WeChat (up
+ * to 256 bytes; whitespace-separated terms must all match). Cannot be
+ * combined with `refresh` or `pinned`. The name `query` is accepted too.
+ */
+search?: string, };
 export type MomentQuery = {
 /**
  * Read the post from WeChat again even when it is stored.
@@ -5607,7 +5677,8 @@ completedBytes: number,
 totalBytes: number | null,
 /**
  * Details of the outcome. Its fields depend on the job, and it is null until there is
- * something to report. A `send_batch` job reports a `MediaBatchResult`.
+ * something to report. When WeChat refused a media or sticker send, `result.serviceCode`
+ * holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
  */
 result: unknown,
 /**
@@ -6358,7 +6429,29 @@ next: string | null,
  * The server's footer text for an album that ends on this page, such as
  * a limit on what the author shows; null otherwise.
  */
-notice: string | null, };
+notice: string | null,
+/**
+ * Set on `search` responses: `true` when the scan exhausted stored posts or
+ * filled the page with an exact `next` cursor, `false` when it hit the per-page
+ * row scan budget so `next` continues scanning older stored posts. Omitted on
+ * unfiltered listings.
+ */
+scanComplete?: boolean,
+/**
+ * Set on `search` responses: count of stored listed posts in `sns.db`
+ * within the requested scope (posts listed in `SnsMainTimeLineBreakFlag`
+ * or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes
+ * any deleted post whose album row awaits refresh). Omitted on unfiltered
+ * listings.
+ */
+savedCount?: number,
+/**
+ * Set on `search` responses: `true` when local Moments storage may be
+ * incomplete — always `true` when `author` is omitted; with `author`,
+ * `true` when `sns.db` is missing, has break-flag gaps, or has not reached
+ * the end of that album. Omitted on unfiltered listings.
+ */
+partial?: boolean, };
 export type MomentNotice = {
 /**
  * Notice ID: the row's own ID in the profile, written in decimal. It
@@ -6912,7 +7005,10 @@ nextCursor?: string,
 total: number, };
 export type OfficialAccountsQuery = {
 /**
- * Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.
+ * Optional local text filter matched case-insensitively (with full-width
+ * folding and Chinese pinyin matching) against name, remark, alias, ID,
+ * signature and verification text. Also accepts `search` and `query` as
+ * aliases.
  */
 q?: string,
 /**
@@ -6964,12 +7060,26 @@ items: Array<OfficialAccountFeedItem>,
 /**
  * Opaque continuation token for the next page, when older pushes exist.
  */
-nextCursor?: string, };
+nextCursor?: string,
+/**
+ * Populated when `search` is set: `true` if every saved push was scanned or
+ * the page filled cleanly, `false` if the per-request scan limit was reached
+ * before filling `limit` so `nextCursor` continues scanning older pushes.
+ * Omitted when `search` is absent.
+ */
+scanComplete?: boolean, };
 export type OfficialAccountFeedQuery = {
 /**
  * Restrict the feed to one Official Account username. Omit for all followed Official Accounts.
  */
 accountId?: string,
+/**
+ * Optional local text filter matched case-insensitively (with full-width
+ * folding and publisher pinyin matching) against saved article titles,
+ * digests, URLs and publisher metadata. Whitespace-separated terms use AND
+ * semantics. Also accepts `q` and `query` as aliases.
+ */
+search?: string,
 /**
  * Maximum number of pushes to return (1 to 200; default 50).
  */

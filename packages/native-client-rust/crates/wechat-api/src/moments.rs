@@ -110,13 +110,20 @@ pub(crate) struct MomentsQuery {
     #[ts(optional)]
     limit: Option<usize>,
     /// Read this page from WeChat again even when its posts are stored. The
-    /// first page is always read from WeChat.
+    /// first page is always read from WeChat. Cannot be combined with `search`.
     #[ts(optional)]
     refresh: Option<bool>,
     /// List only the posts `author` pinned to the top of their album, newest
-    /// first. The first page is read from WeChat. Needs `author`.
+    /// first. The first page is read from WeChat. Needs `author` and cannot be
+    /// combined with `search`.
     #[ts(optional)]
     pinned: Option<bool>,
+    /// Search saved Moments locally in `sns.db` without contacting WeChat (up
+    /// to 256 bytes; whitespace-separated terms must all match). Cannot be
+    /// combined with `refresh` or `pinned`. The name `query` is accepted too.
+    #[serde(alias = "query")]
+    #[ts(optional)]
+    search: Option<String>,
 }
 
 /// How to read one post.
@@ -183,7 +190,8 @@ async fn list(
     c.require(Some(&a), "read")?;
     let query = wechat_core::MomentQuery::new(q.author.as_deref(), q.before.as_deref(), q.limit)?
         .with_refresh(q.refresh.unwrap_or(false))
-        .with_pinned(q.pinned.unwrap_or(false))?;
+        .with_pinned(q.pinned.unwrap_or(false))?
+        .with_search(q.search.as_deref())?;
     Ok(Json(
         app.core
             .moments_page(&a, query)

@@ -19,10 +19,6 @@
     "lines": 1784,
     "longLines": 0
   },
-  "packages/native-client-rust/crates/wechat-api/src/contracts.rs": {
-    "lines": 1329,
-    "longLines": 1
-  },
   "packages/native-client-rust/crates/wechat-api/src/lib.rs": {
     "lines": 2806,
     "longLines": 1

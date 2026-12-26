@@ -127,6 +127,52 @@ export function safeMomentShareTarget(url: string | null | undefined): { href: s
   return sharedLinkTarget(url ?? null);
 }
 
+/** Compare two Moments posts newest-first by `createdAt` and descending numeric ID. */
+export function compareMomentsNewestFirst(a: Pick<Moment, "id" | "createdAt">, b: Pick<Moment, "id" | "createdAt">): number {
+  const timeDiff = momentUnixSeconds(b.createdAt) - momentUnixSeconds(a.createdAt);
+  if (timeDiff !== 0) return timeDiff;
+  if (/^\d+$/.test(a.id) && /^\d+$/.test(b.id)) {
+    const aBig = BigInt(a.id);
+    const bBig = BigInt(b.id);
+    return bBig > aBig ? 1 : bBig < aBig ? -1 : 0;
+  }
+  return b.id.localeCompare(a.id);
+}
+
+/**
+ * Combine an album's chronological `datedItems` and separate `pinnedItems` strictly for display.
+ *
+ * `datedItems` remains in chronological pagination order inside `useMomentsList` so refresh merges
+ * never mistake an older pinned post for a deleted page-1 post. When `pinnedAuthoritative` is true
+ * (a complete `?pinned=true` response with no next cursor), stale `pinned: true` flags on dated
+ * posts absent from `pinnedItems` are cleared so posts unpinned on the phone return to their month.
+ */
+export function combineAlbumMoments(
+  datedItems: readonly Moment[],
+  pinnedItems: readonly Moment[],
+  pinnedAuthoritative: boolean,
+): { pinned: Moment[]; unpinned: Moment[]; items: Moment[] } {
+  const pinnedById = new Map<string, Moment>();
+  for (const post of pinnedItems) {
+    pinnedById.set(post.id, post.pinned ? post : { ...post, pinned: true });
+  }
+  if (!pinnedAuthoritative) {
+    for (const post of datedItems) {
+      if (post.pinned && !pinnedById.has(post.id)) {
+        pinnedById.set(post.id, post);
+      }
+    }
+  }
+
+  const pinned = [...pinnedById.values()].sort(compareMomentsNewestFirst);
+  const unpinned: Moment[] = [];
+  for (const post of datedItems) {
+    if (pinnedById.has(post.id)) continue;
+    unpinned.push(post.pinned ? { ...post, pinned: false } : post);
+  }
+  return { pinned, unpinned, items: [...pinned, ...unpinned] };
+}
+
 /** Group album posts by year and month for the My Album grid view. */
 export function groupMomentsByMonth(posts: readonly Moment[]): Array<{ key: string; label: string; items: Moment[] }> {
   const groups: Array<{ key: string; label: string; items: Moment[] }> = [];

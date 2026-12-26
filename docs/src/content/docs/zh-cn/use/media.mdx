@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "4b79dbb4b19e"
+sourceHash: "b91178822e71"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -201,6 +201,12 @@ wx messages media filehelper MESSAGE_ID --item 3_0 --output ./q3.pdf
 微信可以将语音消息的内容转写为文字。如有需要，Daemon 会先下载该语音消息，然后将其音频发送给微信，并最多等待一分钟获取文字。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+1. 在语音消息气泡上选择**文字**，即可就地转写。
+2. 转写完成后，可使用**复制**复制文字，或使用**隐藏**将其收起；选择**显示文字**即可展开已保存的转写内容，无需再次询问微信。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

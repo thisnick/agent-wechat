@@ -296,10 +296,14 @@ export class NativeWeChatClient extends NativeProfileMethods {
     for (const [k, v] of Object.entries(options ?? {})) if (v != null) query.set(k, String(v));
     return this.request(`v1/accounts/${id(accountId)}/contact-requests${query.size ? `?${query}` : ""}`, { signal });
   }
-  /** List saved favorites, newest change first. Reading the list also starts reading changes from WeChat in the background. */
+  /**
+   * List saved favorites, newest change first, or search saved favorites locally with `search`
+   * without syncing from WeChat. Without `search`, reading the first page also starts reading
+   * changes from WeChat in the background.
+   */
   favorites(
     accountId: string,
-    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; limit?: number; cursor?: string },
+    options?: { type?: import("./native.generated.js").FavoriteType; tag?: number; starred?: boolean; search?: string; limit?: number; cursor?: string },
     signal?: AbortSignal,
   ): Promise<import("./native.generated.js").FavoriteList> {
     const query = new URLSearchParams();

@@ -189,6 +189,7 @@ event send.updated<NativeSendIntent>.errorCode | string, required, nullable | Wh
 event send.updated<NativeSendIntent>.id | string, required | ID of the send.
 event send.updated<NativeSendIntent>.localMessageId | string | ID of the saved message that represents this send, once it appears in the profile. Omitted until then.
 event send.updated<NativeSendIntent>.serverId | string, required, nullable | WeChat's ID of the message once it was accepted, as a string. Null until then.
+event send.updated<NativeSendIntent>.serviceCode | integer, format int32 | WeChat's own result code when it refused the send (`service_rejected`), such as -24. Omitted otherwise.
 event send.updated<NativeSendIntent>.state | string, required | `queued`, `submitting`, `accepted`, `failed`, `needs_review` or `cancelled`.
 event sticker-collections.changed | consumer, data StickerCollectionsChangedEvent | The saved stickers or the added sticker packs changed.
 event sticker-collections.changed.collectionId | string, required, values saved|packs | Which collection changed.
