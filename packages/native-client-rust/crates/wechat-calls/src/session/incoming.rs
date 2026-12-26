@@ -435,6 +435,7 @@ impl NativeIncomingSession {
                 member,
                 status: 0,
                 openid: self.invite.callee_openid.clone(),
+                device_type: None,
             },
         )]);
         if let Some(caller_member) = self.invite.caller_member {
@@ -444,6 +445,7 @@ impl NativeIncomingSession {
                     member: caller_member,
                     status: 0,
                     openid: self.invite.caller_openid.clone(),
+                    device_type: None,
                 },
             );
         }
@@ -502,10 +504,38 @@ impl NativeIncomingSession {
             self.phase == IncomingPhase::Acknowledged && !self.join_spent,
             "Incoming call not acknowledged or Join spent"
         );
+        let mode = if self.invite.video_mode {
+            personal::CallMediaMode::Video { camera_enabled }
+        } else {
+            personal::CallMediaMode::Voice
+        };
+        let caller_device_type = self
+            .base
+            .active
+            .as_ref()
+            .and_then(|active| active.members.get(&self.invite.caller))
+            .and_then(|member| member.device_type);
+        let join_engine = answered_video_join_engine_capability(
+            self.invite.video_mode,
+            caller_device_type,
+            &self.base.parameters.engine_capability,
+        )?;
+        let mut join_inputs = self.base.parameters.inputs();
+        if let Some(engine) = join_engine.as_deref() {
+            join_inputs.engine_capability = engine;
+        }
+        let request = personal::join_with_mode(&join_inputs, self.invite.room, mode, 0, tasks.sdk)?;
         self.base.reserve(tasks)?;
         self.join_spent = true;
         self.phase = IncomingPhase::Joining;
-        let result = self.accept_once(client, state, current, camera_enabled, tasks);
+        let result = self.accept_once(
+            client,
+            state,
+            current,
+            mode,
+            request.body.as_deref().expect("prepared Join"),
+            tasks.host,
+        );
         if let Err(error) = &result {
             if error.is::<CallRpcNotSubmitted>() {
                 self.phase = IncomingPhase::Acknowledged;
@@ -522,28 +552,17 @@ impl NativeIncomingSession {
         client: &impl PersonalTransport,
         state: &mut AccountState,
         current: AppAuthority,
-        camera_enabled: bool,
-        tasks: TaskIds,
+        mode: personal::CallMediaMode,
+        join_body: &[u8],
+        host_task: u32,
     ) -> Result<()> {
-        let mode = if self.invite.video_mode {
-            personal::CallMediaMode::Video { camera_enabled }
-        } else {
-            personal::CallMediaMode::Voice
-        };
-        let request = personal::join_with_mode(
-            &self.base.parameters.inputs(),
-            self.invite.room,
-            mode,
-            0,
-            tasks.sdk,
-        )?;
         let raw = self.transfer(
             client,
             state,
             current,
             CallOperation::Join,
-            request.body.as_deref().expect("prepared Join"),
-            tasks.host,
+            join_body,
+            host_task,
         )?;
         let joined = fields(&raw)?;
         only(

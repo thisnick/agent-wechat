@@ -3,8 +3,39 @@
 //! codec number, packet format and channel flags require separate admission.
 
 use crate::{crypto, protobuf as p};
-use anyhow::Result;
+use anyhow::{ensure, Result};
 use zeroize::Zeroizing;
+
+/// Vcodec1 decode size tier for 640-wide pictures (engine capability field 12, `u32SwVcodec1Dec`).
+pub const VCODEC1_DECODE_TIER_640: u32 = 8;
+
+/// Rewrite engine capability field 12 (`u32SwVcodec1Dec`) to `tier` while preserving every
+/// other field and its order. Appends field 12 if it was omitted.
+pub fn engine_capability_with_vcodec1_decode_tier(
+    engine_capability: &[u8],
+    tier: u32,
+) -> Result<Vec<u8>> {
+    ensure!(!engine_capability.is_empty(), "Missing engine capability");
+    let parsed = p::decode(engine_capability)?;
+    let existing = p::optional(&parsed, 12)?;
+    ensure!(
+        matches!(existing, None | Some(p::Value::Varint(_))),
+        "Invalid Vcodec1 decode tier wire type in engine capability"
+    );
+    let encoded_tier = p::uint(12, u64::from(tier));
+    let out = if existing.is_some() {
+        p::rewrite_fields(engine_capability, |number| {
+            (number == 12).then(|| encoded_tier.clone())
+        })?
+    } else {
+        let mut appended = Vec::with_capacity(engine_capability.len() + encoded_tier.len());
+        appended.extend_from_slice(engine_capability);
+        appended.extend_from_slice(&encoded_tier);
+        appended
+    };
+    ensure!(out.len() <= crate::MAX_MESSAGE_BYTES, "Message too large");
+    Ok(out)
+}
 
 /// Advertised standard video codec capabilities for an engine capability offer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,8 +154,10 @@ impl VoiceOffer {
                     (10, Some(_), false) => 0x41,
                     // On SD/conference offers, keep Vcodec1 decode tier (field 12 = 8, 640 wide)
                     // so phones switched to Vcodec1 do not drop to 320 wide. On HD direct offers,
-                    // leave field 12 at 0 so the server prefers standard H.264/H.265.
-                    (12, Some(_), false) => 8,
+                    // leave field 12 at 0 so the server prefers standard H.264/H.265; incoming
+                    // direct Join can override field 12 per caller via
+                    // `engine_capability_with_vcodec1_decode_tier`.
+                    (12, Some(_), false) => u64::from(VCODEC1_DECODE_TIER_640),
                     (13, Some(v), true) if v.hevc => 8,
                     (13, Some(v), false) if v.hevc => 6,
                     (14, Some(v), true) if v.hevc => 10,
@@ -284,5 +317,95 @@ mod tests {
         assert_eq!(p::scalar(&fields, 24).unwrap(), 12);
         assert_eq!(p::scalar(&fields, 40).unwrap(), 7);
         assert_eq!(p::scalar(&fields, 42).unwrap(), 70);
+    }
+
+    #[test]
+    fn engine_capability_with_vcodec1_decode_tier_rewrites_only_field_12() {
+        // Hand-encoded OpenSDKAVCapInfo subset (not produced by VoiceOffer):
+        // field 1 = 0x457 (08 d7 08), field 12 = 0 (60 00), field 25 = 5 (c8 01 05).
+        const RAW_ENGINE_CAP: &[u8] = &[0x08, 0xd7, 0x08, 0x60, 0x00, 0xc8, 0x01, 0x05];
+        const EXPECTED_ENGINE_CAP: &[u8] = &[0x08, 0xd7, 0x08, 0x60, 0x08, 0xc8, 0x01, 0x05];
+        assert_eq!(
+            engine_capability_with_vcodec1_decode_tier(RAW_ENGINE_CAP, VCODEC1_DECODE_TIER_640)
+                .unwrap(),
+            EXPECTED_ENGINE_CAP
+        );
+
+        // Omitted field 12 is appended cleanly without disturbing existing fields.
+        const RAW_WITHOUT_F12: &[u8] = &[0x08, 0xd7, 0x08, 0xc8, 0x01, 0x05];
+        const EXPECTED_APPENDED: &[u8] = &[0x08, 0xd7, 0x08, 0xc8, 0x01, 0x05, 0x60, 0x08];
+        assert_eq!(
+            engine_capability_with_vcodec1_decode_tier(RAW_WITHOUT_F12, VCODEC1_DECODE_TIER_640)
+                .unwrap(),
+            EXPECTED_APPENDED
+        );
+
+        // Rewriting an HD direct offer updates only field 12 and leaves all HD fields intact.
+        let offer = VoiceOffer::from_owned_random_video_hd(
+            0x01020300,
+            [9; 32],
+            VideoOfferOptions::default(),
+        )
+        .unwrap();
+        let before = p::decode(offer.engine_advertisement()).unwrap();
+        let updated_bytes = engine_capability_with_vcodec1_decode_tier(
+            offer.engine_advertisement(),
+            VCODEC1_DECODE_TIER_640,
+        )
+        .unwrap();
+        let after = p::decode(&updated_bytes).unwrap();
+        assert_eq!(before.len(), after.len());
+        for (lhs, rhs) in before.iter().zip(&after) {
+            assert_eq!(lhs.number, rhs.number);
+            if lhs.number == 12 {
+                assert!(lhs.value == p::Value::Varint(0));
+                assert!(rhs.value == p::Value::Varint(8));
+            } else {
+                assert!(lhs.value == rhs.value);
+            }
+        }
+
+        // Rewriting non-zero and multi-byte varint field 12 values preserves surrounding
+        // bytes, fixed32, and fixed64 fields byte-for-byte.
+        const RAW_MIXED: &[u8] = &[
+            0x08, 0xd7, 0x08, // f1 varint 0x457
+            0x1d, 0x01, 0x02, 0x03, 0x04, // f3 fixed32
+            0x60, 0xac, 0x02, // f12 varint 300
+            0xca, 0x02, 0x02, 0xde, 0xad, // f41 bytes [0xde, 0xad]
+            0x29, 1, 2, 3, 4, 5, 6, 7, 8, // f5 fixed64
+        ];
+        const EXPECTED_MIXED_8: &[u8] = &[
+            0x08, 0xd7, 0x08, // f1 varint 0x457
+            0x1d, 0x01, 0x02, 0x03, 0x04, // f3 fixed32
+            0x60, 0x08, // f12 varint 8
+            0xca, 0x02, 0x02, 0xde, 0xad, // f41 bytes [0xde, 0xad]
+            0x29, 1, 2, 3, 4, 5, 6, 7, 8, // f5 fixed64
+        ];
+        assert_eq!(
+            engine_capability_with_vcodec1_decode_tier(RAW_MIXED, VCODEC1_DECODE_TIER_640).unwrap(),
+            EXPECTED_MIXED_8
+        );
+        const EXPECTED_MIXED_0: &[u8] = &[
+            0x08, 0xd7, 0x08, // f1 varint 0x457
+            0x1d, 0x01, 0x02, 0x03, 0x04, // f3 fixed32
+            0x60, 0x00, // f12 varint 0
+            0xca, 0x02, 0x02, 0xde, 0xad, // f41 bytes [0xde, 0xad]
+            0x29, 1, 2, 3, 4, 5, 6, 7, 8, // f5 fixed64
+        ];
+        assert_eq!(
+            engine_capability_with_vcodec1_decode_tier(EXPECTED_MIXED_8, 0).unwrap(),
+            EXPECTED_MIXED_0
+        );
+
+        // Empty input, duplicate field 12, or non-varint field 12 wire types fail closed.
+        assert!(engine_capability_with_vcodec1_decode_tier(&[], 8).is_err());
+        const DUP_F12: &[u8] = &[0x60, 0x00, 0x60, 0x08];
+        assert!(engine_capability_with_vcodec1_decode_tier(DUP_F12, 8).is_err());
+        const BAD_F12_BYTES: &[u8] = &[0x62, 0x01, 0x08];
+        assert!(engine_capability_with_vcodec1_decode_tier(BAD_F12_BYTES, 8).is_err());
+        const BAD_F12_FIXED32: &[u8] = &[0x65, 8, 0, 0, 0];
+        assert!(engine_capability_with_vcodec1_decode_tier(BAD_F12_FIXED32, 8).is_err());
+        const BAD_F12_FIXED64: &[u8] = &[0x61, 8, 0, 0, 0, 0, 0, 0, 0];
+        assert!(engine_capability_with_vcodec1_decode_tier(BAD_F12_FIXED64, 8).is_err());
     }
 }
