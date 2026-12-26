@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，查找小程序，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "7a934bd6d03d"
+sourceHash: "1020ccbb6a2d"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -65,6 +65,11 @@ import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 ## 搜索 \{#search}
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+按 Command/Ctrl+K 搜索已保存的好友、群聊、消息、收藏、朋友圈、已关注的公众号和已保存的文章，也可以将搜索栏缩小到某一个范围。已保存的文章会在内置阅读器中打开。输入的内容只会搜索你的 Hub 上已保存的数据；若要在微信中按准确的微信号查找，请在**在微信上**下选择**查找联系人**或**查找公众号**。
+
+</TabItem>
 <TabItem label="CLI">
 
 按名称或 ID 查找聊天，或在所有聊天中搜索已保存的消息文字，也可以只在某一个聊天中搜索：
