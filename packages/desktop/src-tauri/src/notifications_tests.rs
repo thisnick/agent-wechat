@@ -325,22 +325,40 @@ fn alerts_group_by_chat_and_are_identified_by_message() {
     assert_eq!(back.target.request_id(), "hub|me|m-1");
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn due_reminder_request_id_uses_reminder_namespace() {
-    let target = Target {
-        connection_id: "hub".into(),
-        server_id: "server".into(),
-        account_id: "me".into(),
-        thread_id: "wxid_alice".into(),
-        message_id: None,
-        reminder_server_id: Some("9007199254740993".into()),
-    };
+fn due_reminder_alerts_group_by_delivery_thread_and_use_reminder_request_id() {
+    for delivery_thread in ["gh_245d55d57927", "notifymessage", "notification_messages"] {
+        let target = Target {
+            connection_id: "hub".into(),
+            server_id: "server".into(),
+            account_id: "me".into(),
+            thread_id: "wxid_alice".into(),
+            message_id: Some("msg-orig-42".into()),
+            reminder_server_id: Some("9007199254740993".into()),
+        };
+        assert_eq!(
+            target.request_id(),
+            "hub|me|reminder|wxid_alice|9007199254740993"
+        );
+        // Reminder alerts group under the delivery thread so opening Alice's chat or
+        // marking another Alice alert as read never clears a waiting reminder, while
+        // opening the reminders/service chat clears it as before.
+        assert_eq!(
+            target.alert_thread_key(delivery_thread),
+            thread_key("hub", "me", delivery_thread)
+        );
+        assert_ne!(
+            target.alert_thread_key(delivery_thread),
+            thread_key("hub", "me", "wxid_alice")
+        );
+    }
+
+    // Ordinary chat alerts continue grouping under their own chat.
+    let regular = notification_target("hub", "server", "me", "wxid_alice", "msg-1");
     assert_eq!(
-        target.request_id(),
-        "hub|me|reminder|wxid_alice|9007199254740993"
+        regular.alert_thread_key("wxid_alice"),
+        thread_key("hub", "me", "wxid_alice")
     );
-    assert_eq!(target.thread_key(), "hub|me|wxid_alice");
 }
 
 #[cfg(target_os = "macos")]

@@ -107,6 +107,21 @@ impl Target {
     pub(crate) fn thread_key(&self) -> String {
         thread_key(&self.connection_id, &self.account_id, &self.thread_id)
     }
+}
+#[cfg(any(target_os = "macos", test))]
+impl Target {
+    /// Groups delivered alerts in Notification Center by the thread that delivered
+    /// them: ordinary chat alerts group under their chat, while due-reminder alerts
+    /// group under the reminders/service delivery chat so opening or marking the
+    /// original chat read never dismisses a waiting reminder alert.
+    pub(crate) fn alert_thread_key(&self, delivery_thread_id: &str) -> String {
+        let group_thread = if self.reminder_server_id.is_some() {
+            delivery_thread_id
+        } else {
+            &self.thread_id
+        };
+        thread_key(&self.connection_id, &self.account_id, group_thread)
+    }
     /// Identifies the alert for one message, so a repeat replaces it.
     pub(crate) fn request_id(&self) -> String {
         if let Some(reminder_server_id) = self.reminder_server_id.as_deref() {
@@ -124,7 +139,7 @@ impl Target {
         }
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn thread_key(connection: &str, account: &str, thread: &str) -> String {
     format!("{connection}|{account}|{thread}")
 }
@@ -928,12 +943,15 @@ async fn alert(
     let server_id = notification_reply_server_id(&message);
     crate::notification_sound::show(
         app,
-        &title,
-        subtitle.as_deref(),
-        &body,
-        Some(target),
-        server_id,
-        sound,
+        crate::notification_sound::MessageAlert {
+            title: &title,
+            subtitle: subtitle.as_deref(),
+            body: &body,
+            delivery_thread_id: thread_id,
+            target,
+            server_id,
+            sound,
+        },
     )
     .await?;
     Ok(())

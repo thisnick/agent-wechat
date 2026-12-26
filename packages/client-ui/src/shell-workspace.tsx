@@ -283,7 +283,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     );
   }
 
-  const activeRouteMessage = routeMessageTarget(route, state);
+  const activeRouteMessage = routeMessageTarget(route, view, state);
 
   return (
     <main className="workspace">
@@ -395,6 +395,7 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
                     thread={activeRouteMessage.thread}
                     message={activeRouteMessage.message}
                     attempt={desktopMessageAttempt}
+                    paused={activeRouteMessage.paused}
                     missing={() =>
                       fallBack(
                         desktopReminderMessageHash === activeRouteMessage.hash ? t("messageReminders.messageNotFound") : t("main.messageNotInChat"),

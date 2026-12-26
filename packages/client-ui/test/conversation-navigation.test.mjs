@@ -357,19 +357,32 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
     });
     assert.equal(missingCalls, 2);
 
-    // 7) routeMessageTarget guards cross-account switches and unmounts RouteMessage when Settings or New Chat opens.
+    // 7) routeMessageTarget guards cross-account switches and pauses RouteMessage when Settings or New Chat opens over a message view.
     const msgRoute = { name: "message", server: "srv", account: "alex", thread: "chat-a", message: "m-slow" };
-    assert.equal(routeMessageTarget(msgRoute, { account: "ben", selected: "chat-a" }), null);
-    assert.equal(routeMessageTarget({ name: "settings", server: "srv", account: "alex" }, { account: "alex", selected: "chat-a" }), null);
-    assert.equal(routeMessageTarget({ name: "new-chat", server: "srv", account: "alex" }, { account: "alex", selected: "chat-a" }), null);
-    assert.deepEqual(routeMessageTarget(msgRoute, { account: "alex", selected: "chat-a" }), {
+    assert.equal(routeMessageTarget(msgRoute, msgRoute, { account: "ben", selected: "chat-a" }), null);
+    assert.deepEqual(routeMessageTarget({ name: "settings", server: "srv", account: "alex" }, msgRoute, { account: "alex", selected: "chat-a" }), {
       account: "alex",
       thread: "chat-a",
       message: "m-slow",
       hash: "#/srv/alex/chats/chat-a/message/m-slow",
+      paused: true,
+    });
+    assert.deepEqual(routeMessageTarget({ name: "new-chat", server: "srv", account: "alex" }, msgRoute, { account: "alex", selected: "chat-a" }), {
+      account: "alex",
+      thread: "chat-a",
+      message: "m-slow",
+      hash: "#/srv/alex/chats/chat-a/message/m-slow",
+      paused: true,
+    });
+    assert.deepEqual(routeMessageTarget(msgRoute, msgRoute, { account: "alex", selected: "chat-a" }), {
+      account: "alex",
+      thread: "chat-a",
+      message: "m-slow",
+      hash: "#/srv/alex/chats/chat-a/message/m-slow",
+      paused: false,
     });
 
-    // Opening Settings while RouteMessage is paging aborts the reveal and never fires missing().
+    // Opening Settings while RouteMessage is paging aborts the unfinished reveal and never fires missing().
     routeSourceGen += 1;
     await hub.select("chat-a", true);
     assert.equal(hub.snapshot().nextMessages, "c-older");
@@ -377,11 +390,18 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
     messageCheckResult = "ok";
     holdOlder = true;
     olderAborted = false;
-    const renderByRoute = (route) => {
-      const target = routeMessageTarget(route, { account: "alex", selected: "chat-a" });
+    let closeSearchCalls = 0;
+    const renderByRoute = (route, view, attempt = 0) => {
+      const target = routeMessageTarget(route, view, { account: "alex", selected: "chat-a" });
       return createElement(
         ConversationNavigation,
-        { key: "alex:chat-a", session: hub, closeSearch: () => {} },
+        {
+          key: "alex:chat-a",
+          session: hub,
+          closeSearch: () => {
+            closeSearchCalls += 1;
+          },
+        },
         createElement(TargetProbe, { onTarget: (val) => (latestTarget = val) }),
         target
           ? createElement(RouteMessage, {
@@ -389,6 +409,8 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
               account: target.account,
               thread: target.thread,
               message: target.message,
+              attempt,
+              paused: target.paused,
               missing: () => {
                 missingCalls += 1;
               },
@@ -397,15 +419,61 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
       );
     };
     await act(async () => {
-      root.render(renderByRoute(msgRoute));
+      root.render(renderByRoute(msgRoute, msgRoute));
       await new Promise((r) => setImmediate(r));
     });
     await act(async () => {
-      root.render(renderByRoute({ name: "settings", server: "srv", account: "alex" }));
+      root.render(renderByRoute({ name: "settings", server: "srv", account: "alex" }, msgRoute));
       await new Promise((r) => setImmediate(r));
     });
     assert.equal(olderAborted, true, "opening Settings must abort an in-flight RouteMessage reveal");
     assert.equal(missingCalls, missingBeforeSettings);
+
+    // 8) Closing Settings or New Chat after a completed reveal must NOT re-scroll or clear in-chat search;
+    //    only a new notification click (attempt bump) re-reveals the same message.
+    holdOlder = false;
+    const completedMsgRoute = { name: "message", server: "srv", account: "alex", thread: "chat-a", message: "m-top-chat-a" };
+    closeSearchCalls = 0;
+    await act(async () => {
+      root.render(renderByRoute(completedMsgRoute, completedMsgRoute, 1));
+      await new Promise((r) => setImmediate(r));
+    });
+    const completedTarget = latestTarget;
+    assert.equal(completedTarget?.id, "m-top-chat-a");
+    assert.equal(closeSearchCalls, 1);
+
+    // Open and close Settings over the completed message view.
+    await act(async () => {
+      root.render(renderByRoute({ name: "settings", server: "srv", account: "alex" }, completedMsgRoute, 1));
+      await new Promise((r) => setImmediate(r));
+    });
+    await act(async () => {
+      root.render(renderByRoute(completedMsgRoute, completedMsgRoute, 1));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(latestTarget, completedTarget, "closing Settings must not emit a new scroll target after reveal completed");
+    assert.equal(closeSearchCalls, 1, "closing Settings must not clear in-chat search after reveal completed");
+
+    // Open and close New Chat over the completed message view.
+    await act(async () => {
+      root.render(renderByRoute({ name: "new-chat", server: "srv", account: "alex" }, completedMsgRoute, 1));
+      await new Promise((r) => setImmediate(r));
+    });
+    await act(async () => {
+      root.render(renderByRoute(completedMsgRoute, completedMsgRoute, 1));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(latestTarget, completedTarget, "closing New Chat must not emit a new scroll target after reveal completed");
+    assert.equal(closeSearchCalls, 1, "closing New Chat must not clear in-chat search after reveal completed");
+
+    // Explicit repeat notification click (attempt bump) still re-reveals and re-scrolls.
+    await act(async () => {
+      root.render(renderByRoute(completedMsgRoute, completedMsgRoute, 2));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.notEqual(latestTarget, completedTarget, "incrementing attempt must still re-reveal after Settings close");
+    assert.equal(latestTarget?.id, "m-top-chat-a");
+    assert.equal(closeSearchCalls, 2);
   } finally {
     await act(async () => root.unmount());
     container.parentNode?.removeChild(container);
