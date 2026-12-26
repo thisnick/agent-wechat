@@ -55,6 +55,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "account_profile_mismatch",
     ),
     (codes::ACCOUNT_RUNTIME_REQUIRED, 500, "operation_failed"),
+    (codes::ACCOUNT_RUNTIME_STOPPED, 500, "operation_failed"),
     (
         codes::ACCOUNT_SIGN_OUT_REQUIRED,
         409,

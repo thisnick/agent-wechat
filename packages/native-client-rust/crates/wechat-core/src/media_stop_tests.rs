@@ -22,20 +22,20 @@ enum StopHold {
     Download,
 }
 
-struct StopTestUpstream {
+pub(super) struct StopTestUpstream {
     /// Core to mark `stopping = true` on the first `media_transport_route` call.
     stop_on_route: Mutex<Option<Weak<Core>>>,
     hold: Mutex<Option<(StopHold, mpsc::Sender<StopHold>)>>,
     released: (Mutex<bool>, Condvar),
     stored: Vec<u8>,
-    uploads: AtomicUsize,
-    downloads: AtomicUsize,
-    submit_calls: AtomicUsize,
+    pub(super) uploads: AtomicUsize,
+    pub(super) downloads: AtomicUsize,
+    pub(super) submit_calls: AtomicUsize,
     sent_groups: Mutex<Vec<Option<wechat_protocol::media_send::MediaGroup>>>,
 }
 
 impl StopTestUpstream {
-    fn new(stored: Vec<u8>) -> Arc<Self> {
+    pub(super) fn new(stored: Vec<u8>) -> Arc<Self> {
         Arc::new(Self {
             stop_on_route: Mutex::new(None),
             hold: Mutex::new(None),
@@ -332,7 +332,7 @@ fn send_request(core: &Core, kind: MediaKind) -> MediaSendRequest {
     }
 }
 
-async fn wait_idle(core: &Arc<Core>, job_id: &str) {
+pub(super) async fn wait_idle(core: &Arc<Core>, job_id: &str) {
     tokio::time::timeout(
         TEST_WAIT,
         core.media_projection_hooks.wait_workers_idle(job_id),

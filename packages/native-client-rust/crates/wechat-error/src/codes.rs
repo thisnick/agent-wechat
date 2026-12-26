@@ -26,6 +26,7 @@ codes! {
     ACCOUNT_IDENTITY_MISMATCH = "account_identity_mismatch",
     ACCOUNT_PROFILE_MISMATCH = "account_profile_mismatch",
     ACCOUNT_RUNTIME_REQUIRED = "account_runtime_required",
+    ACCOUNT_RUNTIME_STOPPED = "account_runtime_stopped",
     ACCOUNT_SIGN_OUT_REQUIRED = "account_sign_out_required",
     AMBIGUOUS_APP_MESSAGE_METADATA = "ambiguous_app_message_metadata",
     AMBIGUOUS_APP_MESSAGE_TITLE = "ambiguous_app_message_title",

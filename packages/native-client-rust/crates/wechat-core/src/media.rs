@@ -67,6 +67,9 @@ mod send_admit;
 #[path = "media_send_projection.rs"]
 mod send_projection;
 #[cfg(test)]
+#[path = "media_stop_owner_tests.rs"]
+mod stop_owner_tests;
+#[cfg(test)]
 #[path = "media_stop_tests.rs"]
 mod stop_tests;
 #[cfg(test)]
@@ -1474,10 +1477,7 @@ impl Core {
                 core.perform_media_send_guarded(&account, &id, Some(&mut permit))
             };
             if let Err(error) = outcome {
-                let code = classify_error(&error);
-                if core.stopping.load(Ordering::Acquire)
-                    && code == codes::MEDIA_WORKER_STOPPING.as_str()
-                {
+                if core.stopping.load(Ordering::Acquire) && is_stop_interruption(&error) {
                     match core.store.pause_media_job_on_stop(&account, &id)? {
                         wechat_store::PauseOnStop::Paused
                         | wechat_store::PauseOnStop::AlreadySettled => return Ok(()),
@@ -1489,6 +1489,7 @@ impl Core {
                         }
                     }
                 } else {
+                    let code = classify_error(&error);
                     core.record_media_failure_diagnostics(&account, &id, &error)?;
                     core.fail_media_job(&account, &id, &code)?;
                 }
@@ -2303,7 +2304,7 @@ fn profile_failure_diagnostic(error: &anyhow::Error) -> Option<serde_json::Value
 #[path = "media_error_codes.rs"]
 mod error_codes;
 pub(crate) use error_codes::classify_error;
-use error_codes::{cdn_download_failure, classified_chain_codes};
+use error_codes::{cdn_download_failure, classified_chain_codes, is_stop_interruption};
 fn validate_destination(value: &str) -> Result<()> {
     ensure!(
         !value.is_empty()
