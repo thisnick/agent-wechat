@@ -22,6 +22,7 @@ import { canReply } from "./reply.ts";
 import { isMediaReply, pendingQuotePreview, quoteTargetMatches } from "./quote-preview.ts";
 import { buildQuoteSendReference, unwrapReplyDraft, type ReplyDraft } from "./selection-quote.ts";
 import { ContactQueries } from "./contact-queries.ts";
+import { patchMessageInList } from "./message-patch.ts";
 import {
   canDismissPendingSend,
   canRetryPendingSend,
@@ -957,6 +958,28 @@ export class HubSession {
   async refreshMessage(account: string, messageId: string): Promise<void> {
     if (this.value.account !== account) return;
     await this.canonical(account, messageId, this.generation);
+  }
+  /** Apply a confirmed local field update (such as a saved transcript or translation) to a message in memory and cache. */
+  patchMessage(account: string, messageId: string, patch: (message: NativeMessage) => NativeMessage): void {
+    let patchedSelected = false;
+    if (this.value.account === account) {
+      const next = patchMessageInList(this.value.messages, account, messageId, patch);
+      if (next) {
+        patchedSelected = true;
+        this.publish({ messages: next });
+        this.remember();
+      }
+    }
+    let patchedBackground = false;
+    for (const [thread, history] of this.histories.export(account)) {
+      if (patchedSelected && thread === this.value.selected) continue;
+      const next = patchMessageInList(history.messages, account, messageId, patch);
+      if (next) {
+        this.histories.set(account, thread, { ...history, messages: next });
+        patchedBackground = true;
+      }
+    }
+    if (patchedBackground && this.value.account === account) this.persist();
   }
   /**
    * Loads a message sent from here, so its pending copy can go. Rejects while the

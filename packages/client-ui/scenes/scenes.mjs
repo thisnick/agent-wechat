@@ -40,6 +40,7 @@ import { markedUnreadScenes } from "./marked-unread-scenes.mjs";
 import { mediaGroupScenes } from "./media-group-scenes.mjs";
 import { mediaReplyScenes } from "./media-reply-scenes.mjs";
 import { locationScenes } from "./location-scenes.mjs";
+import { messageReadingScenes } from "./message-reading-scenes.mjs";
 import { partialQuoteScenes } from "./partial-quote-scenes.mjs";
 import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
@@ -1447,6 +1448,7 @@ export const scenes = [
   ...mediaGroupScenes,
   ...mediaReplyScenes,
   ...locationScenes,
+  ...messageReadingScenes,
   ...partialQuoteScenes,
   ...meScenes,
   ...accessKeysScenes,

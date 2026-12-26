@@ -5,6 +5,14 @@ import { useGroupPins } from "./group-pins-context.tsx";
 import { t } from "./i18n.ts";
 import { readableError } from "./session.ts";
 import { canRecall } from "./message-recall.ts";
+import {
+  canTranslateMessage,
+  EMPTY_READING_ENTRY,
+  effectiveTranslation,
+  normalizeTranslationLanguage,
+  translationLanguageLabel,
+  usePreferredTranslationLanguage,
+} from "./message-reading.ts";
 import { messagePresentation } from "./message-presentation.ts";
 import { useMediaViewer } from "./media-viewer-context.ts";
 import { useReply } from "./reply-context.ts";
@@ -21,11 +29,21 @@ import { ModalHeader } from "./primitives/modal-header.tsx";
 import { MessageMenu } from "./message-menu.tsx";
 import { waitStickerJob } from "./stickers.tsx";
 
+const NOOP_SUBSCRIBE = () => () => {};
+const EMPTY_READING_SNAPSHOT = () => EMPTY_READING_ENTRY;
+
 export function MessageActions({ message, connection }: { message: NativeMessage; connection: Connection }) {
   const gallery = useMediaViewer();
   const composer = useReply();
   const forward = useForward();
   const momentComposer = useMomentComposer();
+  const preferredLang = usePreferredTranslationLanguage();
+  const reading = connection.messageReading;
+  const readingEntry = useSyncExternalStore(
+    reading ? reading.subscribe : NOOP_SUBSCRIBE,
+    reading ? () => reading.entry(message.accountId, message.id) : EMPTY_READING_SNAPSHOT,
+    EMPTY_READING_SNAPSHOT,
+  );
   const groupPins = useGroupPins();
   const presentation = messagePresentation(message);
   const copyable = ["text", "reply", "forwarded", "link", "summary", "group_note"].includes(presentation) && !!message.body;
@@ -35,6 +53,10 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
   const favoritable = isFavoritableMessage(message);
   const momentShare = momentComposer ? prefillFromMessage(message) : null;
+  const activeTranslation = effectiveTranslation(message, readingEntry);
+  const translatable =
+    Boolean(reading) && canTranslateMessage(message) && (!activeTranslation || normalizeTranslationLanguage(activeTranslation.to) !== preferredLang);
+  const translateLangLabel = translationLanguageLabel(preferredLang);
   const existingPin = groupPins?.canManage && groupPins.groupId === message.threadId ? groupPins.findPin(message) : undefined;
   const groupPinAction =
     groupPins?.canManage && groupPins.groupId === message.threadId ? (existingPin ? "unpin" : isPinnableGroupMessage(message) ? "pin" : null) : null;
@@ -48,7 +70,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
     return () => clearTimeout(timer);
   }, [status]);
   if (forward?.selecting) return null;
-  const hasMenu = copyable || photo || sticker || selectable || favoritable || Boolean(momentShare) || Boolean(groupPinAction);
+  const hasMenu = copyable || photo || sticker || selectable || favoritable || translatable || Boolean(momentShare) || Boolean(groupPinAction);
   return (
     <>
       <div className="message-actions" role="toolbar" aria-label={t("messageActions.messageActions")}>
@@ -56,11 +78,34 @@ export function MessageActions({ message, connection }: { message: NativeMessage
           <Button key="reply" icon="reply" label={t("messageActions.reply")} onClick={() => composer.reply(message)} />
         )}
         {forwardable && <Button key="forward" icon="forward" label={t("forward.forward")} onClick={() => forward.forwardOne(message)} />}
+        {translatable && reading && (
+          <Button
+            key="translate"
+            icon="languages"
+            label={t("messageTranslation.translate")}
+            disabled={Boolean(readingEntry.translatingTo || readingEntry.clearingTranslation)}
+            onClick={() => void reading.requestTranslate(message, preferredLang)}
+          />
+        )}
         {canRecall(message) && <RecallButton key="recall" message={message} connection={connection} />}
         {hasMenu && (
           <MessageMenu key="more">
             {(close) => (
               <>
+                {translatable && reading && (
+                  <button
+                    key="translate-message"
+                    type="button"
+                    role="menuitem"
+                    disabled={Boolean(readingEntry.translatingTo || readingEntry.clearingTranslation)}
+                    onClick={() => {
+                      close();
+                      void reading.requestTranslate(message, preferredLang);
+                    }}
+                  >
+                    {t("messageTranslation.translateTo", { language: translateLangLabel })}
+                  </button>
+                )}
                 {groupPinAction && (
                   <button
                     key={groupPinAction === "unpin" ? "unpin-in-group" : "pin-in-group"}
