@@ -80,10 +80,13 @@ export const imports = (body) =>
 export const components = (body) => [...new Set([...prose(body).matchAll(/<([A-Z][A-Za-z0-9]*)[\s/>]/g)].map((match) => match[1]))].sort();
 
 /**
- * Lower-case or non-Latin tag names outside code, such as `br` or `语言`. An escaped `\<` is text, not a tag.
- * Capitalized component names are compared by `components`.
+ * Tag names outside code that `components` doesn't compare, such as `br`, `语言` or `API密钥`. An escaped `\<` is text,
+ * not a tag.
  */
-export const plainTags = (body) => [...new Set([...prose(body).matchAll(/(?<!\\)<\/?([^\sA-Z<>/=!\d][^\s<>/]*)/g)].map((match) => match[1]))].sort();
+export const plainTags = (body) =>
+  [...new Set([...prose(body).matchAll(/(?<!\\)<\/?([^\s<>/=!\d][^\s<>/]*)/g)].map((match) => match[1]))]
+    .filter((name) => !/^[A-Z][A-Za-z0-9]*$/.test(name))
+    .sort();
 
 /** Markdown links as `{ text, url }`, outside code blocks. */
 export const links = (body) => [...prose(body).matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)].map((match) => match[1]);

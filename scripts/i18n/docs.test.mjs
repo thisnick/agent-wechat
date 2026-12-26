@@ -77,6 +77,10 @@ test("text in angle brackets must stay escaped in a translation", () => {
     check("<语言>").map((problem) => problem.message),
     ["tag <语言> is not in English; write text in angle brackets as \\<语言\\>"],
   );
+  assert.deepEqual(
+    check("<API密钥>").map((problem) => problem.message),
+    ["tag <API密钥> is not in English; write text in angle brackets as \\<API密钥\\>"],
+  );
 });
 
 test("a stale translation is reported, not checked; an orphan page fails", () => {
