@@ -36,7 +36,7 @@ mod content;
 pub(crate) mod favorites;
 pub(crate) use content::VerifiedContent;
 #[path = "media_discovery.rs"]
-mod discovery;
+pub(crate) mod discovery;
 use discovery::discover;
 #[path = "media_download.rs"]
 mod download;

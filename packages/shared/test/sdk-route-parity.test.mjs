@@ -18,6 +18,16 @@ const NOT_IN_SDK = {
   "POST /v1/accounts/{a}/disconnect": "The same action as POST /v1/accounts/{a}/auth/disconnect, which disconnect() uses.",
   "POST /v1/accounts/{a}/unsafe/rpc":
     "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
+  "GET /v1/accounts/{a}/unsafe/pushes/stream":
+    "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
+  "GET /v1/accounts/{a}/unsafe/pushes":
+    "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
+  "GET /v1/accounts/{a}/unsafe/pushes/{id}":
+    "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
+  "POST /v1/accounts/{a}/unsafe/pushes/{id}/ack":
+    "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
+  "GET /v1/accounts/{a}/unsafe/messages/{id}/raw":
+    "Opt-in unsupported escape hatch; intentionally omitted from NativeWeChatClient so client-ui and OpenClaw callers cannot reach it.",
 };
 
 /** Prototype members that are not API calls: transport and shared helpers. */

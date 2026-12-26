@@ -534,11 +534,13 @@ impl Core {
     ) -> Result<()> {
         for command in skipped {
             let record = zeroize::Zeroizing::new(serde_json::to_vec(&(selector, command))?);
-            let key = format!("{SKIPPED_PREFIX}{:x}", Sha256::digest(record.as_slice()));
+            let hash = format!("{:x}", Sha256::digest(record.as_slice()));
+            let key = format!("{SKIPPED_PREFIX}{hash}");
             if self.store.runtime(account, &key)?.is_none() {
                 self.store
                     .put_runtime(account, &key, &self.vault.seal(account, &key, &record)?)?;
             }
+            self.enqueue_unsafe_favorite_push(account, &hash, selector, command)?;
         }
         Ok(())
     }

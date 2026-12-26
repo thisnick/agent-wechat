@@ -93,6 +93,7 @@ impl Store {
             _lease: self._lease.clone(),
             snapshot: Some((account.into(), Mutex::new(Some(control)))),
             counters: self.counters.clone(),
+            allow_unsafe_protocol: self.allow_unsafe_protocol.clone(),
         })
     }
 

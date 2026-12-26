@@ -382,6 +382,12 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("event:profile-wal-conversion:", Tail::Sha256, 29 + 64, KEEP, Growth::Singleton, "Once-only event receipt from earlier releases; no longer written."),
     kind("event:profile-wal-conversion-skipped:", Tail::Sha256, 37 + 64, R1, Growth::PerTraffic, "Once-only event receipt from earlier releases; no longer written."),
     kind("unsafe-rpc:", Tail::Sha256, 11 + 64, R1, Growth::PerTraffic, "Body-free idempotency receipt (request hash, CGI, path and outcome state) preventing accidental duplicate unsafe raw RPC submissions; never stores request or reply bodies."),
+    singleton("unsafe-push-seq", "Monotonic sequence counter for opt-in unsafe push inbox items."),
+    singleton("unsafe-push-evicted", "Count of unacknowledged opt-in unsafe push inbox items evicted by retention or total-cap trimming."),
+    kind("unsafe-push-meta:", Tail::Text, 64, R30, Growth::PerTraffic, "Metadata JSON (never raw bytes) for an opt-in unsafe push inbox item keyed by zero-padded sequence; capped at 512 total / 30 days (owner decision 2026-12-25)."),
+    kind("unsafe-push-pending:", Tail::Text, 64, R30, Growth::PerTraffic, "Pending index marker for an unacknowledged opt-in unsafe push inbox item keyed by zero-padded sequence; cleared on explicit ack or retention."),
+    kind("unsafe-push-raw:", Tail::Text, 64, R30, Growth::PerTraffic, "Vault-sealed raw bytes for an opt-in unsafe push inbox item (kept solely in the sidecar, never written to the official profile); removed with its metadata or after 30 days."),
+    kind("unsafe-push-dedup:", Tail::Sha256, 18 + 64, R30, Growth::PerTraffic, "Deduplication mapping from source receipt digest to unsafe push sequence number; prevents duplicate inbox entries."),
 ];
 
 /// Where a key belongs.

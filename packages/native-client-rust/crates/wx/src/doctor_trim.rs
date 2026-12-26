@@ -40,6 +40,82 @@ pub(crate) struct AccountTrimEntry {
     pub(crate) report: AccountTrimReport,
 }
 
+/// Preserve the server config file path when discovery's best-effort config
+/// resolution fails or is skipped, so [`resolve_other_folder_config`] detects
+/// malformed or missing explicit config files and refuses to trim.
+pub(crate) fn fallback_config_if_present(
+    resolved: Option<&ServerConfig>,
+    explicit: Option<PathBuf>,
+    env: &config::Environment,
+) -> Option<PathBuf> {
+    if let Some(cfg) = resolved.filter(|c| c.config_present) {
+        return Some(cfg.config_file.clone());
+    }
+    explicit.or_else(|| config::default_config_file(env).filter(|p| p.exists()))
+}
+
+/// Resolve the default folder's server config, preferring a matching systemd
+/// unit's explicit config so `doctor --all --fix` honors its settings or refuses
+/// trimming when that config is malformed or missing.
+pub(crate) fn default_folder_config(
+    unit_cfg: Option<PathBuf>,
+    base_env: &config::Environment,
+    cwd: &Path,
+) -> (Option<ServerConfig>, Option<PathBuf>) {
+    let resolved = config::resolve(
+        &config::Overrides {
+            server_config: unit_cfg.clone(),
+            ..Default::default()
+        },
+        base_env,
+        cwd,
+    )
+    .ok();
+    let cfg_path = fallback_config_if_present(resolved.as_ref(), unit_cfg, base_env);
+    (resolved, cfg_path)
+}
+
+/// Resolve another discovered folder's own server config so `doctor --all [--fix]`
+/// respects its `allowUnsafeProtocol` and `storageKeyFile` settings, and refuses
+/// offline trimming if its config file exists (or is named by a service) but fails
+/// to parse.
+pub(super) fn resolve_other_folder_config(
+    item: &DiscoveredDaemon,
+    item_dir: &Path,
+    env: &config::Environment,
+    cwd: &Path,
+) -> (ServerConfig, Option<String>) {
+    let fallback = |present: bool| {
+        ServerConfig::fallback(
+            item.server_config
+                .clone()
+                .unwrap_or_else(|| item_dir.join("server.toml")),
+            present,
+            item_dir.to_path_buf(),
+            item.token_file
+                .clone()
+                .unwrap_or_else(|| item_dir.join("api-token")),
+            false,
+            item.listen
+                .unwrap_or_else(|| "127.0.0.1:6174".parse().unwrap()),
+        )
+    };
+    let Some(cfg_path) = item.server_config.as_ref() else {
+        return (fallback(false), None);
+    };
+    let other_overrides = config::Overrides {
+        server_config: Some(cfg_path.clone()),
+        data_dir: Some(item_dir.to_path_buf()),
+        token_file: item.token_file.clone(),
+        listen: item.listen,
+        ..Default::default()
+    };
+    match config::resolve_with_source(&other_overrides, env, cwd) {
+        Ok((cfg, _)) => (cfg, None),
+        Err(err) => (fallback(cfg_path.exists()), Some(err.to_string())),
+    }
+}
+
 /// Run either read-only store trim preview (plain `wx daemon doctor`) or
 /// offline store trimming (`wx daemon doctor --fix`) for one data folder.
 #[allow(clippy::too_many_arguments)]
@@ -48,7 +124,7 @@ pub(super) fn run_folder_trim(
     data_dir_exists: bool,
     config_ok: bool,
     data_dir_ok: bool,
-    storage_key_file: Option<&Path>,
+    server_config: &config::ServerConfig,
     daemon_running: bool,
     daemon_pid: Option<u32>,
     daemon_owner: Option<DaemonOwner>,
@@ -60,6 +136,8 @@ pub(super) fn run_folder_trim(
     checks: &mut Vec<Check>,
     store_trims: &mut Vec<AccountTrimEntry>,
 ) {
+    let storage_key_file = server_config.storage_key_file.as_deref();
+    let allow_unsafe_protocol = server_config.allow_unsafe_protocol;
     let now = chrono::Utc::now().timestamp();
     if fix {
         if daemon_running {
@@ -77,6 +155,7 @@ pub(super) fn run_folder_trim(
             apply_stopped_store_trims(
                 raw_data_dir,
                 storage_key_file,
+                allow_unsafe_protocol,
                 registry_ok,
                 account_ids,
                 registered_ids,
@@ -102,6 +181,7 @@ pub(super) fn run_folder_trim(
                 key_path,
                 account_id,
                 now,
+                allow_unsafe_protocol,
                 checks,
                 store_trims,
             );
@@ -111,12 +191,14 @@ pub(super) fn run_folder_trim(
 
 /// Preview what `--fix` would trim on one stopped, healthy registered account
 /// without writing to the data folder or acquiring `owner.lock`.
+#[allow(clippy::too_many_arguments)]
 fn preview_stopped_account(
     control_path: &Path,
     media_dir: &Path,
     storage_key: &Path,
     account_id: &str,
     now: i64,
+    allow_unsafe_protocol: bool,
     checks: &mut Vec<Check>,
     store_trims: &mut Vec<AccountTrimEntry>,
 ) {
@@ -126,6 +208,7 @@ fn preview_stopped_account(
         storage_key,
         account_id,
         now,
+        allow_unsafe_protocol,
     ) {
         Ok(Some(report)) => {
             let file_before = format_bytes(report.file_bytes_before.max(0) as u64);
@@ -246,6 +329,7 @@ pub(super) fn refuse_fix_while_running(
 pub(super) fn apply_stopped_store_trims(
     data_dir: &Path,
     storage_key_file: Option<&Path>,
+    allow_unsafe_protocol: bool,
     registry_ok: bool,
     account_ids: &BTreeSet<String>,
     registered_ids: &BTreeSet<String>,
@@ -296,7 +380,10 @@ pub(super) fn apply_stopped_store_trims(
     }
 
     let store = match Store::open_existing(data_dir) {
-        Ok(store) => store,
+        Ok(store) => {
+            store.set_allow_unsafe_protocol(allow_unsafe_protocol);
+            store
+        }
         Err(err) => {
             checks.push(Check::fail(
                 "store.trim",
@@ -516,3 +603,6 @@ fn capitalize_first(text: &str) -> String {
 #[cfg(test)]
 #[path = "doctor_trim_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "doctor_unsafe_tests.rs"]
+mod unsafe_tests;

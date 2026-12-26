@@ -386,7 +386,11 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     // notes, locations, Markdown bodies or unmodeled fields an edit would drop.
     ("unsupported_favorite_note", StatusCode::BAD_REQUEST),
     ("unsupported_forward_message_type", StatusCode::BAD_REQUEST),
+    ("unsafe_message_raw_unavailable", StatusCode::CONFLICT),
     ("unsafe_protocol_disabled", StatusCode::FORBIDDEN),
+    ("unsafe_push_expired", StatusCode::GONE),
+    ("unsafe_push_not_found", StatusCode::NOT_FOUND),
+    ("unsafe_read_scope_required", StatusCode::FORBIDDEN),
     ("unsafe_rpc_already_submitted", StatusCode::CONFLICT),
     ("unsafe_rpc_envelope_rejected", StatusCode::BAD_GATEWAY),
     ("unsafe_rpc_reply_too_large", StatusCode::BAD_GATEWAY),

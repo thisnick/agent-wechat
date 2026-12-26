@@ -49,6 +49,7 @@ mod text_status;
 pub(crate) mod tokens;
 mod transfers;
 mod typing;
+mod unsafe_pushes;
 mod unsafe_rpc;
 mod voice_transcripts;
 use anyhow::{bail, Context, Result};
@@ -1003,6 +1004,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(official_accounts::routes())
         .merge(contact_labels::routes())
         .merge(typing::routes())
+        .merge(unsafe_pushes::routes())
         .merge(unsafe_rpc::routes())
         .merge(call_routes())
         .with_state(app.clone());

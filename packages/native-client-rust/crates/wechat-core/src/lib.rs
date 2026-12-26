@@ -153,6 +153,7 @@ mod own_profile;
 mod own_profile_types;
 mod pagination;
 mod text_status_types;
+mod unsafe_pushes_types;
 mod unsafe_rpc_types;
 pub use own_profile::{
     OwnCoverImage, OwnProfileCover, OwnProfileGender, OwnProfilePatchInput, OwnProfileRegion,
@@ -162,6 +163,13 @@ pub use text_status_types::{
     OwnTextStatus, OwnTextStatusClearResult, OwnTextStatusView, SetOwnTextStatusInput,
     TextStatusIcon, TextStatusIconCatalog, TextStatusIconGroup, TextStatusVisibility,
     CUSTOM_TEXT_STATUS_ICON_ID, MAX_CUSTOM_ICON_LABEL_UNITS,
+};
+pub use unsafe_pushes_types::{
+    UnsafeMessageRawResponse, UnsafePushAckOutcome, UnsafePushAckRequest, UnsafePushAckResponse,
+    UnsafePushDetailResponse, UnsafePushItem, UnsafePushItemState, UnsafePushListQuery,
+    UnsafePushListResponse, UnsafePushSource, UnsafePushState, UnsafePushStreamBatch,
+    UnsafePushStreamCaughtUp, UnsafePushStreamEvent, UnsafePushStreamHello,
+    MAX_UNSAFE_PUSH_SSE_INLINE_BYTES,
 };
 pub use unsafe_rpc_types::{
     UnsafeRpcAlreadySubmitted, UnsafeRpcBaseRequestMode, UnsafeRpcEnvelopeRejected,

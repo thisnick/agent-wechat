@@ -232,6 +232,7 @@ pub(super) fn retention_step_on_db(
     runtime_after: i64,
     step_rows: i64,
     runtime_scan: i64,
+    allow_unsafe_protocol: bool,
 ) -> Result<(RetentionStep, Vec<String>)> {
     let tx = db.transaction()?;
     mark_day(&tx, now)?;
@@ -247,8 +248,9 @@ pub(super) fn retention_step_on_db(
     let (sidecar_removed, evicted_files) = prune_sidecar_media_assets(&tx, now, &mut budget)?;
     step.idle_assets += sidecar_removed;
     step.expired_previews = remove_expired_previews(&tx, now, &mut budget)?;
-    let finished =
-        remove_finished(&tx, now, &mut budget)? + prune_skipped_controls(&tx, &mut budget)?;
+    let finished = remove_finished(&tx, now, &mut budget)?
+        + prune_skipped_controls(&tx, &mut budget)?
+        + crate::unsafe_pushes::prune_unsafe_pushes(&tx, &mut budget, allow_unsafe_protocol)?;
     let (removed, last, full) = age_runtime(&tx, now, runtime_after, runtime_scan)?;
     step.runtime_removed = removed + finished;
     step.runtime_after = last;
@@ -471,8 +473,17 @@ impl Store {
             return Ok((RetentionStep::default(), 0));
         }
         let files_dir = self.media_directory(account)?;
+        let allow_unsafe = self.allows_unsafe_protocol();
         let (step, evicted_files) = self.control(account, |db| {
-            retention_step_on_db(db, account, now, runtime_after, step_rows, runtime_scan)
+            retention_step_on_db(
+                db,
+                account,
+                now,
+                runtime_after,
+                step_rows,
+                runtime_scan,
+                allow_unsafe,
+            )
         })?;
         let removed_files = evicted_files.len();
         for file in evicted_files {

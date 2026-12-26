@@ -612,6 +612,7 @@ impl Core {
                 marker.recalled_at,
                 &marker.origin,
             )?;
+            self.scrub_recalled_unsafe_push_for_message(account, &id)?;
             self.store.finish_recall_projection(
                 account,
                 &marker.thread_id,

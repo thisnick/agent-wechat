@@ -209,14 +209,16 @@ impl Remote {
         path: &str,
         body: Option<&Value>,
         key: Option<&str>,
-        timeout: Duration,
+        timeout: Option<Duration>,
         revision: Option<&str>,
     ) -> Result<reqwest::RequestBuilder> {
         let mut request = self
             .http
             .request(method, self.base.join(path)?)
-            .bearer_auth(self.bearer_token())
-            .timeout(timeout);
+            .bearer_auth(self.bearer_token());
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         if let Some(body) = body {
             request = request.json(body);
         }
@@ -228,29 +230,74 @@ impl Remote {
         }
         Ok(request)
     }
-    pub(crate) async fn response_with_revision(
+    /// Open a long-lived streaming response (such as SSE) with a handshake timeout
+    /// on the initial HTTP response headers and no practical total body deadline
+    /// (explicitly overriding the client-level 65 s total timeout while sharing
+    /// connection diagnosis and auto-start handling with normal requests).
+    pub(crate) async fn response_stream(
         &self,
         method: reqwest::Method,
         path: &str,
-        body: Option<Value>,
-        key: Option<&str>,
-        timeout: Duration,
-        revision: Option<&str>,
+        connect_timeout: Duration,
     ) -> Result<reqwest::Response> {
-        let older = renamed_routes::older_path(path);
-        let path = self.older_paths.choose(path, older.as_deref());
-        let started = std::time::Instant::now();
+        const STREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 3600);
+        let response = self
+            .send_with_connect_diagnosis(
+                method,
+                path,
+                None,
+                None,
+                STREAM_REQUEST_TIMEOUT,
+                None,
+                Some(connect_timeout),
+            )
+            .await?;
+        if !response.status().is_success() {
+            return Err(self.classify_http_error(response).await?);
+        }
+        Ok(response)
+    }
+    #[allow(clippy::too_many_arguments)]
+    async fn send_with_connect_diagnosis(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+        key: Option<&str>,
+        request_timeout: Duration,
+        revision: Option<&str>,
+        connect_timeout: Option<Duration>,
+    ) -> Result<reqwest::Response> {
         let mut retried_after_start = false;
-        let response = loop {
-            let request =
-                self.build_request(method.clone(), path, body.as_ref(), key, timeout, revision)?;
-            match request.send().await {
+        loop {
+            let request = self.build_request(
+                method.clone(),
+                path,
+                body,
+                key,
+                Some(request_timeout),
+                revision,
+            )?;
+            let sent = match connect_timeout {
+                Some(limit) => match tokio::time::timeout(limit, request.send()).await {
+                    Ok(res) => res,
+                    Err(_) => {
+                        return Err(outcome::failure(
+                            3,
+                            "daemon_timeout",
+                            "timed out connecting to daemon stream endpoint",
+                        ));
+                    }
+                },
+                None => request.send().await,
+            };
+            match sent {
                 Ok(response) => {
                     if let Some(auto) = &self.auto_start {
                         auto.attempted
                             .store(true, std::sync::atomic::Ordering::SeqCst);
                     }
-                    break response;
+                    return Ok(response);
                 }
                 Err(err) if err.is_connect() => {
                     let Some(target) = &self.target else {
@@ -295,7 +342,49 @@ impl Remote {
                 }
                 Err(err) => return Err(err.into()),
             }
-        };
+        }
+    }
+    async fn classify_http_error(&self, response: reqwest::Response) -> Result<anyhow::Error> {
+        let code = response.status();
+        if code == reqwest::StatusCode::UNAUTHORIZED {
+            if let Some(target) = &self.target {
+                let (diagnosed, _) = connection::diagnose(
+                    target,
+                    connection::ConnectionFailure::Unauthorized,
+                    connection::ClassificationOptions {
+                        is_status_command: self.is_status_command,
+                    },
+                )
+                .await;
+                return Ok(diagnosed);
+            }
+        }
+        let error: Value = response.json().await.unwrap_or(Value::Null);
+        Ok(outcome::daemon_failure(code, &error))
+    }
+    pub(crate) async fn response_with_revision(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+        key: Option<&str>,
+        timeout: Duration,
+        revision: Option<&str>,
+    ) -> Result<reqwest::Response> {
+        let older = renamed_routes::older_path(path);
+        let path = self.older_paths.choose(path, older.as_deref());
+        let started = std::time::Instant::now();
+        let response = self
+            .send_with_connect_diagnosis(
+                method.clone(),
+                path,
+                body.as_ref(),
+                key,
+                timeout,
+                revision,
+                None,
+            )
+            .await?;
         if !response.status().is_success() {
             let code = response.status();
             if code == reqwest::StatusCode::UNAUTHORIZED {

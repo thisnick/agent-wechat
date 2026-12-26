@@ -1259,6 +1259,35 @@ wx transfers | - | List transfers still waiting for their receiver
 wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
 wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
 wx unsafe | hidden | UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG, with dedicated unsafe-* scopes)
+wx unsafe message-raw | - | UNSUPPORTED: Read raw stored XML/content for one saved non-call message
+wx unsafe message-raw --out-file | takes <PATH> | Write raw stored content bytes to a private (0600) file instead of printing to stdout
+wx unsafe message-raw --out-format | takes <OUT_FORMAT>, default text, values text|base64|hex | Encoding used when printing raw content to stdout (text, base64 or hex; default text)
+wx unsafe message-raw <MESSAGE_ID> | position 1, required | Public message ID to read raw stored content for
+wx unsafe pushes | - | UNSUPPORTED: Stream, list, inspect, acknowledge, or replay unrecognized non-call pushes from the sidecar inbox
+wx unsafe pushes ack | - | UNSUPPORTED: Explicitly and idempotently mark one unrecognized live push handled
+wx unsafe pushes ack --outcome | takes <OUTCOME>, default handled, values handled|projected|ignored | Outcome to record on the push (handled, projected, or ignored; default handled)
+wx unsafe pushes ack <PUSH_ID> | position 1, required | Live push ID (`push_...`)
+wx unsafe pushes get | - | UNSUPPORTED: Decrypt and read the raw bytes of one unrecognized push without acknowledging it
+wx unsafe pushes get --out-file | takes <PATH> | Write raw push bytes to a private (0600) file instead of printing to stdout
+wx unsafe pushes get --out-format | takes <OUT_FORMAT>, default base64, values base64|hex | Encoding used when printing raw bytes to stdout (base64 or hex; default base64)
+wx unsafe pushes get <PUSH_ID> | position 1, required | Push ID (`push_...` or `retained_...`)
+wx unsafe pushes list | - | UNSUPPORTED: List unrecognized non-call push metadata from the sidecar inbox (never prints raw bytes)
+wx unsafe pushes list --cursor | takes <CURSOR> | Pagination cursor from a previous listing (`nextCursor`)
+wx unsafe pushes list --include-retained | switch | Also list read-only pre-switch retained skipped controls
+wx unsafe pushes list --limit | takes <LIMIT>, default 100 | Maximum number of live inbox items to return (1..=512; default 100)
+wx unsafe pushes list --state | takes <STATE>, default pending, values pending|handled|all | Filter by state (pending, handled, or all; default pending)
+wx unsafe pushes listen | - | UNSUPPORTED: Stream unrecognized pushes and run your local program directly for each one (no shell)
+wx unsafe pushes listen --allow-concurrent | switch | Allow running alongside another local `wx unsafe pushes listen` process for the same daemon and account
+wx unsafe pushes listen --inherit-token-env | switch | Keep AGENT_WECHAT_TOKEN and AGENT_WECHAT_TOKEN_FILE in the child handler's environment
+wx unsafe pushes listen --max-retries | takes <MAX_RETRIES>, default 5 | Maximum retries after an initial handler failure before moving on (0..=20; default 5)
+wx unsafe pushes listen --once | switch | Process all currently pending pushes (including retries) and exit once caught up
+wx unsafe pushes listen --timeout | takes <TIMEOUT>, default 30 | Per-invocation handler timeout in seconds (1..=600; default 30)
+wx unsafe pushes listen <COMMAND> | position 1, required, repeatable | Program and arguments to run directly without a shell (precede with `--`)
+wx unsafe pushes replay | - | UNSUPPORTED: Fetch one push and run your local program on it once (no shell), acknowledging on exit 0
+wx unsafe pushes replay --inherit-token-env | switch | Keep AGENT_WECHAT_TOKEN and AGENT_WECHAT_TOKEN_FILE in the child handler's environment
+wx unsafe pushes replay --timeout | takes <TIMEOUT>, default 30 | Handler timeout in seconds (1..=600; default 30)
+wx unsafe pushes replay <COMMAND> | position 2, required, repeatable | Program and arguments to run directly without a shell (precede with `--`)
+wx unsafe pushes replay <PUSH_ID> | position 1, required | Push ID (`push_...`)
 wx unsafe rpc | - | UNSUPPORTED: Send a raw authenticated short-link request on the active session with no blocklist
 wx unsafe rpc --base-request-scene | takes <BASE_REQUEST_SCENE> | Scene number placed inside the prepended BaseRequest (requires --prepend-base-request; default 0)
 wx unsafe rpc --body-base64 | takes <BASE64> | Standard base64-encoded request payload bytes (max 512 KiB decoded)

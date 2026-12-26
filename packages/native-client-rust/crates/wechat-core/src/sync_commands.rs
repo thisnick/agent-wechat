@@ -1246,6 +1246,16 @@ impl Core {
         {
             self.queue_received_media(account, &id)?;
         }
+        if !incoming_big_xml && !already_expanded && origin != "profile_import" {
+            self.maybe_enqueue_unsafe_unsupported_message(
+                account,
+                &id,
+                &source,
+                message,
+                body,
+                &incoming.state.own_username,
+            )?;
+        }
         let announcement = message_commit::Announcement {
             id: &id,
             deferred: defer_commit,

@@ -893,6 +893,25 @@ pub enum Control {
         path: String,
         behavior: RawRpcSimBehavior,
     },
+    /// Inject a raw NewSync command directly into an account's sync queue.
+    RawSyncCommand {
+        account: String,
+        command_id: i32,
+        payload: Vec<u8>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
+    /// Inject an incoming AddMsg with caller-chosen message_type and raw content/source XML.
+    RawInboundMessage {
+        account: String,
+        peer: String,
+        message_type: i32,
+        content: Vec<u8>,
+        #[serde(default)]
+        source: Option<String>,
+        #[serde(default = "yes")]
+        notify: bool,
+    },
 }
 
 /// Scripted simulator response for [`Control::RawRpcRule`].

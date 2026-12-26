@@ -64,6 +64,7 @@ mod transcribe_cli;
 mod transfer_commands;
 mod translate_cli;
 mod unsafe_cli;
+mod unsafe_pushes_cli;
 mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};

@@ -536,10 +536,17 @@ request TokenRequest | object, rejects unknown fields | Request to issue a scope
 request TokenRequest.accounts | array of string, required | Account IDs the token can use, or `["*"]` for every account.
 request TokenRequest.expiresAt | integer, nullable, format int64 | Unix time in seconds when the token stops working. Omit it for no expiry.
 request TokenRequest.name | string, required | A label for the token (1 to 128 UTF-8 bytes, trimmed, no control characters).
-request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`, or the opt-in unsafe scope `unsafe-rpc`. Only the owner token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather than a security boundary against a holder of the owner token.
+request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`, or the opt-in unsafe scopes `unsafe-rpc` and `unsafe-read`. Only the owner token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather than a security boundary against a holder of the owner token.
 request TypingSendRequest | object, rejects unknown fields | Request body for setting or clearing a thread's typing indicator.
 request TypingSendRequest.active | boolean, required | True to start or refresh the indicator; false to clear it immediately.
 request TypingSendRequest.mode | string, nullable, values typing|recording | Indicator kind: `typing` (default) or `recording`.
+request UnsafePushAckRequest | object, rejects unknown fields | Request body for `POST /v1/accounts/{a}/unsafe/pushes/{id}/ack`.
+request UnsafePushAckRequest.outcome | string, values handled|projected|ignored, default handled | Outcome recorded on the acknowledged push (`handled`, `projected`, or `ignored`; default `handled`).
+request UnsafePushListQuery | object, rejects unknown fields | Query parameters for `GET /v1/accounts/{a}/unsafe/pushes`.
+request UnsafePushListQuery.cursor | string, nullable, default null | Pagination cursor (decimal sequence number from `nextCursor`).
+request UnsafePushListQuery.includeRetained | boolean, nullable, default null | Also include read-only pre-switch retained skipped controls (`skipped-control:` / `favorite-skipped:`); default false.
+request UnsafePushListQuery.limit | integer, nullable, min 0, format uint, default null | Maximum number of live inbox items to return (1..=512; default 100).
+request UnsafePushListQuery.state | string, nullable, values pending|handled|all, default null | Filter by state: `pending` (default), `handled`, or `all`.
 request UnsafeRpcRequest | object, rejects unknown fields | Request body for `POST /v1/accounts/{a}/unsafe/rpc`. UNSUPPORTED — ADVANCED USE ONLY. Sends raw bytes on the live signed-in WeChat session with no blocklist. Messages, posts, setting changes and financial requests take effect immediately, and sign-in, renewal or sign-out requests can desynchronize or break the daemon session.
 request UnsafeRpcRequest.baseRequest | string, values caller|prepend_field_1, default caller | Whether the caller provides protobuf field 1 (`caller`) or asks the daemon to prepend `BaseRequest` (`prepend_field_1`).
 request UnsafeRpcRequest.baseRequestScene | integer, nullable, min 0, format uint32, default null | Scene number placed inside the prepended `BaseRequest` when `baseRequest` is `prepend_field_1`. Defaults to `0`.
@@ -1312,7 +1319,7 @@ response NativeAccessTokenList.items[].name | string, required | Human-readable 
 response NativeAccessTokenList.items[].revoked | boolean, required | True once the token has been revoked.
 response NativeAccessTokenList.items[].revokedAt | integer, nullable, format int64 | Unix time in seconds when the token was revoked, when recorded.
 response NativeAccessTokenList.items[].scopes | array of string, required | Permission scopes granted to this token.
-response NativeAccessTokenList.items[].scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc | Permission scope granted to a scoped API token.
+response NativeAccessTokenList.items[].scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read | Permission scope granted to a scoped API token.
 response NativeAccessTokenList.items[].tokenPrefix | string, nullable | Non-secret leading characters of the token for identification, when recorded.
 response NativeAccountRemoval | object | Result of removing an account.
 response NativeAccountRemoval.accountId | string, required | ID of the account that was removed.
@@ -1756,7 +1763,7 @@ response NativeIssuedAccessToken.grant.name | string, required | Human-readable 
 response NativeIssuedAccessToken.grant.revoked | boolean, required | True once the token has been revoked.
 response NativeIssuedAccessToken.grant.revokedAt | integer, nullable, format int64 | Unix time in seconds when the token was revoked, when recorded.
 response NativeIssuedAccessToken.grant.scopes | array of string, required | Permission scopes granted to this token.
-response NativeIssuedAccessToken.grant.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc | Permission scope granted to a scoped API token.
+response NativeIssuedAccessToken.grant.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read | Permission scope granted to a scoped API token.
 response NativeIssuedAccessToken.grant.tokenPrefix | string, nullable | Non-secret leading characters of the token for identification, when recorded.
 response NativeIssuedAccessToken.token | string, required | Secret bearer token value. Returned only in this response and never stored in plaintext.
 response NativeMediaAssets | object | The copies of one attachment, such as a forwarded chat-history item's image.
@@ -2489,7 +2496,7 @@ response NativeStatus.auth.canManageTokens | boolean, required | True when this 
 response NativeStatus.auth.expiresAt | integer, nullable, format int64 | Unix time in seconds when this token expires. Omitted when it does not expire.
 response NativeStatus.auth.kind | string, required, values owner|scoped | Whether this request uses the hub's owner token or a scoped API token.
 response NativeStatus.auth.scopes | array of string, required | Permission scopes granted to this token (all standard scopes for the owner token, excluding opt-in `unsafe-*` scopes).
-response NativeStatus.auth.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc | Permission scope granted to a scoped API token.
+response NativeStatus.auth.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read | Permission scope granted to a scoped API token.
 response NativeStatus.auth.tokenId | string, nullable | Stable ID of the scoped token. Omitted for the owner token.
 response NativeStatus.auth.tokenName | string, nullable | Human-readable label of the scoped token. Omitted for the owner token.
 response NativeStatus.dataDir | string, required | Path of the data directory on the daemon's host.
@@ -3683,6 +3690,93 @@ response TypingUpdate.delivered | boolean, required | True when the typing frame
 response TypingUpdate.mode | string, required, values typing|recording | Indicator mode that was requested.
 response TypingUpdate.status | string, required, values sent|unsupported_thread|ticket_unavailable|disconnected | Outcome status explaining delivery or why the request was skipped.
 response TypingUpdate.threadId | string, required | Target conversation ID.
+response UnsafeMessageRawResponse | object | Raw stored payload of a saved non-call message returned by `GET /v1/accounts/{a}/unsafe/messages/{id}/raw`.
+response UnsafeMessageRawResponse.contentBase64 | string, nullable | Standard base64-encoded raw stored content bytes, when non-UTF-8 or binary bytes are present.
+response UnsafeMessageRawResponse.contentText | string, nullable | Raw stored UTF-8 content (such as XML), when stored as text.
+response UnsafeMessageRawResponse.createTime | integer, required, format int64 | Unix creation timestamp in seconds.
+response UnsafeMessageRawResponse.localType | string, required | Raw official `local_type` integer as a decimal string.
+response UnsafeMessageRawResponse.messageId | string, required | Public message ID.
+response UnsafeMessageRawResponse.messageType | integer, required, format int64 | Base WeChat message type (never type 50 call records).
+response UnsafeMessageRawResponse.outgoing | boolean, nullable | Whether the message was sent by this account, when known.
+response UnsafeMessageRawResponse.sender | string, nullable | Sender username, when available.
+response UnsafeMessageRawResponse.serverId | string, nullable | WeChat server message ID as a decimal string, when present on the stored row.
+response UnsafeMessageRawResponse.source | string, nullable | Raw stored `message_source` XML field, when present.
+response UnsafeMessageRawResponse.threadId | string, nullable | Thread/chat ID containing the message, when available.
+response UnsafePushAckResponse | object | Response returned by `POST /v1/accounts/{a}/unsafe/pushes/{id}/ack`.
+response UnsafePushAckResponse.acknowledgedAt | string, required | RFC 3339 timestamp when acknowledged.
+response UnsafePushAckResponse.id | string, required | Acknowledged push ID.
+response UnsafePushAckResponse.outcome | string, required, values handled|projected|ignored | Recorded outcome.
+response UnsafePushAckResponse.state | string, required, values pending|handled|retained | Resulting push state (`handled`).
+response UnsafePushDetailResponse | object | Full decrypted push returned by `GET /v1/accounts/{a}/unsafe/pushes/{id}`.
+response UnsafePushDetailResponse.acknowledgedAt | string, nullable | RFC 3339 timestamp when explicitly acknowledged.
+response UnsafePushDetailResponse.appMessageType | integer, nullable, min 0, format uint64 | Type-49 app message subtype when applicable.
+response UnsafePushDetailResponse.classification | string, nullable | Non-sensitive classification label recorded when skipped.
+response UnsafePushDetailResponse.commandId | integer, nullable, format int64 | Sync command ID when applicable.
+response UnsafePushDetailResponse.id | string, required | Stable push identifier (`push_<20-digit-seq>` for live inbox items, or `retained_*` when reading pre-switch retained samples).
+response UnsafePushDetailResponse.messageId | string, nullable | Saved message ID when `source` is `unsupported_message`.
+response UnsafePushDetailResponse.messageType | integer, nullable, format int64 | AddMsg message type when applicable.
+response UnsafePushDetailResponse.operationIds | array of integer, items format int64 | Status operation IDs when applicable.
+response UnsafePushDetailResponse.outcome | string, nullable, values handled|projected|ignored | Outcome recorded when explicitly acknowledged.
+response UnsafePushDetailResponse.payloadBase64 | string, required | Standard base64-encoded raw push bytes (never written to logs or the official profile).
+response UnsafePushDetailResponse.payloadBytes | integer, required, min 0, format uint | Byte length of the raw sealed payload.
+response UnsafePushDetailResponse.payloadOmitted | boolean, required | Always `false` on detail reads (inline omission only applies to SSE stream frames).
+response UnsafePushDetailResponse.peerKind | string, nullable | Peer category label when known.
+response UnsafePushDetailResponse.reason | string, nullable | Non-sensitive reason label recorded when skipped.
+response UnsafePushDetailResponse.receivedAt | string, nullable | RFC 3339 timestamp when the push was recorded (omitted when unavailable on pre-switch retained rows).
+response UnsafePushDetailResponse.retained | boolean, required | True when this entry is a read-only pre-switch retained sample rather than a live inbox push.
+response UnsafePushDetailResponse.seq | integer, required, min 0, format uint64 | Monotonic per-account sequence number (`0` for pre-switch retained samples).
+response UnsafePushDetailResponse.source | string, required, values sync_control|moments_control|favorite_control|unsupported_message|retained_sync_control|retained_favorite_control | Subsystem that captured the push.
+response UnsafePushDetailResponse.state | string, required, values pending|handled|retained | Delivery state: `pending`, `handled`, or `retained` (read-only pre-switch sample).
+response UnsafePushDetailResponse.stream | string, required | Logical sync stream or source bucket (`message`, `openim`, `moments`, `favorites`, `saved_message`).
+response UnsafePushDetailResponse.systemKind | string, nullable | Non-sensitive system-message discriminator when known.
+response UnsafePushListResponse | object | Metadata list returned by `GET /v1/accounts/{a}/unsafe/pushes`.
+response UnsafePushListResponse.evictedCount | integer, required, min 0, format uint64 | Cumulative count of unacknowledged pushes evicted by the 512-entry or 30-day retention limits.
+response UnsafePushListResponse.items | array of object, required | Matching unrecognized push metadata entries (never contains raw bytes).
+response UnsafePushListResponse.items[] | object | Metadata for one unrecognized push (never carries raw payload bytes).
+response UnsafePushListResponse.items[].acknowledgedAt | string, nullable | RFC 3339 timestamp when explicitly acknowledged.
+response UnsafePushListResponse.items[].appMessageType | integer, nullable, min 0, format uint64 | Type-49 app message subtype when applicable.
+response UnsafePushListResponse.items[].classification | string, nullable | Non-sensitive classification label recorded when skipped.
+response UnsafePushListResponse.items[].commandId | integer, nullable, format int64 | Sync command ID when applicable.
+response UnsafePushListResponse.items[].id | string, required | Stable push identifier (`push_<20-digit-seq>` for live inbox items, or `retained_*` when reading pre-switch retained samples).
+response UnsafePushListResponse.items[].messageId | string, nullable | Saved message ID when `source` is `unsupported_message`.
+response UnsafePushListResponse.items[].messageType | integer, nullable, format int64 | AddMsg message type when applicable.
+response UnsafePushListResponse.items[].operationIds | array of integer, items format int64 | Status operation IDs when applicable.
+response UnsafePushListResponse.items[].outcome | string, nullable, values handled|projected|ignored | Outcome recorded when explicitly acknowledged.
+response UnsafePushListResponse.items[].payloadBytes | integer, required, min 0, format uint | Byte length of the raw sealed payload.
+response UnsafePushListResponse.items[].peerKind | string, nullable | Peer category label when known.
+response UnsafePushListResponse.items[].reason | string, nullable | Non-sensitive reason label recorded when skipped.
+response UnsafePushListResponse.items[].receivedAt | string, nullable | RFC 3339 timestamp when the push was recorded (omitted when unavailable on pre-switch retained rows).
+response UnsafePushListResponse.items[].retained | boolean, required | True when this entry is a read-only pre-switch retained sample rather than a live inbox push.
+response UnsafePushListResponse.items[].seq | integer, required, min 0, format uint64 | Monotonic per-account sequence number (`0` for pre-switch retained samples).
+response UnsafePushListResponse.items[].source | string, required, values sync_control|moments_control|favorite_control|unsupported_message|retained_sync_control|retained_favorite_control | Subsystem that captured the push.
+response UnsafePushListResponse.items[].state | string, required, values pending|handled|retained | Delivery state: `pending`, `handled`, or `retained` (read-only pre-switch sample).
+response UnsafePushListResponse.items[].stream | string, required | Logical sync stream or source bucket (`message`, `openim`, `moments`, `favorites`, `saved_message`).
+response UnsafePushListResponse.items[].systemKind | string, nullable | Non-sensitive system-message discriminator when known.
+response UnsafePushListResponse.nextCursor | string, nullable | Decimal sequence cursor for the next page of live inbox items, when more may follow.
+response UnsafePushListResponse.pendingCount | integer, required, min 0, format uint64 | Current count of unacknowledged live inbox pushes.
+response UnsafePushListResponse.retainedTruncated | boolean, required | True when `includeRetained=true` omitted additional pre-switch retained samples because the page limit or scan cap was reached.
+response UnsafePushStreamEvent | object | One `event: push` frame emitted on `GET /v1/accounts/{a}/unsafe/pushes/stream`.
+response UnsafePushStreamEvent.acknowledgedAt | string, nullable | RFC 3339 timestamp when explicitly acknowledged.
+response UnsafePushStreamEvent.appMessageType | integer, nullable, min 0, format uint64 | Type-49 app message subtype when applicable.
+response UnsafePushStreamEvent.classification | string, nullable | Non-sensitive classification label recorded when skipped.
+response UnsafePushStreamEvent.commandId | integer, nullable, format int64 | Sync command ID when applicable.
+response UnsafePushStreamEvent.id | string, required | Stable push identifier (`push_<20-digit-seq>` for live inbox items, or `retained_*` when reading pre-switch retained samples).
+response UnsafePushStreamEvent.messageId | string, nullable | Saved message ID when `source` is `unsupported_message`.
+response UnsafePushStreamEvent.messageType | integer, nullable, format int64 | AddMsg message type when applicable.
+response UnsafePushStreamEvent.operationIds | array of integer, items format int64 | Status operation IDs when applicable.
+response UnsafePushStreamEvent.outcome | string, nullable, values handled|projected|ignored | Outcome recorded when explicitly acknowledged.
+response UnsafePushStreamEvent.payloadBase64 | string, nullable | Standard base64-encoded raw bytes when `payloadBytes <= 512 KiB`; omitted when `payloadOmitted` is true.
+response UnsafePushStreamEvent.payloadBytes | integer, required, min 0, format uint | Byte length of the raw sealed payload.
+response UnsafePushStreamEvent.payloadOmitted | boolean, required | True when the raw payload exceeded 512 KiB and must be fetched via `GET /unsafe/pushes/{id}`.
+response UnsafePushStreamEvent.peerKind | string, nullable | Peer category label when known.
+response UnsafePushStreamEvent.reason | string, nullable | Non-sensitive reason label recorded when skipped.
+response UnsafePushStreamEvent.receivedAt | string, nullable | RFC 3339 timestamp when the push was recorded (omitted when unavailable on pre-switch retained rows).
+response UnsafePushStreamEvent.retained | boolean, required | True when this entry is a read-only pre-switch retained sample rather than a live inbox push.
+response UnsafePushStreamEvent.seq | integer, required, min 0, format uint64 | Monotonic per-account sequence number (`0` for pre-switch retained samples).
+response UnsafePushStreamEvent.source | string, required, values sync_control|moments_control|favorite_control|unsupported_message|retained_sync_control|retained_favorite_control | Subsystem that captured the push.
+response UnsafePushStreamEvent.state | string, required, values pending|handled|retained | Delivery state: `pending`, `handled`, or `retained` (read-only pre-switch sample).
+response UnsafePushStreamEvent.stream | string, required | Logical sync stream or source bucket (`message`, `openim`, `moments`, `favorites`, `saved_message`).
+response UnsafePushStreamEvent.systemKind | string, nullable | Non-sensitive system-message discriminator when known.
 response UnsafeRpcResponse | object | Verified raw reply returned by `POST /v1/accounts/{a}/unsafe/rpc`.
 response UnsafeRpcResponse.cgi | integer, required, min 0, max 65535, format uint16 | Command number echoed from the request.
 response UnsafeRpcResponse.cookieUpdated | boolean, required | True when the verified outer envelope carried a non-empty updated session cookie that was saved.
@@ -3801,6 +3895,10 @@ route GET /v1/accounts/{a}/threads | scope read, query PageQuery, response Nativ
 route GET /v1/accounts/{a}/threads/{id} | scope read, response NativeThread, sdk response NativeThread | Show one chat.
 route GET /v1/accounts/{a}/threads/{thread}/messages | scope read, query PageQuery, response NativeMessagePage, sdk response NativePage<NativeMessage> | List the saved messages of one chat, newest first. A page ending inside a media group may include up to 100 extra items to finish the group.
 route GET /v1/accounts/{a}/transfers | scope read, query NativeTransferQuery, response NativeTransferPage, sdk response NativeTransferPage | List transfers still waiting for their receiver, sent or received, from the saved profile. Each item carries its request message; accept or refuse through that message.
+route GET /v1/accounts/{a}/unsafe/messages/{id}/raw | opt-in, unsafe, scope unsafe-read (refuses owner and admin), response UnsafeMessageRawResponse | UNSUPPORTED: Read raw stored XML/content and source metadata for one saved non-call message. Refuses recalled messages, type-50 call records, and VoIP signaling XML.
+route GET /v1/accounts/{a}/unsafe/pushes | opt-in, unsafe, scope unsafe-read (refuses owner and admin), query UnsafePushListQuery, response UnsafePushListResponse | UNSUPPORTED: List metadata (never raw bytes) for unrecognized non-call pushes in the account's sidecar inbox. Pre-switch skipped controls are excluded unless includeRetained=true.
+route GET /v1/accounts/{a}/unsafe/pushes/stream | opt-in, unsafe, scope unsafe-read (refuses owner and admin), response sse UnsafePushStreamEvent | UNSUPPORTED: One-way SSE stream of unrecognized non-call pushes captured while allowUnsafeProtocol = true (kept sealed in the sidecar, never written to the official profile). Emits event: hello followed by at-least-once event: push frames for all unacknowledged pushes (inline up to 512 KiB; larger items set payloadOmitted=true). Reading or disconnecting never acknowledges a push. Handlers only see pushes this build does not handle and never override built-in processing; future releases that learn a push take over automatically.
+route GET /v1/accounts/{a}/unsafe/pushes/{id} | opt-in, unsafe, scope unsafe-read (refuses owner and admin), response UnsafePushDetailResponse | UNSUPPORTED: Decrypt and return the raw bytes of one unrecognized non-call push from the sidecar (returns 410 unsafe_push_expired if evicted by retention). Reading does not acknowledge the push.
 route GET /v1/status | scope read, response NativeStatus, sdk response NativeStatus | Show the daemon identity, version, data directory and state.
 route GET /v1/tokens | scope owner token, response NativeAccessTokenList, sdk response NativeAccessTokenList | List the API tokens that have been issued, without their secret values.
 route PATCH /v1/accounts/{a} | scope admin, request UpdateAccountRequest, response untyped | Change an account alias or whether it connects automatically when the daemon starts.
@@ -3881,6 +3979,7 @@ route POST /v1/accounts/{a}/sticker-preparations | scope send, idempotency key r
 route POST /v1/accounts/{a}/sticker-syncs | scope send, idempotency key required, request StickerSyncRequest, response MediaJob, status 202, sdk request StickerSyncRequest, sdk response MediaJob | Request Saved, account-added packs, or both; GET views do not initiate reconciliation.
 route POST /v1/accounts/{a}/sync | scope login, response untyped, sdk response NativeOperation | Start a sync with WeChat. Poll the returned operation.
 route POST /v1/accounts/{a}/threads/{thread}/read-state | scope read-state, request NativeReadRequest, response untyped | Mark a chat as read when its read-state version still matches the one in the body.
+route POST /v1/accounts/{a}/unsafe/pushes/{id}/ack | opt-in, unsafe, scope unsafe-read (refuses owner and admin), request UnsafePushAckRequest, response UnsafePushAckResponse | UNSUPPORTED: Explicitly and idempotently mark one unrecognized live push handled so it stops replaying on reconnect and returns to normal per-form retention bounds.
 route POST /v1/accounts/{a}/unsafe/rpc | opt-in, unsafe, scope unsafe-rpc (refuses owner and admin), idempotency key required, request UnsafeRpcRequest, response UnsafeRpcResponse | UNSUPPORTED: Send raw bytes on the signed-in short-link session with no blocklist and return the raw reply. Disabled by default (set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG), refuses the owner token and admin, requires scope unsafe-rpc and Idempotency-Key. Messages, posts, setting changes and financial requests take effect immediately; sign-in, renewal or sign-out requests can break the live daemon session. Never retried automatically; request and reply bytes are never logged or stored.
 route POST /v1/accounts/{a}/uploads | scope send, request multipart, response untyped, status 201, sdk response OwnedMediaSource | Stage the bytes of one file as a media source that a later send can use.
 route POST /v1/daemon/shutdown | scope owner token, request untyped, response untyped | Stop the daemon. The body repeats the process ID, server ID and ownership generation from the status route, so a stale caller cannot stop a newer daemon.

@@ -1204,14 +1204,10 @@ impl Engine {
                 notify(&tx, &account, 1)?;
                 tx.commit()?;
             }
-            Control::RawRpcRule {
-                account,
-                cgi,
-                path,
-                behavior,
-            } => {
-                seed(&mut db, &account)?;
-                raw_rpc::set_rule(&db, &account, cgi, &path, &behavior)?;
+            control @ (Control::RawRpcRule { .. }
+            | Control::RawSyncCommand { .. }
+            | Control::RawInboundMessage { .. }) => {
+                raw_rpc::handle_control(&mut db, control)?;
             }
         }
         Ok(json!({"ok":true,"clock":clock(&db)?}))
@@ -1320,7 +1316,7 @@ fn validate_destination(db: &Connection, account: &str, peer: &str) -> Result<()
     );
     Ok(())
 }
-fn clock(db: &Connection) -> Result<u32> {
+pub(super) fn clock(db: &Connection) -> Result<u32> {
     Ok(db.query_row("SELECT value FROM meta WHERE key='clock'", [], |r| r.get(0))?)
 }
 fn head(db: &Connection, account: &str) -> Result<u64> {
@@ -1330,7 +1326,7 @@ fn head(db: &Connection, account: &str) -> Result<u64> {
         |r| r.get(0),
     )?)
 }
-fn notify(db: &Connection, account: &str, count: u32) -> Result<()> {
+pub(super) fn notify(db: &Connection, account: &str, count: u32) -> Result<()> {
     ensure!(
         db.execute(
             "UPDATE accounts SET notification=notification+?2 WHERE id=?1",
@@ -1349,7 +1345,7 @@ fn take_metadata_fault(db: &Connection, account: &str, kind: MetadataKind) -> Re
     ensure!(taken == 0, "simulated_metadata_unavailable");
     Ok(())
 }
-fn append(db: &Connection, account: &str, command: &SyncCommand) -> Result<()> {
+pub(super) fn append(db: &Connection, account: &str, command: &SyncCommand) -> Result<()> {
     let next = head(db, account)? + 1;
     db.execute(
         "INSERT INTO changes VALUES(?1,?2,?3)",
@@ -1357,7 +1353,7 @@ fn append(db: &Connection, account: &str, command: &SyncCommand) -> Result<()> {
     )?;
     Ok(())
 }
-fn store_message(
+pub(super) fn store_message(
     db: &Connection,
     account: &str,
     kind: u32,
@@ -1382,7 +1378,7 @@ fn store_message(
     )?;
     Ok((sid, command))
 }
-fn seed(db: &mut Connection, account: &str) -> Result<()> {
+pub(super) fn seed(db: &mut Connection, account: &str) -> Result<()> {
     validate_account(account)?;
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1)",

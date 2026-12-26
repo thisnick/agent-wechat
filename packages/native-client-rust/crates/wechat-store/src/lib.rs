@@ -43,8 +43,10 @@ mod retention;
 pub mod runtime_keys;
 mod storage_usage;
 mod tokens;
+mod unsafe_pushes;
 pub use runtime_keys::{audit_runtime, RuntimeAudit, MAX_RUNTIME_KEY};
 pub use tokens::*;
+pub use unsafe_pushes::*;
 mod queries;
 pub mod query_plan_guard;
 pub(crate) use queries as prefix_sql;
@@ -112,7 +114,10 @@ use std::{
     fs::{self, File},
     panic::Location,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 pub struct Lease(Vec<File>);
@@ -292,6 +297,7 @@ pub struct Store {
     _lease: Arc<Lease>,
     snapshot: Option<(String, Mutex<Option<HeldControl>>)>,
     counters: Arc<store_counts::Counters>,
+    allow_unsafe_protocol: Arc<AtomicBool>,
 }
 
 impl Drop for Store {
@@ -463,7 +469,19 @@ impl Store {
             _lease: Arc::new(lease),
             snapshot: None,
             counters,
+            allow_unsafe_protocol: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// Record whether `allowUnsafeProtocol` is enabled on this daemon so
+    /// retention applies the owner-decided unsafe-push bounds (2026-12-25).
+    pub fn set_allow_unsafe_protocol(&self, allow: bool) {
+        self.allow_unsafe_protocol.store(allow, Ordering::Release);
+    }
+
+    /// Whether `allowUnsafeProtocol` is currently enabled on this store.
+    pub fn allows_unsafe_protocol(&self) -> bool {
+        self.allow_unsafe_protocol.load(Ordering::Acquire)
     }
     fn prepare_registry(db: &mut Connection, initialize: bool) -> Result<String> {
         db.pragma_update(None, "foreign_keys", true)?;

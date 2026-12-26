@@ -219,6 +219,9 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
         "unsafe_rpc_scope_required" => vec![
             "Create a dedicated token with `wx tokens create <NAME> --accounts <ACCOUNT> --scopes unsafe-rpc` and pass it with --token-file or AGENT_WECHAT_TOKEN.".into(),
         ],
+        "unsafe_read_scope_required" => vec![
+            "Create a dedicated token with `wx tokens create <NAME> --accounts <ACCOUNT> --scopes unsafe-read` and pass it with --token-file or AGENT_WECHAT_TOKEN.".into(),
+        ],
         _ => Vec::new(),
     };
     Error {

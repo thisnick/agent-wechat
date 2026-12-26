@@ -192,10 +192,14 @@ pub fn preview_account_trim_offline(
     storage_key: &Path,
     account: &str,
     now: i64,
+    allow_unsafe_protocol: bool,
 ) -> Result<Option<AccountTrimReport>> {
     let Some(preview) = PreviewAccountStore::open(control_path, account)? else {
         return Ok(None);
     };
+    preview
+        .store()
+        .set_allow_unsafe_protocol(allow_unsafe_protocol);
     let (vault, vault_warning) = open_offline_vault(storage_key);
     let before = preview.store().all_storage_usage(account)?;
     let (steps, _) = trim_account_steps(preview.store(), vault.as_ref(), account, now, false)?;

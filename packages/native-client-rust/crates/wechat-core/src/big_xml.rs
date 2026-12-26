@@ -535,6 +535,7 @@ impl Core {
                 return Ok(false);
             }
         };
+        let expanded_body = content.clone();
         let expected_local_type = (((u64::from(subtype)) << 32) | 49).to_string();
         let applied = self.apply_big_xml_update(
             account,
@@ -555,6 +556,22 @@ impl Core {
             }
             if applied.is_some() && job.origin != "profile_import" {
                 let _ = self.queue_received_media(account, &job.message_id);
+                if !job.outgoing {
+                    if let (Ok(source), Ok(Some(own))) = (
+                        crate::profile::source_message_id(&job.message_id),
+                        self.profile_username(account),
+                    ) {
+                        let _ = self.maybe_enqueue_unsafe_unsupported_saved_message(
+                            account,
+                            &job.message_id,
+                            &source,
+                            false,
+                            crate::app_subtypes::MESSAGE_TYPE as i32,
+                            expanded_body.as_bytes(),
+                            &own,
+                        );
+                    }
+                }
             }
         }
         self.store.clear_runtime(account, key)?;
@@ -1420,5 +1437,48 @@ mod tests {
             msg["body"],
             "[Chat History] Large Stub\nPreview\n[Chat History unavailable]"
         );
+    }
+
+    #[test]
+    fn expanded_unparsed_big_xml_card_enqueues_unsafe_push() {
+        use base64::Engine as _;
+
+        let full_xml = "<?xml version=\"1.0\"?>\n\
+            <appmsg appid=\"\" sdkver=\"0\"><title></title><type>9999</type><custom>BIG_CARD</custom></appmsg>";
+        let stub_xml = format!(
+            "wxid_alice:\n<msg><appmsg><title></title><type>40</type>\
+             <xmlfulllen>{}</xmlfulllen><realinnertype>9999</realinnertype></appmsg></msg>",
+            full_xml.len()
+        );
+        let upstream = Arc::new(ChunkedUpstream::new(full_xml.as_bytes(), 64));
+        let (_dir, core) = test_core(upstream);
+        core.configure_allow_unsafe_protocol(true);
+
+        let cmd = add_msg_command(ROOM, &stub_xml, 7250, 1700000400);
+        core.apply_sync_command("one", &cmd, "r-bigxml-unsafe", "live")
+            .unwrap();
+        // Not queued while still an unexpanded 49/40 stub.
+        assert!(core
+            .list_unsafe_pushes("one", &crate::UnsafePushListQuery::default())
+            .unwrap()
+            .items
+            .is_empty());
+
+        // Once expanded to unparsed subtype 9999, it enters the unsafe push inbox.
+        assert_eq!(core.refresh_big_xml("one", true).unwrap(), 1);
+        let list = core
+            .list_unsafe_pushes("one", &crate::UnsafePushListQuery::default())
+            .unwrap();
+        assert_eq!(list.items.len(), 1);
+        assert_eq!(
+            list.items[0].source,
+            crate::UnsafePushSource::UnsupportedMessage
+        );
+        assert_eq!(list.items[0].app_message_type, Some(9999));
+        let detail = core.get_unsafe_push("one", &list.items[0].id).unwrap();
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&detail.payload_base64)
+            .unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("BIG_CARD"));
     }
 }

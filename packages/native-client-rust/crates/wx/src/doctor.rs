@@ -31,7 +31,7 @@ use wechat_store::{DatabaseInspection, WalInspection};
 mod storage;
 #[path = "doctor_trim.rs"]
 mod trim;
-pub(crate) use trim::AccountTrimEntry;
+pub(crate) use trim::{default_folder_config, fallback_config_if_present, AccountTrimEntry};
 
 const TROUBLESHOOTING_DAEMON_URL: &str =
     "https://thisnick.github.io/agent-wechat/reference/troubleshooting/#starting-the-daemon";
@@ -255,7 +255,6 @@ pub(crate) async fn run_cli(
 }
 
 /// Core diagnostic routine, separated from printing so unit tests can inspect structured reports.
-#[expect(clippy::too_many_lines)]
 pub(crate) async fn diagnose(
     overrides: &Overrides,
     env: &Environment,
@@ -367,23 +366,12 @@ pub(crate) async fn diagnose(
             continue;
         }
         let (other_checks, other_bug_report, other_trims) = if options.all {
-            let other_cfg = ServerConfig::fallback(
-                item.server_config
-                    .clone()
-                    .unwrap_or_else(|| item_dir.join("server.toml")),
-                item.server_config.as_ref().is_some_and(|p| p.exists()),
-                item_dir.clone(),
-                item.token_file
-                    .clone()
-                    .unwrap_or_else(|| item_dir.join("api-token")),
-                false,
-                item.listen
-                    .unwrap_or_else(|| "127.0.0.1:6174".parse().unwrap()),
-            );
+            let (other_cfg, other_cfg_error) =
+                trim::resolve_other_folder_config(item, &item_dir, env, cwd);
             let (_, cs, br, trims) = inspect_folder(
                 &other_cfg,
                 DataDirSource::Default,
-                None,
+                other_cfg_error.as_deref(),
                 &running_procs,
                 &other_uid_procs,
                 desktop_dir.as_deref(),
@@ -786,7 +774,7 @@ async fn inspect_folder(
         data_dir_exists,
         config_ok,
         data_dir_ok,
-        config.storage_key_file.as_deref(),
+        config,
         daemon_running,
         daemon_pid,
         daemon_owner,

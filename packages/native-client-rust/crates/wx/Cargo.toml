@@ -24,7 +24,7 @@ wechat-platform = { path = "../wechat-platform" }
 anyhow.workspace = true
 clap = { workspace = true, features = ["string"] }
 clap_complete = "4"
-tokio = { workspace = true, features = ["io-std", "io-util"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "process"] }
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true

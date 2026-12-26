@@ -23,6 +23,7 @@
 //! | Post-projection batch and contact phase markers in `runtime` (`apply-origin:`, `contact-*`, `partial-thread-*`, `thread-unread-attempt:`, `friend-*`, `openim-flag-change:`) | 1 day, and while their owning batch, metadata receipt or mutation is unfinished | - | after 1 day |
 //! | Sync command receipts, group refresh markers, media job events and once-only event receipts in `runtime` (see [`aged_runtime`]) | 7 days, and while their owning batch, metadata receipt, group or contact change is unfinished | - | after 7 days |
 //! | Skipped controls (`skipped-control:` + paired `sync-control:`, and `favorite-skipped:`) | up to [`SKIPPED_CONTROL_PER_FORM`] (32) newest per form, [`SKIPPED_CONTROL_TOTAL`] (512) total, and 30 days (owner decision 2026-12-10) | - | excess immediately, rest after 30 days |
+//! | Opt-in unsafe pushes (`unsafe-push-meta:`, `unsafe-push-pending:`, `unsafe-push-raw:`, `unsafe-push-dedup:`) | kept solely in the sidecar (never in the official profile); while `allowUnsafeProtocol = true`, unacknowledged pushes keep up to [`SKIPPED_CONTROL_TOTAL`] (512) newest for 30 days without the 32-per-form cap; once acknowledged or when off, [`SKIPPED_CONTROL_PER_FORM`] (32) per form, [`SKIPPED_CONTROL_TOTAL`] (512) total, and 30 days apply (owner decision 2026-12-25) | - | excess immediately, rest after 30 days (evicting an unacknowledged push increments `unsafe-push-evicted`) |
 //! | Temporary note conflict-copy dedup notes (`favorite-note-conflict:` in `runtime`, at most 64 per account; holds only operational IDs and timestamps, never note text) | 1 hour after the copy is confirmed with a server ID, or up to 24 hours from creation while pending | - | immediately if the copy row disappears or is permanently refused, on expiry sweep (start-up, note edit start, Favorites sync end), or by retention once expired / at 24 hours |
 //! | Raw replies, applied control bytes, login idempotency keys, superseded login journals and call diagnostics in `runtime` | 7 days (applied controls stay while paired with a retained skipped-control or referenced by recall evidence; login keys stay while their login is active) | - | after 7 days |
 //! | Metadata receipts and hydration checkpoints in `runtime` | while their request is pending | - | once it finishes |
@@ -552,18 +553,16 @@ pub(super) fn age_runtime(
             }
         };
         if remove {
-            removed += tx.execute("DELETE FROM runtime WHERE rowid=?1", [rowid])?;
-            if let Some(receipt) = key.strip_prefix("skipped-control:") {
-                let unfinished = owners
-                    .unfinished_batches
-                    .iter()
-                    .any(|id| receipt.contains(id.as_str()));
-                if !unfinished && !owners.is_recall_control(tx, receipt)? {
-                    removed += tx.execute(
-                        "DELETE FROM runtime WHERE key=?1",
-                        [format!("sync-control:{receipt}")],
-                    )?;
-                }
+            let deleted = tx.execute("DELETE FROM runtime WHERE rowid=?1", [rowid])?;
+            removed += deleted;
+            if deleted > 0 {
+                removed += crate::unsafe_pushes::cascade_expired_runtime(tx, &key, |receipt| {
+                    let unfinished = owners
+                        .unfinished_batches
+                        .iter()
+                        .any(|id| receipt.contains(id.as_str()));
+                    Ok(unfinished || owners.is_recall_control(tx, receipt)?)
+                })?;
             }
         }
     }

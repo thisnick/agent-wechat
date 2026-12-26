@@ -55,11 +55,14 @@ mod message_reminders;
 pub(crate) mod message_results;
 #[path = "text_status.rs"]
 mod text_status;
+#[path = "unsafe_pushes.rs"]
+mod unsafe_pushes;
 #[path = "unsafe_rpc.rs"]
 mod unsafe_rpc;
 pub use message_results::{
     MessageResultProvider, MessageSecurityCheck, MessageTranscript, TranscriptStatus,
 };
+pub use unsafe_pushes::UnsafePushListenerGuard;
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]
@@ -263,6 +266,7 @@ pub struct CoreShared {
     session_renewal: session_auth::SessionRenewal,
     pub(crate) computer_name: Mutex<String>,
     pub(crate) allow_unsafe_protocol: AtomicBool,
+    pub(crate) unsafe_push_hub: unsafe_pushes::UnsafePushHub,
     pub(crate) official_profiles: AsyncMutex<()>,
     pub stopping: AtomicBool,
     pub(crate) read_pools: Mutex<BTreeMap<String, Arc<crate::read_view::ReadPool>>>,
@@ -529,6 +533,7 @@ impl Core {
                 session_renewal: session_auth::SessionRenewal::new(),
                 computer_name: Mutex::new(Self::DEFAULT_COMPUTER_NAME.into()),
                 allow_unsafe_protocol: AtomicBool::new(false),
+                unsafe_push_hub: unsafe_pushes::UnsafePushHub::default(),
                 call_epochs: Mutex::new(BTreeMap::new()),
                 upstream,
                 leases: Mutex::new(leases),

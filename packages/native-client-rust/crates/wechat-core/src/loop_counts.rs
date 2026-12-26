@@ -27,6 +27,8 @@ pub enum LoopKind {
     ReceivedMedia,
     /// An `/events/stream` consumer: one pass reads the new events.
     EventStream,
+    /// An `/unsafe/pushes/stream` consumer: one pass serves pending or live pushes.
+    UnsafePushStream,
 }
 
 impl LoopKind {
@@ -38,6 +40,7 @@ impl LoopKind {
             Self::PushHeartbeat => "pushHeartbeat",
             Self::ReceivedMedia => "receivedMedia",
             Self::EventStream => "eventStream",
+            Self::UnsafePushStream => "unsafePushStream",
         }
     }
 }

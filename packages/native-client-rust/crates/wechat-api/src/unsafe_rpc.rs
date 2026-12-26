@@ -22,7 +22,7 @@ pub(super) fn routes() -> Router<App> {
         .layer(middleware::from_fn(no_store_response))
 }
 
-async fn no_store_response(request: Request, next: Next) -> Response {
+pub(super) async fn no_store_response(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response.headers_mut().insert(
         header::CACHE_CONTROL,
