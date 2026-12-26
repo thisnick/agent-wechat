@@ -1,7 +1,7 @@
 ---
 title: 消息类型
 description: 文本、媒体、引用回复、合并转发、链接分享卡片及撤回消息的处理方式。
-sourceHash: "7c2e8eb0053d"
+sourceHash: "aeb59ff2db65"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -52,6 +52,10 @@ API 客户端会在消息上获得这些类型的类型化 `summary` 字段，�
 ## 群通知 \{#group-notices}
 
 有人修改群名称、被邀请或加入群聊时，微信会发送一条带占位符的模板通知，以及用于填充占位符的名称。守护进程会像官方 Linux 应用一样，将支持的通知保存在聊天中，并把完整的句子作为消息文字返回。不支持的模板类型会在微信提供时回退为桌面版的纯文字说明，否则将被跳过。群通知不计入未读。
+
+## 安全检查 \{#safety-checks}
+
+微信可能会在送达消息后对其进行安全检查，例如要求应用将分享的链接折叠显示（`foldReduce: 1`），并以后续控制消息的形式发送检查结果。守护进程会像官方 Linux 应用一样，把结果保存在账号 Profile 中对应的消息上，在消息的 `security` 字段中返回，并且在报告的字段发生变化时触发 `change` 为 `security_checked` 的 `message.updated` 事件。微信包含的其他字段（`blockRange`、`riskFileFlag`、`riskWarningUrl`）会按收到的原样传递；`riskFileFlag` 和 `riskWarningUrl` 在真实账号上只见过零值或空值。与官方应用一样，先于其消息到达的检查会暂存在内存中，直到消息保存后才处理；如果守护进程在此期间重启，这些检查会丢失。撤回消息会删除其已保存的安全检查。守护进程只报告检查结果，不会隐藏或阻止该消息。
 
 ## 通话记录 \{#call-records}
 
