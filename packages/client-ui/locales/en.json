@@ -901,6 +901,7 @@
     "changeHasStartedCanNo": "This change has started and can no longer be cancelled.",
     "chooseDistinctContactsGroupCreation": "Choose distinct contacts; group creation needs at least two.",
     "chooseMentionedMembersAgain": "Choose the mentioned members again.",
+    "clawBotSendUnsupported": "A ClawBot chat takes only text, images, videos, files up to 25 MB and voice notes, without quotes.",
     "contentMessageCannotQuoted": "The content of that message cannot be quoted.",
     "invalidQuotePartialText": "Choose a shorter non-empty excerpt from the message to quote.",
     "quotePartialTextAmbiguous": "That excerpt appears more than once in the message. Select it again.",

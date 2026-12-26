@@ -80,12 +80,6 @@ A sticker, photo, voice note or video sent as a reply carries only the original 
 
 Recalled content is still hidden in quotes when the original is recalled locally.
 
-## ClawBot chats
-
-A WeChat ClawBot chat (its ID ends in `@weclaw`) is read and answered like a one-to-one chat. You can send it plain text, images, videos, files up to 25 MB and voice notes. You can also forward texts, images, videos and files to it one by one. Quotes, mentions, stickers, cards, locations and combined forwards are refused before anything is sent. Pinning, muting and marking the chat unread work as in other one-to-one chats, and so do desktop notifications, whose reply is sent without a quote. An OpenClaw agent never answers a ClawBot, because the two would keep replying to each other.
-
-Earlier messages appear only as far back as WeChat still offers them to a new computer.
-
 ## Stickers and forwarded chats
 
 Ordinary and shared stickers use the same download and image check. Animated originals keep their animation. A forwarded chat becomes plain text, with each sender and message in order, and messages also carry it as `chatHistory`: one item per forwarded message, nested for a chat history forwarded inside another. Each item has an ID made of its position at each level, such as `3_0` for the first message of the history nested as item 3, and `wx messages get` prints the items as a tree with those IDs. Images, videos and files inside a forwarded chat appear as labeled items, such as `[Image]` or `[File] report.pdf`, and download on request by item ID. See [Inside a forwarded chat history](/use/media/#inside-a-forwarded-chat-history).

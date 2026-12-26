@@ -70,6 +70,7 @@ Only messages that pass the checks count toward the 100. Group messages without 
 - **Find IDs** with `wx contacts find NAME` for people and `wx chats find NAME` for groups. Group IDs end in `@chatroom`. Your own ID is the `senderId` on messages you sent.
 - **A mention means a real WeChat @mention** of your account or of everyone in the group. Typing "@yourname" as plain text doesn't count. See [sending and receiving mentions](/use/groups/#mention-group-members).
 - **Group context** size is set by `messages.groupChat.historyLimit` (default 50, maximum 200, 0 turns it off). It includes only messages from people the agent may answer, and never your own.
+- **ClawBot chats** (`@weclaw`) are never answered, because the two would keep replying to each other.
 - **Recalled messages** are removed from the context, even if the agent never answered them.
 - **Media is checked after the sender.** Attachments from ignored messages are never downloaded or transcribed. See [Voice notes and media](/openclaw/media/).
 </Aside>

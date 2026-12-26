@@ -231,20 +231,6 @@ pub fn response(raw: &[u8]) -> Result<MediaSendResult> {
     })
 }
 
-impl From<MediaSendResult> for crate::TextSendResult {
-    fn from(sent: MediaSendResult) -> Self {
-        let accepted = sent.status == SendStatus::ServerAccepted;
-        Self {
-            accepted,
-            outer_code: sent.service_code,
-            item_code: None,
-            server_message_id: sent.server_message_id,
-            returned_destination_matches: accepted,
-            returned_client_id_matches: accepted,
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "byp_send_tests.rs"]
 pub(crate) mod tests;

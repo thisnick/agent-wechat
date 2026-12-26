@@ -136,7 +136,7 @@ pub(crate) fn app_message_with_context(
     }
     let title_limit = match subtype {
         // The title is the whole text, which has no limit of its own in a text message either.
-        1 => content.len(),
+        crate::app_subtypes::TEXT => content.len(),
         // A Group Note's title holds its whole list, so it may be much longer than other titles.
         crate::group_notes::SUBTYPE => crate::group_notes::MAX_TITLE_BYTES,
         _ => 16384,

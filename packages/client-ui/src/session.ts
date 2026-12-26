@@ -1284,11 +1284,6 @@ export class HubSession {
       threadId = this.value.selected,
       generation = this.generation;
     if (!account || !threadId || !text.trim()) return false;
-    // The daemon takes no longer text in any chat.
-    if (new TextEncoder().encode(text).length > 65536) {
-      this.publish({ error: t("mentionEditor.messageTooLong") });
-      return false;
-    }
     let mentions: TextMentions | undefined;
     try {
       mentions = mentionOptions(text, tokens);

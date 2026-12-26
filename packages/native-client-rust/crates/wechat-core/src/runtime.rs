@@ -58,8 +58,10 @@ mod text_status;
 pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
 #[path = "clawbot_contacts.rs"]
 mod clawbot_contacts;
+#[path = "clawbot_send.rs"]
+pub(crate) mod clawbot_send;
 #[path = "clawbot_sync.rs"]
-pub(crate) mod clawbot_sync;
+mod clawbot_sync;
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]
@@ -1684,7 +1686,7 @@ impl Core {
         {
             bail!("invalid send request");
         }
-        clawbot_sync::ensure_supported(
+        clawbot_send::ensure_supported(
             destination,
             share.is_none() && !sealed_target && quote.is_none() && mentions.is_none(),
         )?;
@@ -2437,6 +2439,8 @@ impl Core {
                 continue;
             }
             self.store.clear_runtime(&account.id, "history-caught-up")?;
+            self.store
+                .clear_runtime(&account.id, clawbot_sync::CAUGHT_UP)?;
             self.start_push_worker(&account.id)?;
             self.start_received_media_worker(&account.id);
             self.spawn_account_worker(account.id);

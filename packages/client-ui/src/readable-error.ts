@@ -38,6 +38,7 @@ export function readableError(error: unknown): string {
           invalid_contact_card_request: t("session.contactCardInvalid"),
           invalid_forward_request: t("session.forwardInvalid"),
           forward_source_thread_mismatch: t("session.forwardSourceMismatch"),
+          clawbot_send_unsupported: t("session.clawBotSendUnsupported"),
           unsupported_forward_message_type: t("session.forwardUnsupportedType"),
           unsupported_combine_message_type: t("session.forwardCombineUnsupported"),
           forward_disabled: t("session.forwardDisabled"),

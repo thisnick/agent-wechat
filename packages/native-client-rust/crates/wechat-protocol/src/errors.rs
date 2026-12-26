@@ -91,6 +91,9 @@ pub enum Service {
     TextStatus,
     /// Official Accounts service (`bizattrsync`, `clickcommand`, `subscribemsg`).
     Biz,
+    /// WeChat ClawBot chats: message sync and contact records (`bypsync`,
+    /// `bypgetcontact`).
+    ClawBot,
 }
 
 impl Service {
@@ -139,6 +142,7 @@ impl Service {
             Self::MiniProgramPackage => "Mini Program package",
             Self::TextStatus => "TextStatus service",
             Self::Biz => "Official account service",
+            Self::ClawBot => "ClawBot service",
         }
     }
 }
@@ -215,6 +219,7 @@ impl ServiceRejected {
                     | Service::MiniProgram
                     | Service::TextStatus
                     | Service::Biz
+                    | Service::ClawBot
             )
     }
 }

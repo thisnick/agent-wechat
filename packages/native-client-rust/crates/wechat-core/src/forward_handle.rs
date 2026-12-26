@@ -39,9 +39,6 @@ impl ForwardAccount {
         allow_media: bool,
     ) -> Result<Operation> {
         self.core
-            .ensure_clawbot_forward(&self.account, &request)
-            .await?;
-        self.core
             .forward_messages_with_scope(&self.account, key, request, allow_media)
             .await
     }

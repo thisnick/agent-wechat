@@ -2,7 +2,22 @@
 use super::*;
 use crate::upstream::media::{MediaBody, MediaSubmission};
 use wechat_protocol::byp_send::ClawBotMessage;
-use wechat_protocol::media_send::MediaSendResult;
+use wechat_protocol::media_send::{MediaSendResult, SendStatus};
+use wechat_protocol::TextSendResult;
+
+/// The reply repeats neither the chat nor the client ID. The exchange itself
+/// ties it to its request, so an accepted one matches.
+pub(super) fn text_result(sent: MediaSendResult) -> TextSendResult {
+    let accepted = sent.status == SendStatus::ServerAccepted;
+    TextSendResult {
+        accepted,
+        outer_code: sent.service_code,
+        item_code: None,
+        server_message_id: sent.server_message_id,
+        returned_destination_matches: accepted,
+        returned_client_id_matches: accepted,
+    }
+}
 
 impl BoundUpstream {
     pub(super) fn send_clawbot(
@@ -26,7 +41,7 @@ impl BoundUpstream {
         input: MediaSubmission<'_>,
     ) -> Result<MediaSendResult> {
         anyhow::ensure!(
-            input.quote.is_none(),
+            input.quote.is_none() && input.group.is_none(),
             wechat_error::codes::CLAWBOT_SEND_UNSUPPORTED
         );
         let message = match input.body {

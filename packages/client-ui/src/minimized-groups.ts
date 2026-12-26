@@ -1,18 +1,18 @@
-import type { NativeThread } from "@agent-wechat/shared";
+import { isClawBotChat, type NativeThread } from "@agent-wechat/shared";
 import { threadBadgeCount } from "./thread-preview.ts";
 
 export type ThreadFoldSupport = "supported" | "wecom_group" | "unsupported_chat" | "capability_missing";
 
 /**
  * Classifies whether a chat supports folding into Minimized Groups and why not when unsupported.
- * Excludes File Transfer, WeCom groups (`@im.chatroom`), and system/customer-service/business chats.
+ * Excludes File Transfer, ClawBot chats, WeCom groups (`@im.chatroom`), and system/customer-service/business chats.
  */
 export function threadFoldSupport(
   threadId: string,
   thread: Pick<NativeThread, "classification"> | undefined,
   capabilities: Record<string, unknown>,
 ): ThreadFoldSupport {
-  if (!threadId || threadId === "filehelper") return "unsupported_chat";
+  if (!threadId || threadId === "filehelper" || isClawBotChat(threadId)) return "unsupported_chat";
   if (threadId.endsWith("@im.chatroom")) return "wecom_group";
   const category = thread?.classification?.category;
   if (category === "system" || category === "openim_customer_service" || category === "business") return "unsupported_chat";
@@ -22,7 +22,7 @@ export function threadFoldSupport(
 
 /**
  * Whether a chat supports folding into Minimized Groups.
- * Excludes File Transfer, WeCom groups (`@im.chatroom`), and system/customer-service/business chats.
+ * Excludes File Transfer, ClawBot chats, WeCom groups (`@im.chatroom`), and system/customer-service/business chats.
  */
 export function isThreadFoldSupported(
   threadId: string,

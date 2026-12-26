@@ -99,6 +99,37 @@ fn client_id(core: &Core, job: &MediaJobRecord) -> String {
     plan.client_id
 }
 
+/// A ClawBot chat takes neither sets nor quotes. A batch holds both itself, not
+/// its items, so it is refused whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_set_or_a_quoting_batch_to_a_clawbot_chat_sends_nothing() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    let quote = crate::QuoteSendReference {
+        message_id: None,
+        server_id: Some("11".into()),
+        partial: None,
+    };
+    for (key, as_set, quote) in [("set", true, None), ("quote", false, Some(quote))] {
+        let items = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+        let request = MediaBatchSendRequest {
+            thread_id: "bot@weclaw".into(),
+            quote,
+            ..batch(items, as_set)
+        };
+        let error = core.send_media_batch("one", key, request).await;
+        let error = error.err().unwrap();
+        assert!(
+            codes::CLAWBOT_SEND_UNSUPPORTED.is(&error),
+            "{key}: {error:#}"
+        );
+        assert!(core
+            .store
+            .media_job_by_key("one", &format!("send:{key}"))
+            .is_err());
+    }
+    assert_eq!(submissions(&cdn), 0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_set_sends_each_item_in_order_with_one_group() {
     let (_dir, core, cdn, _) = connected(None, png(2));

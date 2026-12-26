@@ -108,7 +108,7 @@ export function ChatComposer({
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
-  // The ClawBot send service takes text and media, not stickers or contact cards.
+  // The ClawBot send service takes text and media, not stickers, contact cards or sets.
   const clawBot = isClawBotChat(state.selected);
   const replyQuote = reply ? buildQuoteSendReference(reply) : undefined;
   const replyPlan = planComposerReply({
@@ -165,9 +165,13 @@ export function ChatComposer({
               focusMessage();
             }}
             quality={(original) => connection.attachmentDrafts.quality(state.account!, state.selected!, original ? "original" : "normal")}
-            asSet={(value) => {
-              if (state.account && state.selected) connection.attachmentDrafts.asSet(state.account, state.selected, value);
-            }}
+            asSet={
+              clawBot
+                ? undefined
+                : (value) => {
+                    if (state.account && state.selected) connection.attachmentDrafts.asSet(state.account, state.selected, value);
+                  }
+            }
           />
           {attachmentSendError?.target === draftKey && (
             <p className="attachment-error" role="alert">

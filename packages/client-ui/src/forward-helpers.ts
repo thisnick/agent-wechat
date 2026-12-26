@@ -1,4 +1,13 @@
-import { NativeApiError, type MessageForwardMode, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
+import {
+  isClawBotChat,
+  NativeApiError,
+  WECHAT_APP_SUBTYPE,
+  WECHAT_MESSAGE_TYPE,
+  type MessageForwardMode,
+  type NativeMessage,
+  type NativeOperation,
+  type NativeWeChatClient,
+} from "@agent-wechat/shared";
 import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
 import { t } from "./i18n.ts";
 import { messageSummary } from "./thread-preview.ts";
@@ -33,6 +42,18 @@ export function canCombineMessage(message: Pick<NativeMessage, "type" | "appMess
   // Contact cards (42 personal/OA, 67 customer support) can be forwarded one-by-one, never combined.
   if (message.type === 42 || message.type === 67) return false;
   return true;
+}
+
+/** Whether a ClawBot chat takes what forwarding this message on its own sends: text, an image, a video or a file. */
+function clawBotTakes(message: Pick<NativeMessage, "type" | "appMessageType">): boolean {
+  if (message.type === WECHAT_MESSAGE_TYPE.APP)
+    return message.appMessageType === WECHAT_APP_SUBTYPE.FILE || message.appMessageType === WECHAT_APP_SUBTYPE.QUOTE_REPLY;
+  return message.type === WECHAT_MESSAGE_TYPE.TEXT || message.type === WECHAT_MESSAGE_TYPE.IMAGE || message.type === WECHAT_MESSAGE_TYPE.VIDEO;
+}
+
+/** Whether these messages can be forwarded to this chat in this way. */
+export function canForwardTo(chat: string, mode: MessageForwardMode, messages: readonly Pick<NativeMessage, "type" | "appMessageType">[]): boolean {
+  return !isClawBotChat(chat) || (mode === "separate" && messages.every(clawBotTakes));
 }
 
 /** Terminal or timed-out outcome of a message-forward operation. */

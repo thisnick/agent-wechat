@@ -796,7 +796,7 @@ impl crate::upstream::Upstream for BoundUpstream {
             let id = client_message_id.to_string();
             let message = wechat_protocol::byp_send::ClawBotMessage::Text(content.into());
             let sent = self.send_clawbot(state, destination, &id, message, before_submit)?;
-            return Ok(sent.into());
+            return Ok(clawbot::text_result(sent));
         }
         mirror(&self.client, state, async |request| {
             request

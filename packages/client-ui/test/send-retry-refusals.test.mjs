@@ -566,7 +566,7 @@ test("a text over 64 KiB is refused before it is sent", async (t) => {
   await hub.select("peer");
   const longest = "a".repeat(65536);
   assert.equal(await hub.send(`${longest}a`), false);
-  assert.equal(hub.snapshot().error, "Message is too long.");
+  assert.match(hub.snapshot().error, /too long/);
   assert.equal(hub.snapshot().sends.length, 0);
   assert.equal(await hub.send(longest), true);
   assert.deepEqual(lengths, [65536]);

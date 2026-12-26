@@ -528,6 +528,7 @@ test("HubSession selects first non-folded chat on startup and applies thread.upd
 test("disabledReason covers every Minimize disabling condition with plain-English explanations", async (t) => {
   const caps = { threadNotificationTargets: ["direct", "group"] };
   assert.equal(threadFoldSupport("123@im.chatroom", { classification: { category: "group" } }, caps), "wecom_group");
+  assert.equal(threadFoldSupport("bot@weclaw", { classification: { category: "direct" } }, caps), "unsupported_chat");
   assert.equal(threadFoldSupport("filehelper", { classification: { category: "direct" } }, caps), "unsupported_chat");
   assert.equal(threadFoldSupport("room@chatroom", { classification: { category: "group" } }, { threadNotificationTargets: ["direct"] }), "capability_missing");
   assert.equal(threadFoldSupport("room@chatroom", { classification: { category: "group" } }, caps), "supported");

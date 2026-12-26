@@ -4,18 +4,21 @@
 //! unread counts and events work as they do for NewSync, and the message
 //! SyncKey stays as it was. The stream's position is saved after its page is
 //! staged: a stop in between reads that page again, and messages already in
-//! the profile are not added twice.
+//! the profile are not added twice. What else a page holds is staged with it and
+//! kept like any other sync command this build cannot apply.
 use super::*;
 use wechat_protocol::byp_sync::BypSyncPage;
 use wechat_protocol::wire::{SyncBatch, SyncCommand};
 
 const POSITION: &str = "clawbot-received-position";
-/// Message types a forward can send on to a ClawBot chat.
-const TEXT: i64 = 1;
-const IMAGE: i64 = 3;
-const VIDEO: i64 = 43;
+/// Set once the stream has been read to its end since the daemon started, as
+/// `history-caught-up` is for NewSync. Messages before that raise no alerts.
+pub(super) const CAUGHT_UP: &str = "clawbot-caught-up";
 /// NewSync's add-message command.
 const ADD_MESSAGE: i32 = 5;
+/// The command that marks an item of this stream that is no message. NewSync
+/// has no such command, so it is kept and skipped as unknown.
+const OTHER_ITEM: i32 = wechat_protocol::byp_sync::CGI as i32;
 /// Most pages read at once; the next heartbeat goes on from there.
 const PAGE_LIMIT: usize = 8;
 
@@ -31,62 +34,10 @@ pub(super) enum Retry {
     Heartbeat,
 }
 
-/// Refuse what the ClawBot send service does not take. It takes plain text,
-/// images, videos, files and voice notes.
-pub(crate) fn ensure_supported(thread: &str, supported: bool) -> Result<()> {
-    anyhow::ensure!(
-        supported || !wechat_protocol::byp_sync::is_clawbot_chat(thread),
-        codes::CLAWBOT_SEND_UNSUPPORTED
-    );
-    Ok(())
-}
-
-/// Whether forwarding this message on its own sends something a ClawBot chat
-/// takes. A quote reply is forwarded as its text.
-fn forwardable(message: &wechat_profile::Message) -> bool {
-    use crate::app_subtypes::{FILE, MESSAGE_TYPE, QUOTE};
-    match message.message_type {
-        TEXT | IMAGE | VIDEO => true,
-        MESSAGE_TYPE => matches!(crate::recall_window::subtype(message), Some(FILE | QUOTE)),
-        _ => false,
-    }
-}
-
 impl Core {
-    /// Refuse a forward to a ClawBot chat that would send anything other than
-    /// text, images, videos and files, before any of it is sent. A source that
-    /// cannot be read is left to the forward's own checks.
-    pub(crate) async fn ensure_clawbot_forward(
-        self: &Arc<Self>,
-        account: &str,
-        request: &crate::MessageForwardRequest,
-    ) -> Result<()> {
-        if !wechat_protocol::byp_sync::is_clawbot_chat(&request.destination) {
-            return Ok(());
-        }
-        request.validate()?;
-        ensure_supported(
-            &request.destination,
-            request.mode == crate::MessageForwardMode::Separate,
-        )?;
-        let (core, account, request) = (self.clone(), account.to_owned(), request.clone());
-        blocking(move || {
-            let reader = core.profile_reader_owned(&account)?;
-            for id in &request.message_ids {
-                let source = reader.message(&crate::source_message_id(id)?, None);
-                ensure_supported(
-                    &request.destination,
-                    source.map_or(true, |m| forwardable(&m)),
-                )?;
-            }
-            Ok(())
-        })
-        .await
-    }
-
     /// Read the ClawBot stream, and leave a failure to `retry` and pages past
-    /// the limit to the next heartbeat. A rejected
-    /// session ends the push session instead; the next one gets a new notice.
+    /// the limit to the next heartbeat. A rejected session ends the push session
+    /// instead; WeChat sends a new notice whenever one starts.
     /// Then read the contact records of chats that have none, which waits for
     /// the next notice when it fails.
     pub(super) async fn clawbot_sync_with(
@@ -171,7 +122,7 @@ impl Core {
                 })?;
                 core.save_push_state(&owned, &state, &expected, &active)?;
                 let more = page.more && page.position != position;
-                core.commit_clawbot_page(&owned, page)?;
+                core.commit_clawbot_page(&owned, page, more)?;
                 Ok(more)
             })
             .await?;
@@ -190,28 +141,27 @@ impl Core {
         }
     }
 
-    /// Stage a page's messages, save its position, then apply what is pending.
-    fn commit_clawbot_page(&self, account: &str, page: BypSyncPage) -> Result<()> {
-        let first = self.store.runtime(account, POSITION)?.is_none();
-        if !page.messages.is_empty() {
+    /// Stage what a page holds, save its position, then apply what is pending.
+    fn commit_clawbot_page(&self, account: &str, page: BypSyncPage, more: bool) -> Result<()> {
+        let command = |id| move |payload| SyncCommand { id, payload };
+        let commands: Vec<_> = page
+            .messages
+            .into_iter()
+            .map(command(ADD_MESSAGE))
+            .chain(page.skipped.into_iter().map(command(OTHER_ITEM)))
+            .collect();
+        let caught_up = self.store.runtime(account, CAUGHT_UP)?.is_some();
+        if !commands.is_empty() {
             let batch = SyncBatch {
                 code: 0,
                 flags: 0,
                 cursor: self.cursor(account)?,
-                commands: page
-                    .messages
-                    .into_iter()
-                    .map(|payload| SyncCommand {
-                        id: ADD_MESSAGE,
-                        payload,
-                    })
-                    .collect(),
+                commands,
                 continuation: false,
             };
             let raw = zeroize::Zeroizing::new(serde_json::to_vec(&batch)?);
             let id = format!("clawbot:{:x}", Sha256::digest(raw.as_slice()));
-            // The first page holds messages from before this device joined.
-            let origin = if first { "catchup" } else { "live" };
+            let origin = if caught_up { "live" } else { "catchup" };
             self.store.stage_sync_if_new(
                 account,
                 &id,
@@ -219,6 +169,9 @@ impl Core {
                 &self.vault.seal(account, "received-cursor", &batch.cursor)?,
                 origin,
             )?;
+        }
+        if !more && !caught_up {
+            self.store.put_runtime(account, CAUGHT_UP, b"1")?;
         }
         self.store.put_runtime(
             account,

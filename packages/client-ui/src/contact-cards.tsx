@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ContactRound, Search } from "lucide-react";
-import { NativeApiError, type NativeSendIntent, type NativeWeChatClient } from "@agent-wechat/shared";
+import { isClawBotChat, NativeApiError, type NativeSendIntent, type NativeWeChatClient } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { ConversationAvatar, HubAvatar } from "./avatars.tsx";
 import { ContactCardSurface } from "./message-summary.tsx";
@@ -280,6 +280,8 @@ export function ShareContactCardDialog({
   const threads = useMemo(() => {
     const q = query.trim().toLowerCase();
     return snap.threads.filter((thread) => {
+      // A ClawBot chat takes no contact cards.
+      if (isClawBotChat(thread.id)) return false;
       if (!q) return true;
       const label = resolveName(thread.id).toLowerCase();
       return label.includes(q) || thread.id.toLowerCase().includes(q) || (thread.displayName ?? "").toLowerCase().includes(q);

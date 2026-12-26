@@ -174,7 +174,7 @@ fn page(position: u8, more: bool, messages: Vec<Vec<u8>>) -> Result<BypSyncPage>
         position: vec![position],
         more,
         messages,
-        skipped: 0,
+        skipped: Vec::new(),
     })
 }
 
@@ -222,6 +222,48 @@ async fn messages_are_stored_once_and_the_position_moves_on() {
     assert_eq!(*f.bot.sent.lock().unwrap(), [vec![], vec![1], vec![2]]);
     assert_eq!(f.core.cursor("one").unwrap(), before);
     assert_eq!(f.store.pending_sync_count("one").unwrap(), 0);
+}
+
+/// Where the committed messages came from, oldest first.
+fn origins(store: &Store) -> Vec<Value> {
+    let events = store.events("one", 0, 100).unwrap().into_iter();
+    events
+        .filter(|event| event.kind == "message.committed")
+        .map(|event| event.data["origin"].clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_are_live_only_once_the_stream_was_read_to_its_end() {
+    let later = message(1, BOT, OWN, "later", 13, 1_700_000_009);
+    let f = fixture(
+        OWN,
+        vec![
+            page(1, true, vec![question()]),
+            page(2, false, vec![answer()]),
+            page(3, false, vec![later]),
+        ],
+    );
+    f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
+    assert_eq!(origins(&f.store), ["catchup", "catchup"]);
+    f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
+    assert_eq!(origins(&f.store), ["catchup", "catchup", "live"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_that_is_no_message_is_kept_and_holds_nothing_up() {
+    let mut first = page(1, false, vec![question()]).unwrap();
+    first.skipped = vec![p::uint(2, 2), vec![0xff]];
+    let f = fixture(OWN, vec![Ok(first), page(2, false, vec![answer()])]);
+    for _ in 0..2 {
+        f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
+    }
+    assert_eq!(texts(&f.core).len(), 2);
+    assert_eq!(f.store.pending_sync_count("one").unwrap(), 0);
+    for kept in ["sync-control:", "skipped-control:"] {
+        let records = f.store.runtime_prefix("one", kept, 10).unwrap();
+        assert_eq!(records.len(), 2, "{kept}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -313,9 +355,11 @@ async fn a_refused_contact_record_is_not_asked_for_with_each_heartbeat() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rejected_session_ends_the_push_session() {
-    let f = fixture(OWN, vec![Err(anyhow::anyhow!(codes::AUTH_REQUIRED))]);
+    use wechat_protocol::{is_session_rejected, Service, ServiceRejected};
+    let rejected = ServiceRejected::new(Service::ClawBot, ServiceRejected::SESSION_REJECTED);
+    let f = fixture(OWN, vec![Err(rejected.into())]);
     let run = f.core.clawbot_sync_with("one", &f.fence, Retry::Heartbeat);
-    assert!(codes::AUTH_REQUIRED.is_in(&run.await.unwrap_err()));
+    assert!(is_session_rejected(&run.await.unwrap_err()));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -390,7 +434,9 @@ async fn forward(f: &Fixture, key: &str, mode: &str, ids: &[&str]) -> Result<Ope
 async fn a_text_is_forwarded_to_a_clawbot_chat() {
     let f = fixture(OWN, vec![page(1, false, vec![question()])]);
     f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
-    forward(&f, "key", "separate", &["11"]).await.unwrap();
+    let first = forward(&f, "key", "separate", &["11"]).await.unwrap();
+    let again = forward(&f, "key", "separate", &["11"]).await.unwrap();
+    assert_eq!(first.id, again.id);
     for _ in 0..200 {
         if !f.bot.texts.lock().unwrap().is_empty() {
             break;
@@ -401,18 +447,28 @@ async fn a_text_is_forwarded_to_a_clawbot_chat() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_combined_forward_or_a_card_to_a_clawbot_chat_is_refused_before_any_is_sent() {
+async fn a_forward_the_clawbot_service_would_not_take_whole_sends_nothing() {
     let link = "<msg><appmsg appid=\"\" sdkver=\"0\"><title>News</title><type>5</type>\
         <url>https://example.invalid/</url></appmsg></msg>";
     let link = message(49, BOT, OWN, link, 14, 1_700_000_006);
     let location = "<msg><location x=\"1\" y=\"2\" scale=\"16\" label=\"A\" poiname=\"B\"/></msg>";
     let location = message(48, BOT, OWN, location, 15, 1_700_000_007);
-    let f = fixture(OWN, vec![page(1, false, vec![question(), link, location])]);
+    let file = |id, bytes: usize| {
+        let body = format!(
+            "<msg><appmsg><title>a.zip</title><type>6</type>\
+            <appattach><totallen>{bytes}</totallen></appattach></appmsg></msg>"
+        );
+        message(49, BOT, OWN, &body, id, 1_700_000_008)
+    };
+    let limit = crate::media_types::MAX_ORDINARY_SOURCE_BYTES;
+    let received = vec![question(), link, location, file(16, limit + 1)];
+    let f = fixture(OWN, vec![page(1, false, received)]);
     f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
     for (key, mode, ids) in [
         ("combined", "combine", &["11"][..]),
         ("link", "separate", &["11", "14"]),
         ("location", "separate", &["11", "15"]),
+        ("large file", "separate", &["11", "16"]),
     ] {
         let error = forward(&f, key, mode, ids).await.unwrap_err();
         assert!(

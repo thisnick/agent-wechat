@@ -3,8 +3,8 @@
 //! record is an ordinary contact record: the chat's name, and its pin and mute
 //! as bits of the contact flag.
 use crate::byp_sync::{is_clawbot_chat, CLAWBOT_SELECTOR};
-use crate::{protobuf as p, wire, AccountState, ContactRpc};
-use anyhow::{bail, ensure, Result};
+use crate::{protobuf as p, wire, AccountState, ContactRpc, Service, ServiceRejected};
+use anyhow::{ensure, Result};
 
 /// The command number of `bypgetcontact`.
 pub const CONTACT_CGI: u16 = 15915;
@@ -53,10 +53,7 @@ pub fn contacts_request(state: &AccountState, chats: &[String]) -> Result<Contac
 /// The records in a reply. A refusal is an error.
 pub fn contacts_response(raw: &[u8]) -> Result<Vec<wire::ContactRecord>> {
     let fields = p::decode(raw)?;
-    let code = p::base_code(&fields)?;
-    if code != 0 {
-        bail!("ClawBot contacts refused with code {code}");
-    }
+    ServiceRejected::check(Service::ClawBot, p::base_code(&fields)?)?;
     let mut records = Vec::new();
     for field in &fields {
         let (p::Value::Bytes(entry), 2) = (&field.value, field.number) else {
@@ -131,8 +128,8 @@ mod tests {
         assert_eq!(records[0].username, "b@weclaw");
         assert_eq!(records[0].nickname.as_deref(), Some("B"));
         let refused = p::bytes(1, &p::int32(1, -13));
-        let error = contacts_response(&refused).err().unwrap().to_string();
-        assert!(error.contains("-13"));
+        let error = contacts_response(&refused).err().unwrap();
+        assert!(crate::is_session_rejected(&error));
     }
 
     #[test]

@@ -71,8 +71,9 @@ export function validMentionTokens(text: string, value: unknown): value is Menti
 
 export function mentionOptions(text: string, tokens: MentionToken[]): TextMentions | undefined {
   if (!validMentionTokens(text, tokens)) throw new Error(t("mentions.chooseMentionedMembersAgain"));
-  if (!tokens.length) return undefined;
+  // The daemon takes no longer text, with or without mentions.
   if (new TextEncoder().encode(text).length > 65536 || text.includes("\0")) throw new Error(t("mentions.messageTooLongContainsUnsupported"));
+  if (!tokens.length) return undefined;
   const ids = [...new Set(tokens.flatMap((token) => (token.userId === null ? [] : [token.userId])))];
   return {
     ...(ids.length ? { userIds: ids } : { all: true }),

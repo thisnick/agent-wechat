@@ -4,12 +4,23 @@ import { NativeApiError } from "@agent-wechat/shared";
 import {
   canCombineMessage,
   canForwardMessage,
+  canForwardTo,
   forwardAttemptKey,
   forwardMessagePreviewText,
   ForwardError,
   shouldResetForwardKey,
   waitForwardOperation,
 } from "../src/forward-helpers.ts";
+
+test("a ClawBot chat is offered only what its send service takes", () => {
+  const taken = [{ type: 1 }, { type: 3 }, { type: 43 }, { type: 49, appMessageType: 6 }, { type: 49, appMessageType: 57 }];
+  assert.equal(canForwardTo("bot@weclaw", "separate", taken), true);
+  assert.equal(canForwardTo("bot@weclaw", "combine", taken), false);
+  for (const other of [{ type: 47 }, { type: 48 }, { type: 42 }, { type: 49, appMessageType: 5 }]) {
+    assert.equal(canForwardTo("bot@weclaw", "separate", [...taken, other]), false);
+    assert.equal(canForwardTo("friend", "combine", [other]), true);
+  }
+});
 
 test("canForwardMessage and canCombineMessage match official message type rules", () => {
   // Text, image, video, sticker, location, link, file, quote, chat history are forwardable & combinable.

@@ -238,6 +238,10 @@ impl Core {
             !as_set || count >= MediaGroup::MIN_COUNT as usize,
             codes::MEDIA_SET_TOO_SMALL
         );
+        crate::runtime::clawbot_send::ensure_supported(
+            &request.thread_id,
+            !as_set && request.quote.is_none(),
+        )?;
         if let Some(quote) = &request.quote {
             quote.validate()?;
         }

@@ -1,4 +1,4 @@
-import { isPatMessage, WECHAT_APP_SUBTYPE, type NativeMessage } from "@agent-wechat/shared";
+import { isPatMessage, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { isKnownSummaryKind } from "./message-summary-text.ts";
 import { sharedLinkTarget } from "./shared-link-target.ts";
@@ -9,7 +9,8 @@ export function textMessageLink(message: NativeMessage) {
 }
 
 /** A shared text whose text the hub could not read, most likely because the message is too long. */
-export const textUnavailable = (message: NativeMessage) => message.type === 49 && message.appMessageType === 1 && !message.body?.trim();
+export const textUnavailable = (message: NativeMessage) =>
+  message.type === WECHAT_MESSAGE_TYPE.APP && message.appMessageType === WECHAT_APP_SUBTYPE.TEXT && !message.body?.trim();
 
 export function recallText(message: NativeMessage) {
   // The original author controls placement, not the wording of who recalled it.
