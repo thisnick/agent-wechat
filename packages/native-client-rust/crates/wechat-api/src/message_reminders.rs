@@ -155,4 +155,51 @@ mod tests {
             assert_eq!((got, error), (status, Some(code)), "{method} {reply}");
         }
     }
+
+    #[test]
+    fn due_reminder_contract_is_additive_and_typed() {
+        let mut value = json!({
+            "id": "rem_1",
+            "accountId": "a",
+            "threadId": "gh_245d55d57927",
+            "serverId": "42",
+            "senderId": "gh_245d55d57927",
+            "type": 49,
+            "appMessageType": 5,
+            "direction": "incoming",
+            "body": "[Notification] WeChat Reminders\nPick up keys",
+            "createdAt": null,
+            "mentions": {"state":"unknown","userIds":[],"self":null,"all":null,"source":null},
+            "version": "v",
+            "media": []
+        });
+        let without: crate::contracts::NativeMessage =
+            serde_json::from_value(value.clone()).unwrap();
+        assert!(without.reminder.is_none());
+        assert!(serde_json::to_value(&without)
+            .unwrap()
+            .get("reminder")
+            .is_none());
+
+        value["reminder"] = json!({
+            "threadId": "wxid_peer",
+            "serverId": "9007199254740993",
+            "messageId": "msg_opaque",
+            "threadName": "Alice",
+            "text": "Pick up keys",
+            "scheduledTime": "2026-12-25 19:06"
+        });
+        let with: crate::contracts::NativeMessage = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(with).unwrap()["reminder"],
+            value["reminder"]
+        );
+
+        value["reminder"]["serverId"] = json!(9007199254740993u64);
+        assert!(serde_json::from_value::<crate::contracts::NativeMessage>(value).is_err());
+
+        let generated = crate::contracts::typescript();
+        assert!(generated.contains("export type DueMessageReminder ="));
+        assert!(generated.contains("reminder?: DueMessageReminder"));
+    }
 }

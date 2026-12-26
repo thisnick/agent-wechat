@@ -7,6 +7,7 @@ pub(crate) struct AppMessage {
     pub title: Option<String>,
     pub text: Option<String>,
     pub summary: Option<crate::MessageSummary>,
+    pub reminder: Option<crate::DueMessageReminder>,
     pub reference: Option<(String, i32)>,
     pub reference_is_group: bool,
     pub embedded: Option<String>,
@@ -188,6 +189,7 @@ pub(crate) fn app_message_with_context(
         title,
         text,
         summary,
+        reminder: crate::due_reminders::extract_target(app, subtype),
         reference,
         reference_is_group,
         embedded: child(app, "refermsg")

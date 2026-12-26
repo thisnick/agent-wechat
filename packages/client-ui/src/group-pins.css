@@ -1,0 +1,377 @@
+/* Group pinned messages: dismissible header strip, side-panel list, and confirmation dialogs. */
+
+.group-pin-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.group-pin-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--accent-ink);
+}
+
+.group-pin-banner-icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.group-pin-banner-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-pin-banner-body:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.dark .group-pin-banner-body:hover:not(:disabled) {
+  background: #353733;
+}
+
+.group-pin-banner-body:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.group-pin-banner-label {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.group-pin-banner-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.group-pin-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.group-pin-count-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.group-pin-count-btn:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.dark .group-pin-count-btn:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.group-pin-count-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.group-pin-banner-dismiss.icon-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.group-pin-banner-dismiss.icon-btn:hover:not(:disabled) {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.dark .group-pin-banner-dismiss.icon-btn:hover:not(:disabled) {
+  background: #353733;
+  color: var(--ink);
+}
+
+/* Side-panel Pinned messages section (matches Announcement rhythm in GroupSettings) */
+.group-pins-section {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+  scroll-margin-top: 12px;
+}
+
+.group-pins-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.group-pins-head .section-head {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-pins-head .section-head .group-pins-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.group-pins-refresh.icon-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.group-pins-refresh.icon-btn:hover:not(:disabled) {
+  background: var(--canvas);
+  color: var(--ink);
+}
+
+.dark .group-pins-refresh.icon-btn:hover:not(:disabled) {
+  background: #353733;
+  color: var(--ink);
+}
+
+.group-pins-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.group-pin-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  transition: border-color 120ms ease;
+}
+
+.group-pin-item.is-jumpable:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.group-pin-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+button.group-pin-item-main {
+  cursor: pointer;
+}
+
+button.group-pin-item-main:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.group-pin-item-text {
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.group-pin-item-meta {
+  font-size: 11px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-pin-unpin.icon-btn {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.group-pin-unpin.icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, #b42318 10%, var(--canvas));
+  color: #b42318;
+}
+
+.dark .group-pin-unpin.icon-btn:hover:not(:disabled) {
+  background: rgba(248, 156, 148, 0.14);
+  color: #f89c94;
+}
+
+.group-pins-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.group-pins-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.group-pins-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #b42318 9%, var(--surface));
+  color: #b42318;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.group-pins-error .icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.group-pins-error-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.group-pins-error-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dark .group-pins-error {
+  background: rgba(248, 156, 148, 0.14);
+  color: #f89c94;
+}
+
+.group-pins-status {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Confirmation dialogs */
+.group-pin-dialog-copy {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.group-pin-dialog-preview {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.group-pin-dialog-preview strong {
+  font-weight: 600;
+}
+
+.group-pin-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.group-pin-dialog-actions button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .group-pin-banner {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 380px) {
+  .group-pin-banner-label {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .group-pin-banner-dismiss.icon-btn.icon-btn-sm,
+  .group-pins-refresh.icon-btn.icon-btn-sm,
+  .group-pin-unpin.icon-btn.icon-btn-sm {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-pin-item {
+    transition: none;
+  }
+}

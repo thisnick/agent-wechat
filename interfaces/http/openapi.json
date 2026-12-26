@@ -2211,6 +2211,52 @@
           }
         ]
       },
+      "DueMessageReminder": {
+        "description": "Target chat and message carried by a WeChat due-reminder notification card.",
+        "properties": {
+          "messageId": {
+            "description": "Local message ID of the reminded message when a single matching message is saved in\n`threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scheduledTime": {
+            "description": "Reminder display time carried on the card as formatted by WeChat (for example\n`YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "serverId": {
+            "description": "WeChat's server ID for the reminded message, as a decimal string.",
+            "type": "string"
+          },
+          "text": {
+            "description": "Reminder text carried on the card for the reminded message, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "threadId": {
+            "description": "ID of the chat the reminded message belongs to.",
+            "type": "string"
+          },
+          "threadName": {
+            "description": "Display name of the chat carried on the reminder card, when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "serverId"
+        ],
+        "type": "object"
+      },
       "EventAckRequest": {
         "additionalProperties": false,
         "description": "Request to record how far a consumer has read the events.",
@@ -2885,6 +2931,29 @@
               "null"
             ]
           },
+          "pendingDetailsCount": {
+            "description": "Set on `search` responses: count of stored favorites whose details are still\npending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits\nrefreshed details while its previously stored body remains searchable). Omitted\non unfiltered listings.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "Set on `search` responses: `true` when the scan exhausted stored favorites or\nfilled the page with an exact `nextCursor`, `false` when it hit the per-page\nrow scan budget so `nextCursor` continues scanning older rows. Omitted on\nunfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "synced": {
+            "description": "Set on `search` responses: whether Favorites has completed at least one sync\npass (`fav_sync_key` exists in `favorite.db`). Omitted on unfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "usage": {
             "anyOf": [
               {
@@ -3216,6 +3285,20 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "search": {
+            "description": "Search saved favorites locally without syncing from WeChat (up to 256 bytes;\nwhitespace-separated terms must all match). The name `query` is accepted too.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starred": {
+            "description": "Only starred favorites (`true`), or only unstarred favorites (`false`).\nItems whose star status is unknown (`starred: null`) are left out.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -4695,7 +4778,7 @@
             ]
           },
           "attempts": {
-            "description": "How many times the job has been started. A failed job can be retried only while this is\nbelow 3.",
+            "description": "How many times the job has been started, not counting a batch's automatic retries. A failed\njob can be retried only while this is below 3.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -4734,7 +4817,7 @@
             ]
           },
           "result": {
-            "description": "Details of the outcome. Its fields depend on the job, and it is null until there is\nsomething to report. A `send_batch` job reports a `MediaBatchResult`."
+            "description": "Details of the outcome. Its fields depend on the job, and it is null until there is\nsomething to report. When WeChat refused a media or sticker send, `result.serviceCode`\nholds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`."
           },
           "retryable": {
             "description": "True when the job can be retried.",
@@ -6358,6 +6441,40 @@
           "name",
           "description",
           "domains"
+        ],
+        "type": "object"
+      },
+      "MiniProgramCard": {
+        "description": "Read-only Mini Program card (`49/33` and `49/36`) page link metadata read from the\nsaved message. Populated only on single-message reads\n(`GET /v1/accounts/{account}/messages/{id}`), omitted on lists, search, chat previews,\nexports, events, quoted/combined cards, and recalled messages.",
+        "properties": {
+          "appId": {
+            "description": "Mini Program AppID from `<weappinfo><appid>`. Omitted when absent or invalid.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "appUsername": {
+            "description": "Mini Program username (`gh_…@app`) from `<weappinfo><username>`. Omitted when\nabsent or invalid.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hasShareToken": {
+            "description": "Whether the card carries a share token (`<shareId>` or `<sharekey>`). The raw token\nis never returned.",
+            "type": "boolean"
+          },
+          "pagePath": {
+            "description": "Mini Program page path including its query string as stored in\n`<weappinfo><pagepath>`. Omitted when absent, invalid, or over 8,192 bytes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "hasShareToken"
         ],
         "type": "object"
       },
@@ -8248,6 +8365,29 @@
               "string",
               "null"
             ]
+          },
+          "partial": {
+            "description": "Set on `search` responses: `true` when local Moments storage may be\nincomplete — always `true` when `author` is omitted; with `author`,\n`true` when `sns.db` is missing, has break-flag gaps, or has not reached\nthe end of that album. Omitted on unfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "savedCount": {
+            "description": "Set on `search` responses: count of stored listed posts in `sns.db`\nwithin the requested scope (posts listed in `SnsMainTimeLineBreakFlag`\nor `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes\nany deleted post whose album row awaits refresh). Omitted on unfiltered\nlistings.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "Set on `search` responses: `true` when the scan exhausted stored posts or\nfilled the page with an exact `next` cursor, `false` when it hit the per-page\nrow scan budget so `next` continues scanning older stored posts. Omitted on\nunfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -8871,16 +9011,23 @@
             ]
           },
           "pinned": {
-            "description": "List only the posts `author` pinned to the top of their album, newest\nfirst. The first page is read from WeChat. Needs `author`.",
+            "description": "List only the posts `author` pinned to the top of their album, newest\nfirst. The first page is read from WeChat. Needs `author` and cannot be\ncombined with `search`.",
             "type": [
               "boolean",
               "null"
             ]
           },
           "refresh": {
-            "description": "Read this page from WeChat again even when its posts are stored. The\nfirst page is always read from WeChat.",
+            "description": "Read this page from WeChat again even when its posts are stored. The\nfirst page is always read from WeChat. Cannot be combined with `search`.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "search": {
+            "description": "Search saved Moments locally in `sns.db` without contacting WeChat (up\nto 256 bytes; whitespace-separated terms must all match). Cannot be\ncombined with `refresh` or `pinned`. The name `query` is accepted too.",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -9424,6 +9571,13 @@
             "description": "Pass it as `cursor` with the same query to get the next page. Null on the last page.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "For streaming message search, `true` when all older matching history has been scanned and\n`false` when older history remains (pass `nextCursor` with the same query to scan older\nmessages, even if this page returned fewer than `limit` items after reaching the scan\nbudget). Omitted on non-streaming list routes.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -10224,6 +10378,13 @@
               "null"
             ]
           },
+          "scanComplete": {
+            "description": "For streaming message search, `true` when all older matching history has been scanned and\n`false` when older history remains (pass `nextCursor` with the same query to scan older\nmessages, even if this page returned fewer than `limit` items after reaching the scan\nbudget). Omitted on non-streaming list routes.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "sourceGeneration": {
             "description": "Fingerprint of the saved profile data the page was read from. It changes when the profile\nfiles change.",
             "type": "string"
@@ -10294,6 +10455,13 @@
             "description": "Pass it as `cursor` with the same query to get the next page. Null on the last page.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "For streaming message search, `true` when all older matching history has been scanned and\n`false` when older history remains (pass `nextCursor` with the same query to scan older\nmessages, even if this page returned fewer than `limit` items after reaching the scan\nbudget). Omitted on non-streaming list routes.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -10809,6 +10977,17 @@
             "$ref": "#/components/schemas/NativeMentions",
             "description": "Which members the message mentions."
           },
+          "miniProgram": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MiniProgramCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read-only Mini Program card (`49/33` and `49/36`) page link metadata. Populated only on\nsingle-message reads (`GET /v1/accounts/{account}/messages/{id}`), omitted on lists,\nsearch, exports, events, quoted/combined cards, and other messages."
+          },
           "quote": {
             "anyOf": [
               {
@@ -10831,6 +11010,17 @@
               }
             ],
             "description": "Recall details. Present only when the message was recalled, in which case `body` is\n`[Message recalled]`."
+          },
+          "reminder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DueMessageReminder"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target chat and message for a due message reminder delivered on the reminders or service\nnotifications chat. Omitted for other messages and when recalled."
           },
           "senderId": {
             "description": "ID of the sender. Null for system notices and when the sender cannot be determined.",
@@ -10937,6 +11127,13 @@
             "description": "Pass it as `cursor` with the same query to get the next page. Null on the last page.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "For streaming message search, `true` when all older matching history has been scanned and\n`false` when older history remains (pass `nextCursor` with the same query to scan older\nmessages, even if this page returned fewer than `limit` items after reaching the scan\nbudget). Omitted on non-streaming list routes.",
+            "type": [
+              "boolean",
               "null"
             ]
           },
@@ -11355,6 +11552,14 @@
               "null"
             ]
           },
+          "serviceCode": {
+            "description": "WeChat's own result code when it refused the send (`service_rejected`), such as -24.\nOmitted otherwise.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "state": {
             "description": "`queued`, `submitting`, `accepted` (WeChat took it), `failed` (WeChat refused it),\n`needs_review` (the outcome is unknown, so check the chat before sending again) or\n`cancelled`.",
             "type": "string"
@@ -11739,6 +11944,13 @@
               "null"
             ]
           },
+          "scanComplete": {
+            "description": "For streaming message search, `true` when all older matching history has been scanned and\n`false` when older history remains (pass `nextCursor` with the same query to scan older\nmessages, even if this page returned fewer than `limit` items after reaching the scan\nbudget). Omitted on non-streaming list routes.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "sourceGeneration": {
             "description": "Fingerprint of the saved profile data the page was read from. It changes when the profile\nfiles change.",
             "type": "string"
@@ -12049,6 +12261,13 @@
               "string",
               "null"
             ]
+          },
+          "scanComplete": {
+            "description": "Populated when `search` is set: `true` if every saved push was scanned or\nthe page filled cleanly, `false` if the per-request scan limit was reached\nbefore filling `limit` so `nextCursor` continues scanning older pushes.\nOmitted when `search` is absent.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -12126,6 +12345,14 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "search": {
+            "default": null,
+            "description": "Optional local text filter matched case-insensitively (with full-width\nfolding and publisher pinyin matching) against saved article titles,\ndigests, URLs and publisher metadata. Whitespace-separated terms use AND\nsemantics. Also accepts `q` and `query` as aliases.",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -12604,7 +12831,7 @@
           },
           "q": {
             "default": null,
-            "description": "Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.",
+            "description": "Optional local text filter matched case-insensitively (with full-width\nfolding and Chinese pinyin matching) against name, remark, alias, ID,\nsignature and verification text. Also accepts `search` and `query` as\naliases.",
             "type": [
               "string",
               "null"
@@ -13128,7 +13355,7 @@
             ]
           },
           "kind": {
-            "description": "Only list chats of this kind: `direct`, `group` or `system`.",
+            "description": "Only list chats (or messages from chats) of this kind: `direct`, `group` or `system`.",
             "type": [
               "string",
               "null"
@@ -19554,7 +19781,7 @@
             ]
           }
         ],
-        "summary": "List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.",
+        "summary": "List saved favorites, newest change first, or search saved favorites locally with search without syncing from WeChat. Without search, reading the first page also starts reading changes from WeChat in the background.",
         "tags": [
           "favorites"
         ],
@@ -24423,7 +24650,7 @@
             ]
           }
         ],
-        "summary": "List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.",
+        "summary": "List the feed, one person's album or the posts they pinned to it, newest first, or locally search saved posts in sns.db with search without contacting WeChat. Without search, the first page is read from WeChat and stored in the profile.",
         "tags": [
           "moments"
         ],
@@ -25401,7 +25628,7 @@
             ]
           }
         ],
-        "summary": "Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes.",
+        "summary": "Read saved Official Account article pushes in newest-first order, with optional local text search and per-item expansion for multi-article pushes.",
         "tags": [
           "official-accounts"
         ],

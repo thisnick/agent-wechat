@@ -97,6 +97,11 @@ pub struct SendIntent {
     pub local_message_id: Option<String>,
     /// Why the send failed or needs review. Null otherwise.
     pub error_code: Option<String>,
+    /// WeChat's own result code when it refused the send (`service_rejected`), such as -24.
+    /// Omitted otherwise.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_code: Option<i32>,
     /// When the send was created, as an RFC 3339 time.
     pub created_at: String,
 }
@@ -461,6 +466,25 @@ impl Store {
             } else {
                 let mut q = db.prepare(crate::prefix_sql::RUNTIME_PREFIX_UNBOUNDED)?;
                 let rows = q.query_map(params![prefix, limit as i64], map_row)?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            }
+        })
+    }
+    /// List all runtime keys starting with `prefix` in key order without
+    /// loading values.
+    pub fn runtime_keys_with_prefix(&self, account: &str, prefix: &str) -> Result<Vec<String>> {
+        anyhow::ensure!(
+            !prefix.is_empty() && prefix.len() <= 100,
+            codes::INVALID_RUNTIME_QUERY
+        );
+        self.control(account, |db| {
+            if let Some(end) = crate::prefix_upper_bound(prefix) {
+                let mut q = db.prepare(crate::prefix_sql::RUNTIME_KEYS_BY_PREFIX_BOUNDED)?;
+                let rows = q.query_map(params![prefix, end], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            } else {
+                let mut q = db.prepare(crate::prefix_sql::RUNTIME_KEYS_BY_PREFIX_UNBOUNDED)?;
+                let rows = q.query_map(params![prefix], |row| row.get(0))?;
                 Ok(rows.collect::<rusqlite::Result<_>>()?)
             }
         })
@@ -937,7 +961,28 @@ pub(crate) fn read_send(db: &Connection, account: &str, id: &str) -> Result<Send
         .map(String::from_utf8)
         .transpose()
         .context("invalid text projection receipt")?;
-    Ok(db.query_row("SELECT destination,state,client_id,server_id,error_code,created_at FROM outbox WHERE id=?1",[id],|r|Ok(SendIntent {id:id.into(),account_id:account.into(),destination:r.get(0)?,state:r.get(1)?,client_id:r.get(2)?,server_id:r.get(3)?,local_message_id,error_code:r.get(4)?,created_at:r.get(5)?}))?)
+    Ok(db.query_row(
+        "SELECT destination,state,client_id,server_id,error_code,created_at,\
+         (SELECT CAST(value AS TEXT) FROM runtime WHERE key='send-service-code:'||outbox.id) \
+         FROM outbox WHERE id=?1",
+        [id],
+        |r| {
+            Ok(SendIntent {
+                id: id.into(),
+                account_id: account.into(),
+                destination: r.get(0)?,
+                state: r.get(1)?,
+                client_id: r.get(2)?,
+                server_id: r.get(3)?,
+                local_message_id,
+                error_code: r.get(4)?,
+                service_code: r
+                    .get::<_, Option<String>>(6)?
+                    .and_then(|code| code.parse().ok()),
+                created_at: r.get(5)?,
+            })
+        },
+    )?)
 }
 
 #[cfg(test)]

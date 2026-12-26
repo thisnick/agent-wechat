@@ -98,6 +98,11 @@ export function ensureFakeDom() {
     node.ownerDocument = doc;
     return node;
   };
+  doc.createElementNS = (_ns, tag) => {
+    const node = new FakeNode(1, tag.toUpperCase());
+    node.ownerDocument = doc;
+    return node;
+  };
   doc.createTextNode = (text) => {
     const node = new FakeNode(3, "#text");
     node.nodeValue = String(text);

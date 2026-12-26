@@ -132,20 +132,11 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
     result.reason = "unsupported_sync_control";
     result.peer_kind = Some(peer_kind(&message.peer));
     let parse = || -> Result<(Vec<u32>, Option<&'static str>)> {
-        // An incoming group system message carries the "sender:\n" envelope
-        // before its XML; classify the XML, never the sender. Without a valid
-        // envelope the whole content is tried.
-        let body = if message.message_type == 10002
-            && is_group_chat_id(&message.from)
-            && !message.outgoing
-        {
-            envelope(message)
-                .map(|(_, body)| body)
-                .unwrap_or(&message.content[..])
-        } else {
-            &message.content[..]
+        // Classify the XML, never the sender in an envelope before it.
+        let content = match crate::system_notices::control_xml(message) {
+            Some(xml) => xml,
+            None => std::str::from_utf8(&message.content)?,
         };
-        let content = std::str::from_utf8(body)?;
         ensure!(
             content.len() <= 1024 * 1024
                 && !content.to_ascii_uppercase().contains("<!DOCTYPE")
@@ -190,7 +181,17 @@ fn message_blocker(message: &AddMessage) -> ProjectionBlocked {
                     Some("dynacfg") => Some("dynacfg"),
                     Some("WeChatOut") => Some("WeChatOut"),
                     Some("ClientCheckGetExtInfo") => Some("ClientCheckGetExtInfo"),
-                    Some("revokemsg") => Some("revokemsg"),
+                    // A recall holds its batch. In an envelope it does only
+                    // when a member of the group sent it.
+                    Some("revokemsg") => {
+                        let enveloped = !message.content.trim_ascii_start().starts_with(b"<");
+                        let member = !message.outgoing
+                            && is_group_chat_id(&message.from)
+                            && envelope(message).is_ok();
+                        ensure!(!enveloped || member, codes::INVALID_CONTROL_XML);
+                        Some("revokemsg")
+                    }
+                    Some("sysmsgtemplate") => Some("sysmsgtemplate"),
                     Some("paymsg") => Some("paymsg"),
                     Some("ilinkvoip") => Some("ilinkvoip"),
                     Some("voipmt") => Some("voipmt"),
@@ -231,7 +232,9 @@ fn identity(value: &str) -> Result<()> {
     Ok(())
 }
 fn envelope(message: &AddMessage) -> Result<(String, &[u8])> {
-    if is_group_chat_id(&message.from) && !message.outgoing && message.message_type != 10000 {
+    if message.message_type == crate::system_notices::STORED_TYPE {
+        Ok((String::new(), &message.content))
+    } else if is_group_chat_id(&message.from) && !message.outgoing {
         let end = message
             .content
             .windows(2)
@@ -382,8 +385,7 @@ fn fields(message: &AddMessage, body: &[u8], sort: i64) -> Result<(RawFields, St
             } else {
                 &message.to
             };
-            crate::payments::stored_notice(text)
-                .or_else(|| crate::group_pin_notices::stored_notice(text, Some(own)))
+            crate::system_notices::stored_notice(text, Some(own))
                 .unwrap_or_else(|| text.to_string())
         }
         1 => std::str::from_utf8(body)?.to_string(),
@@ -1095,16 +1097,7 @@ impl Core {
                 created_by_this_intent: true,
             },
         )?;
-        let id = crate::message_id(&source)?;
-        let event = crate::MessageCommittedEvent {
-            direction: crate::MessageDirection::Outgoing,
-            message_id: id.clone(),
-            origin: "local_send".into(),
-            thread_id: destination.to_owned(),
-        };
-        self.store
-            .append_event_once(account, &format!("message:{id}"), &event)?;
-        self.store.put_runtime(account, receipt, b"1")?;
+        self.announce_local_send(account, destination, &source, receipt)?;
         Ok(source)
     }
 }
@@ -3130,16 +3123,7 @@ impl Core {
                 created_by_this_intent: true,
             },
         )?;
-        let id = crate::message_id(&source)?;
-        let event = crate::MessageCommittedEvent {
-            direction: crate::MessageDirection::Outgoing,
-            message_id: id.clone(),
-            origin: "local_send".into(),
-            thread_id: destination.to_owned(),
-        };
-        self.store
-            .append_event_once(account, &format!("message:{id}"), &event)?;
-        self.store.put_runtime(account, receipt, b"1")?;
+        self.announce_local_send(account, destination, &source, receipt)?;
         Ok(source)
     }
 }

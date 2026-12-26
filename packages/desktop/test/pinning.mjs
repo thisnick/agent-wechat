@@ -280,7 +280,7 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     return json({ error: { code: "not_found" } }, 404);
   });
   const row = (id) => `document.querySelector('[data-thread-id="${id}"]')`;
-  const more = (id) => row(id) + `.querySelector('.thread-row-pin')`;
+  const more = (id) => row(id) + `.querySelector('.thread-row-more')`;
   const settled = (id) => until(`return Boolean(${row(id)}.querySelector('.pin-spinner'))`, (v) => !v);
   const context = async (id) => {
     await settled(id);
@@ -330,7 +330,9 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
       beforeReads = [...reads];
     await context("unopened");
     await menu();
-    assert.equal(await script("return Boolean(document.querySelector('[role=menuitem]:focus'))"), true);
+    assert.equal(await script("return document.activeElement?.textContent?.trim()"), "Mark as read");
+    await key("\uE015"); // ArrowDown moves past Mark as read to Pin chat.
+    assert.equal(await script("return document.activeElement?.textContent?.trim()"), "Pin chat");
     await key("\uE007"); // Enter activates the focused menu item.
     await pinned("unopened");
     // Optimistic preview renders .thread-pin-icon immediately while .thread-row-pin
@@ -352,7 +354,7 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     assert.equal(await script(`return document.activeElement === ${more("unopened")}`), true, "focus follows the same trigger when its row moves");
     assert.equal(await script("return document.querySelectorAll('.pinned-heading').length"), 1);
     assert.equal(await script(`return getComputedStyle(${row("unopened")}.querySelector('.count')).visibility`), "visible");
-    assert.equal(await script("return document.querySelectorAll('.thread-row-more').length"), 0);
+    assert.equal(await script("return document.querySelectorAll('.thread-row-more').length"), rows.length);
     if (hover) {
       await script("document.activeElement?.blur();return true;");
       await hover(20, 20);
@@ -362,7 +364,7 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
       await hover(position.x, position.y);
       await until(`return getComputedStyle(${row("unopened")}.querySelector('.thread-row-actions')).opacity`, (v) => v === "1");
       assert.equal(await script(`return getComputedStyle(${row("unopened")}.querySelector('.thread-row-status')).opacity`), "0");
-      assert.equal(await script(`return ${row("unopened")}.querySelectorAll('.thread-row-actions button').length`), 2);
+      assert.equal(await script(`return ${row("unopened")}.querySelectorAll('.thread-row-actions button').length`), 3);
       const geometry = await script(
         `const row=${row(
           "unopened",
@@ -414,6 +416,9 @@ export async function pinningAcceptance({ script, invoke, until, resize, key, ho
     );
     await menu();
     await until("return document.activeElement?.getAttribute('role')", (role) => role === "menuitem");
+    assert.equal(await script("return document.activeElement?.textContent?.trim()"), "Mark as unread");
+    await key("\uE015"); // ArrowDown moves past Mark as unread to Pin chat.
+    assert.equal(await script("return document.activeElement?.textContent?.trim()"), "Pin chat");
     await key("\uE007");
     await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]')?.getAttribute('aria-checked')", (v) => v === "true");
     await until("return document.querySelector('[role=switch][aria-label=\"Pin chat\"]').disabled", (v) => !v);

@@ -76,6 +76,9 @@ pub struct Target {
     /// The message that raised the alert, so the window can scroll to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message_id: Option<String>,
+    /// Original message's WeChat server ID when this alert is for a due message reminder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reminder_server_id: Option<String>,
 }
 impl Target {
     pub(crate) fn for_call_decline(
@@ -90,26 +93,53 @@ impl Target {
             account_id,
             thread_id,
             message_id: None,
+            reminder_server_id: None,
         }
     }
 }
 #[cfg(target_os = "macos")]
 impl Target {
+    /// Whether this alert is for a due message reminder.
+    pub(crate) fn is_reminder(&self) -> bool {
+        self.reminder_server_id.is_some()
+    }
     /// Groups one chat's alerts together in Notification Center.
     pub(crate) fn thread_key(&self) -> String {
         thread_key(&self.connection_id, &self.account_id, &self.thread_id)
     }
+}
+#[cfg(any(target_os = "macos", test))]
+impl Target {
+    /// Groups delivered alerts in Notification Center by the thread that delivered
+    /// them: ordinary chat alerts group under their chat, while due-reminder alerts
+    /// group under the reminders/service delivery chat so opening or marking the
+    /// original chat read never dismisses a waiting reminder alert.
+    pub(crate) fn alert_thread_key(&self, delivery_thread_id: &str) -> String {
+        let group_thread = if self.reminder_server_id.is_some() {
+            delivery_thread_id
+        } else {
+            &self.thread_id
+        };
+        thread_key(&self.connection_id, &self.account_id, group_thread)
+    }
     /// Identifies the alert for one message, so a repeat replaces it.
     pub(crate) fn request_id(&self) -> String {
-        format!(
-            "{}|{}|{}",
-            self.connection_id,
-            self.account_id,
-            self.message_id.as_deref().unwrap_or(&self.thread_id)
-        )
+        if let Some(reminder_server_id) = self.reminder_server_id.as_deref() {
+            format!(
+                "{}|{}|reminder|{}|{}",
+                self.connection_id, self.account_id, self.thread_id, reminder_server_id
+            )
+        } else {
+            format!(
+                "{}|{}|{}",
+                self.connection_id,
+                self.account_id,
+                self.message_id.as_deref().unwrap_or(&self.thread_id)
+            )
+        }
     }
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 fn thread_key(connection: &str, account: &str, thread: &str) -> String {
     format!("{connection}|{account}|{thread}")
 }
@@ -227,10 +257,21 @@ fn live(event: &Value) -> bool {
                     <= 120
             })
 }
+#[path = "service_notifications.rs"]
+mod service_notifications;
+use self::service_notifications::{
+    due_reminder_target, is_reminder_or_service_thread, is_reminders_thread,
+    is_service_notification_thread, notification_reply_server_id, service_notification_card,
+    MSG_TYPE_APP,
+};
+
 fn preview_in(message: &Value, language: &str) -> Option<String> {
     let label = |key| crate::i18n::text_in(language, key);
     if !message["recall"].is_null() || message["direction"] != "incoming" {
         return None;
+    }
+    if let Some((_, body)) = service_notification_card(message) {
+        return Some(body.unwrap_or_else(|| label("previewServiceNotification")));
     }
     let text = match message["type"].as_u64()? {
         1 => message["body"].as_str()?.to_owned(),
@@ -239,13 +280,17 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
         43 => label("previewVideo"),
         47 => label("previewSticker"),
         // A pat is a system line, which the official client never notifies.
-        49 if message["summary"]["kind"] == "pat" => return None,
-        49 if message["appMessageType"] == 57 || message["quote"].is_object() => message["body"]
+        MSG_TYPE_APP if message["summary"]["kind"] == "pat" => return None,
+        MSG_TYPE_APP if message["appMessageType"] == 57 || message["quote"].is_object() => message
+            ["body"]
             .as_str()
             .filter(|body| !body.trim().is_empty())
             .map(str::to_owned)
             .unwrap_or_else(|| label("previewReply")),
-        49 => match message["appMessageType"].as_u64() {
+        MSG_TYPE_APP if is_service_notification_thread(message) => {
+            label("previewServiceNotification")
+        }
+        MSG_TYPE_APP => match message["appMessageType"].as_u64() {
             Some(5) => label("previewSharedLink"),
             Some(6) => label("previewFile"),
             _ => label("previewAttachment"),
@@ -348,7 +393,16 @@ fn notification_heading_in(
     sender: Option<&str>,
     language: &str,
 ) -> (String, Option<String>) {
-    let fallback = crate::i18n::text_in(language, "newMessage");
+    if let Some((Some(card_title), _)) = service_notification_card(message) {
+        return (card_title, None);
+    }
+    let fallback = if is_reminders_thread(message) {
+        crate::i18n::text_in(language, "reminderNotification")
+    } else if is_service_notification_thread(message) {
+        crate::i18n::text_in(language, "serviceNotification")
+    } else {
+        crate::i18n::text_in(language, "newMessage")
+    };
     let name: String = thread["displayName"]
         .as_str()
         .filter(|name| !name.trim().is_empty())
@@ -369,13 +423,72 @@ fn notification_heading_in(
         (name, None)
     }
 }
-fn muted_or_read(thread: &Value, focus: Option<&Focus>, target: &Target, reading: bool) -> bool {
-    thread["muted"].as_bool() != Some(false)
+
+fn notification_target(
+    connection_id: &str,
+    server_id: &str,
+    account: &str,
+    thread_id: &str,
+    message_id: &str,
+) -> Target {
+    Target {
+        connection_id: connection_id.into(),
+        server_id: server_id.into(),
+        account_id: account.into(),
+        thread_id: thread_id.into(),
+        message_id: Some(message_id.into()),
+        reminder_server_id: None,
+    }
+}
+fn notification_target_for_message(
+    connection_id: &str,
+    server_id: &str,
+    account: &str,
+    delivery_thread_id: &str,
+    delivery_message_id: &str,
+    message: &Value,
+) -> Target {
+    if let Some(reminder) = due_reminder_target(message) {
+        return Target {
+            connection_id: connection_id.into(),
+            server_id: server_id.into(),
+            account_id: account.into(),
+            thread_id: reminder.thread_id,
+            message_id: reminder.message_id,
+            reminder_server_id: Some(reminder.server_id),
+        };
+    }
+    notification_target(
+        connection_id,
+        server_id,
+        account,
+        delivery_thread_id,
+        delivery_message_id,
+    )
+}
+fn thread_muted_for_alert(thread: &Value, thread_id: &str) -> bool {
+    if is_reminder_or_service_thread(thread_id) {
+        // Built-in reminder and service-notification threads are unfollowed system
+        // accounts whose normal profile row reports `muted: null`; suppress only
+        // when explicitly muted.
+        thread["muted"].as_bool() == Some(true)
+    } else {
+        thread["muted"].as_bool() != Some(false)
+    }
+}
+fn muted_or_read(
+    thread: &Value,
+    delivery_thread_id: &str,
+    focus: Option<&Focus>,
+    target: &Target,
+    reading: bool,
+) -> bool {
+    thread_muted_for_alert(thread, delivery_thread_id)
         || reading
             && focus.is_some_and(|focus| {
                 focus.connection_id == target.connection_id
                     && focus.account_id.as_deref() == Some(target.account_id.as_str())
-                    && focus.thread_id.as_deref() == Some(target.thread_id.as_str())
+                    && focus.thread_id.as_deref() == Some(delivery_thread_id)
             })
 }
 pub fn start(app: tauri::AppHandle) -> Result<()> {
@@ -771,22 +884,24 @@ async fn alert(
         api(active, &["v1", "accounts", account, "threads", thread_id])?,
     )
     .await?;
-    if thread["muted"].as_bool() != Some(false) {
+    if thread_muted_for_alert(&thread, thread_id) {
         return Ok(());
     }
     let sender = group_sender(active, account, thread_id, &thread, &message).await;
     let (title, subtitle) = notification_heading_in(&thread, &message, sender.as_deref(), language);
-    let target = Target {
-        connection_id: active.connection.id.clone(),
-        server_id: active
-            .connection
-            .server_id
-            .clone()
-            .context("Missing hub identity")?,
-        account_id: account.into(),
-        thread_id: thread_id.into(),
-        message_id: Some(id.into()),
-    };
+    let server_id = active
+        .connection
+        .server_id
+        .as_deref()
+        .context("Missing hub identity")?;
+    let target = notification_target_for_message(
+        &active.connection.id,
+        server_id,
+        account,
+        thread_id,
+        id,
+        &message,
+    );
     let desktop = app.state::<Desktop>();
     let inner = desktop.inner.lock().await;
     if !inner.config.notifications_for(&target.server_id, account)
@@ -803,6 +918,7 @@ async fn alert(
     });
     if muted_or_read(
         &thread,
+        thread_id,
         desktop.notifications.focus.lock().await.as_ref(),
         &target,
         reading,
@@ -824,18 +940,18 @@ async fn alert(
         Instant::now(),
     );
     drop(inner);
-    let server_id = message["serverId"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned);
+    let server_id = notification_reply_server_id(&message);
     crate::notification_sound::show(
         app,
-        &title,
-        subtitle.as_deref(),
-        &body,
-        Some(target),
-        server_id,
-        sound,
+        crate::notification_sound::MessageAlert {
+            title: &title,
+            subtitle: subtitle.as_deref(),
+            body: &body,
+            delivery_thread_id: thread_id,
+            target,
+            server_id,
+            sound,
+        },
     )
     .await?;
     Ok(())
@@ -1118,6 +1234,7 @@ fn install_macos(app: &tauri::AppHandle) {
                                     account_id: call_target.account_id,
                                     thread_id: call_target.peer_id,
                                     message_id: None,
+                                    reminder_server_id: None,
                                 },
                                 server_id: None,
                             };
@@ -1220,6 +1337,9 @@ fn newer_incoming(page: &Value, message_id: &str) -> Option<bool> {
 #[cfg(target_os = "macos")]
 async fn mark_read(app: &tauri::AppHandle, payload: &Payload) -> Result<bool> {
     let target = &payload.target;
+    if target.reminder_server_id.is_some() {
+        return Ok(false);
+    }
     let Some(message_id) = target.message_id.as_deref() else {
         return Ok(false);
     };

@@ -1724,7 +1724,7 @@ test("quote navigation loads intervening history pages until its source is avail
     },
   });
   await hub.activate("a");
-  assert.equal(await hub.revealMessage("source", new AbortController().signal), true);
+  assert.equal((await hub.revealMessage("source", new AbortController().signal)).status, "found");
   assert.deepEqual(cursors, [undefined, "p2", "p3"]);
   assert.deepEqual(
     hub.snapshot().messages.map((m) => m.id),
@@ -1747,7 +1747,7 @@ test("a quote navigation stops on account/chat change and does not follow anothe
   const finding = hub.revealMessage("source", new AbortController().signal);
   await hub.select("elsewhere");
   gate.resolve(page([message("source")]));
-  assert.equal(await finding, false);
+  assert.deepEqual(await finding, { status: "cancelled" });
   assert.equal(older, 1);
   assert.equal(hub.snapshot().selected, "elsewhere");
   assert.equal(
@@ -1783,13 +1783,13 @@ test("embedded quote display needs only the page; original navigation reads hist
   await hub.activate("a");
   assert.deepEqual(cursors, [undefined]);
   assert.equal(hub.snapshot().messages[0].quote.embeddedText, "Received excerpt");
-  assert.equal((await hub.revealQuote(reply, new AbortController().signal)).id, source.id);
+  assert.equal((await hub.revealQuote(reply, new AbortController().signal)).message?.id, source.id);
   assert.deepEqual(cursors, [undefined, "older"]);
-  assert.equal((await hub.revealQuote(reply, new AbortController().signal)).id, source.id);
+  assert.equal((await hub.revealQuote(reply, new AbortController().signal)).message?.id, source.id);
   assert.deepEqual(cursors, [undefined, "older"]);
   assert.equal(hub.snapshot().messages.find((item) => item.id === reply.id).quote.embeddedText, "Received excerpt");
-  assert.equal(await hub.revealQuote({ ...reply, accountId: "other" }, new AbortController().signal), undefined);
-  assert.equal(await hub.revealQuote({ ...reply, threadId: "other" }, new AbortController().signal), undefined);
+  assert.deepEqual(await hub.revealQuote({ ...reply, accountId: "other" }, new AbortController().signal), { status: "cancelled" });
+  assert.deepEqual(await hub.revealQuote({ ...reply, threadId: "other" }, new AbortController().signal), { status: "cancelled" });
 });
 
 test("quote navigation stops after switching chats", async (t) => {
@@ -1817,7 +1817,7 @@ test("quote navigation stops after switching chats", async (t) => {
   const finding = hub.revealQuote(reply, new AbortController().signal);
   await hub.select("elsewhere");
   gate.resolve(page([{ ...message("source"), serverId: "42" }]));
-  assert.equal(await finding, undefined);
+  assert.deepEqual(await finding, { status: "cancelled" });
   assert.equal(older, 1);
   assert.ok(hub.snapshot().messages.every((item) => item.threadId === "elsewhere"));
 });

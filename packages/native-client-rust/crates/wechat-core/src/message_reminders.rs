@@ -3,8 +3,10 @@
 //!
 //! WeChat keeps the pending reminders and the official client stores none of
 //! them, so nothing here writes to the profile or a sidecar: the list is asked
-//! for each time. When one is due, WeChat posts a message to the service
-//! notifications chat (`notifymessage`), which arrives through the normal sync.
+//! for each time. When one is due, WeChat posts a notification card to the
+//! built-in reminders chat (`gh_245d55d57927`, or `notifymessage` /
+//! `notification_messages` in official profiles), which arrives through the
+//! normal sync.
 use super::*;
 use crate::downloads;
 use anyhow::ensure;

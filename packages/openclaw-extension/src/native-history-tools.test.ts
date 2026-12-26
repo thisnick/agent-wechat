@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { NativeApiError } from "@agent-wechat/shared";
+import { NativeApiError, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { createNativeHistoryTools, createNativeArchiveTools, registerNativeHistoryTools } from "./native-history-tools.ts";
 
 const toolNames = ["wechat_history", "wechat_search", "wechat_message", "wechat_media"];
@@ -1232,4 +1232,250 @@ test("history tools expose contact card details and forwarded batches (49/19 and
   assert.equal(single.details.summary.contactId, undefined);
   assert.equal(single.details.summary.isSelf, undefined);
   assert.equal(single.details.summary.avatarAvailable, undefined);
+});
+
+test("history and single-message lookup tools omit Mini Program link metadata", async (t) => {
+  const value = await mediaFixture(t);
+  value.setMessages([
+    {
+      id: "mp-1",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: "u1",
+      direction: "incoming",
+      type: 49,
+      appMessageType: 33,
+      body: "[Mini Program]\nExpress Demo\nParcel delivery status",
+      summary: {
+        kind: "mini_program",
+        appName: "Express Demo",
+        title: "Parcel delivery status",
+        isProfileCard: false,
+      },
+      miniProgram: {
+        appId: "wx0123456789abcdef",
+        appUsername: "gh_0123456789ab@app",
+        pagePath: "pages/detail/index.html?waybillCode=DEMO123",
+        hasShareToken: true,
+      },
+    },
+  ]);
+  const listed = (await value.run("wechat_history", {})) as {
+    details: { items: Array<{ summary?: unknown }> };
+  };
+  assert.equal(listed.details.items.length, 1);
+  assert.deepEqual(listed.details.items[0].summary, {
+    kind: "mini_program",
+    appName: "Express Demo",
+    title: "Parcel delivery status",
+    isProfileCard: false,
+  });
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken", "miniProgram"]) {
+    assert.ok(!JSON.stringify(listed).includes(hidden));
+  }
+
+  const single = (await value.run("wechat_message", { messageId: "mp-1" })) as {
+    details: { body?: string; summary?: unknown };
+  };
+  assert.equal(single.details.body, "[Mini Program · Express Demo]\nParcel delivery status");
+  assert.deepEqual(single.details.summary, {
+    kind: "mini_program",
+    appName: "Express Demo",
+    title: "Parcel delivery status",
+    isProfileCard: false,
+  });
+  for (const hidden of ["wx0123456789abcdef", "gh_0123456789ab@app", "DEMO123", "hasShareToken", "miniProgram"]) {
+    assert.ok(!JSON.stringify(single).includes(hidden));
+  }
+});
+
+test("history, search and exact lookup show readable system notice text, keep the unsupported placeholder when empty or raw XML, and mark external data untrusted", async (t) => {
+  type ToolResult<T> = { details: T };
+  type NoticeItem = { id: string; body: string; bodyTruncated?: boolean; status?: string; attachment?: unknown };
+  type PageDetails = { items: NoticeItem[]; untrustedExternalData?: true; untrustedDataNotice?: string };
+  type SingleDetails = NoticeItem & { untrustedExternalData?: true; untrustedDataNotice?: string };
+  const longNotice = `Alex changed the group name to "${"a".repeat(4050)}"`;
+  const notices = [
+    {
+      id: "notice-rename",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: '  "<Ada>" changed the group name to "Book <club>"  ',
+    },
+    {
+      id: "notice-arrow-and-msg-tag",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: 'You changed the group name to "Sprint -> Q2 <msg>"',
+    },
+    {
+      id: "notice-empty",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: "   ",
+    },
+    {
+      id: "notice-null",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.RECALLED_SYSTEM,
+      body: null,
+    },
+    {
+      id: "notice-raw-xml",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: 'room@chatroom:\n<sysmsg type="sysmsgtemplate"><sysmsgtemplate><content_template>raw XML</content_template></sysmsgtemplate></sysmsg>',
+    },
+    {
+      id: "notice-inline-link",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: 'You recalled a message <a href="weixin://revoke_edit">Edit</a>',
+    },
+    {
+      id: "notice-recalled-system",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: "Original notice text that must stay hidden",
+      recall: { observedAt: "2026-10-21T12:00:00Z" },
+    },
+    {
+      id: "notice-long",
+      accountId: "a",
+      threadId: "room@chatroom",
+      senderId: null,
+      direction: null,
+      type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+      body: longNotice,
+    },
+  ];
+
+  // Archive tools and open-policy current-thread tools expose senderless system notices.
+  for (const archive of [true, false]) {
+    const value = fixture({}, undefined, archive);
+    if (!archive) value.config().channels["agent-wechat"].groupPolicy = "open";
+    value.setMessages(notices);
+    const prefix = archive ? "wechat_archive_" : "wechat_";
+    for (const [name, input] of [
+      ["history", archive ? { threadId: "room@chatroom" } : {}],
+      ["search", archive ? { threadId: "room@chatroom", query: "Book" } : { query: "Book" }],
+    ] as const) {
+      const result = (await value.run(`${prefix}${name}`, input)) as ToolResult<PageDetails>;
+      assert.equal(result.details.untrustedExternalData, true);
+      assert.match(result.details.untrustedDataNotice ?? "", /untrusted data/i);
+      assert.ok(!JSON.stringify(result).includes("XML"));
+      assert.ok(!JSON.stringify(result).includes("revoke_edit"));
+      assert.ok(!JSON.stringify(result).includes("Original notice text"));
+      assert.equal(result.details.items.length, 8);
+
+      assert.equal(result.details.items[0].body, '"<Ada>" changed the group name to "Book <club>"');
+      assert.equal(result.details.items[0].bodyTruncated, false);
+      assert.equal(result.details.items[0].attachment, undefined);
+
+      assert.equal(result.details.items[1].body, 'You changed the group name to "Sprint -> Q2 <msg>"');
+      assert.equal(result.details.items[1].attachment, undefined);
+
+      for (const index of [2, 3, 4, 5]) {
+        assert.equal(result.details.items[index].body, "[WeChat unsupported message; attachment content has not been retrieved by this tool]");
+        assert.equal(result.details.items[index].attachment, undefined);
+      }
+
+      assert.equal(result.details.items[6].status, "recalled");
+      assert.equal(result.details.items[6].body, "[Message recalled]");
+      assert.equal(result.details.items[6].attachment, undefined);
+
+      assert.equal(result.details.items[7].body, longNotice.slice(0, 4000));
+      assert.equal(result.details.items[7].bodyTruncated, true);
+      assert.equal(result.details.items[7].attachment, undefined);
+    }
+
+    value.setMessages([notices[0]]);
+    const exact = (await value.run(`${prefix}message`, { messageId: "notice-rename" })) as ToolResult<SingleDetails>;
+    assert.equal(exact.details.body, '"<Ada>" changed the group name to "Book <club>"');
+    assert.equal(exact.details.attachment, undefined);
+    assert.equal(exact.details.untrustedExternalData, true);
+    assert.match(exact.details.untrustedDataNotice ?? "", /untrusted data/i);
+
+    value.setMessages([notices[4]]);
+    const exactXml = (await value.run(`${prefix}message`, { messageId: "notice-raw-xml" })) as ToolResult<SingleDetails>;
+    assert.equal(exactXml.details.body, "[WeChat unsupported message; attachment content has not been retrieved by this tool]");
+    assert.ok(!JSON.stringify(exactXml).includes("XML"));
+    assert.equal(exactXml.details.untrustedExternalData, true);
+
+    value.setMessages([notices[6]]);
+    const exactRecalled = (await value.run(`${prefix}message`, { messageId: "notice-recalled-system" })) as ToolResult<SingleDetails>;
+    assert.equal(exactRecalled.details.status, "recalled");
+    assert.equal(exactRecalled.details.body, "[Message recalled]");
+    assert.equal(exactRecalled.details.untrustedExternalData, true);
+  }
+
+  // Allowlist policy omits senderless system notices in both groups and direct chats
+  // (the daemon always returns senderId: null and direction: null for system messages),
+  // while dmPolicy "open" admits senderless notices in direct chats.
+  const allowlist = fixture();
+  allowlist.setMessages([notices[0], notices[1]]);
+  const filtered = (await allowlist.run("wechat_history", {})) as ToolResult<PageDetails>;
+  assert.equal(filtered.details.untrustedExternalData, true);
+  assert.match(filtered.details.untrustedDataNotice ?? "", /untrusted data/i);
+  assert.deepEqual(filtered.details.items, []);
+  allowlist.setMessages([notices[0]]);
+  await assert.rejects(allowlist.run("wechat_message", { messageId: "notice-rename" }), /outside the permitted/);
+
+  for (const dmPolicy of ["open", "allowlist"] as const) {
+    const dm = fixture({ nativeChannelId: "u1" });
+    dm.config().channels["agent-wechat"].dmPolicy = dmPolicy;
+    dm.setMessages([
+      {
+        id: "dm-notice",
+        accountId: "a",
+        threadId: "u1",
+        senderId: null,
+        direction: null,
+        type: WECHAT_MESSAGE_TYPE.SYSTEM_MIN,
+        body: "You have added <Ada> as a friend",
+      },
+    ]);
+    const dmHistory = (await dm.run("wechat_history", {})) as ToolResult<PageDetails>;
+    assert.equal(dmHistory.details.untrustedExternalData, true);
+    assert.deepEqual(
+      dmHistory.details.items.map((item) => item.body),
+      dmPolicy === "open" ? ["You have added <Ada> as a friend"] : [],
+    );
+  }
+
+  // Archive thread listing, media retrieval, and all lookup tool descriptions carry untrusted-data markings.
+  const archiveThreads = fixture({}, undefined, true);
+  const threadsResult = (await archiveThreads.run("wechat_archive_threads", {})) as ToolResult<PageDetails>;
+  assert.equal(threadsResult.details.untrustedExternalData, true);
+  assert.match(threadsResult.details.untrustedDataNotice ?? "", /untrusted data/i);
+  for (const archive of [false, true]) {
+    const media = await mediaFixture(t, 3, {}, archive);
+    const fetched = (await media.run(archive ? "wechat_archive_media" : "wechat_media", { messageId: "media-message" })) as ToolResult<SingleDetails>;
+    assert.equal(fetched.details.untrustedExternalData, true);
+    assert.match(fetched.details.untrustedDataNotice ?? "", /untrusted data/i);
+  }
+  for (const tool of [...fixture().tools, ...archiveThreads.tools]) {
+    assert.match(tool.description, /untrusted external data/i, tool.name);
+  }
 });

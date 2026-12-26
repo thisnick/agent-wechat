@@ -16,16 +16,25 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 /// The stored `local_type` of a pat line: `(62 << 32) | 49`.
 pub const PAT_LOCAL_TYPE: u64 = (62 << 32) | 49;
+/// The stored `local_type` of a system notice (recalls, pins, templates,
+/// payment and plain notices).
+pub(crate) const SYSTEM_NOTICE_LOCAL_TYPE: u64 = 10000;
 
 /// Whether a message's stored fields have the pat line type.
 pub(crate) fn is_pat_row(fields: &RawFields) -> bool {
     matches!(fields.get("local_type"), Some(SqlValue::Integer(kind)) if *kind == PAT_LOCAL_TYPE.to_string())
 }
 
-/// A group pat line has no sender: the patter is kept only inside its
-/// `<patinfo>`. Only that row may name the empty username as its sender.
+/// Whether a message's stored fields have the system-notice type.
+pub(crate) fn is_system_notice_row(fields: &RawFields) -> bool {
+    matches!(fields.get("local_type"), Some(SqlValue::Integer(kind)) if *kind == SYSTEM_NOTICE_LOCAL_TYPE.to_string())
+}
+
+/// A group pat line or system notice has no sender: the official client stores
+/// `real_sender_id = Name2Id("")`. Only those rows may name the empty username
+/// as their sender.
 pub(crate) fn check_sender(sender: &str, fields: &RawFields) -> Result<()> {
-    if sender.is_empty() && is_pat_row(fields) {
+    if sender.is_empty() && (is_pat_row(fields) || is_system_notice_row(fields)) {
         Ok(())
     } else {
         crate::projection::identity(sender)
@@ -33,7 +42,8 @@ pub(crate) fn check_sender(sender: &str, fields: &RawFields) -> Result<()> {
 }
 
 /// The `Name2Id` row of a message's sender. The empty username, which only a
-/// pat line may have ([`check_sender`]), maps to the row recall notices use.
+/// pat line or system notice may have ([`check_sender`]), maps to the row
+/// recall notices use.
 pub(crate) fn sender_id(tx: &Connection, sender: &str) -> Result<i64> {
     if !sender.is_empty() {
         return crate::projection::map_id(tx, "Name2Id", "user_name", sender);
@@ -305,4 +315,25 @@ fn inspect_paired_shard(
         latest,
         matching_local,
     })
+}
+
+#[cfg(test)]
+mod sender_tests {
+    use super::*;
+
+    #[test]
+    fn empty_sender_is_allowed_for_pats_and_system_notices_only() {
+        let with_type = |kind: u64| {
+            let mut fields = RawFields::new();
+            fields.insert("local_type".into(), SqlValue::Integer(kind.to_string()));
+            fields
+        };
+        assert!(check_sender("", &with_type(PAT_LOCAL_TYPE)).is_ok());
+        assert!(check_sender("", &with_type(SYSTEM_NOTICE_LOCAL_TYPE)).is_ok());
+        assert!(matches!(
+            check_sender("", &with_type(1)),
+            Err(ProfileError::InvalidQuery)
+        ));
+        assert!(check_sender("peer", &with_type(1)).is_ok());
+    }
 }

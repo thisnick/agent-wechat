@@ -16,6 +16,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Star,
   StickyNote,
   Tag,
   Trash2,
@@ -35,17 +36,14 @@ import { CloseButton } from "../ui.tsx";
 import {
   FAVORITE_FILTER_PILLS,
   FavoriteActionError,
-  favoriteDisplaySubtitle,
-  favoriteDisplayTitle,
   favoriteFilterLabel,
-  formatFavoriteShortDate,
   formatQuotaBytes,
   matchesFavoriteFilter,
   matchesLocalSearch,
   type FavoriteFilterId,
 } from "./favorites-helpers.ts";
+import { FavoriteSidebarRow } from "./favorite-sidebar-row.tsx";
 import { ConfirmFavoriteActionDialog, CreateTagDialog, RenameTagDialog } from "./favorite-tags-popover.tsx";
-import { FavoriteSidebarThumb } from "./favorite-sidebar-thumb.tsx";
 import type { FavoritesState } from "./use-favorites.ts";
 import "../primitives/spinner.css";
 import "./favorites-sidebar.css";
@@ -95,8 +93,15 @@ function FavoritesFilterStrip({ selected, onChange }: { selected: FavoriteFilter
         scrollStep={favoritesScrollStep}
       >
         {FAVORITE_FILTER_PILLS.slice(1).map((id) => (
-          <button key={id} type="button" className="filter-chip" aria-pressed={selected === id} onClick={() => onChange(selected === id ? "all" : id)}>
-            {favoriteFilterLabel(id)}
+          <button
+            key={id}
+            type="button"
+            className={`filter-chip${id === "starred" ? " fav-filter-chip-starred" : ""}`}
+            aria-pressed={selected === id}
+            onClick={() => onChange(selected === id ? "all" : id)}
+          >
+            {id === "starred" && <Star size={11} strokeWidth={1.9} aria-hidden="true" />}
+            <span>{favoriteFilterLabel(id)}</span>
           </button>
         ))}
       </HorizontalScroller>
@@ -293,47 +298,18 @@ export function FavoritesSidebar({
             </p>
           ) : (
             <div className="fav-list">
-              {visibleItems.map((item) => {
-                const detail = favorites.detailsById[item.id];
-                const selected = selectedId === item.id;
-                const title = favoriteDisplayTitle(item, detail);
-                const subtitle = favoriteDisplaySubtitle(item, detail);
-                const dateLabel = formatFavoriteShortDate(item.createdAt ?? item.updatedAt);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`fav-row ${selected ? "selected" : ""} ${item.status === "pending" ? "pending" : ""}`}
-                    aria-current={selected ? "page" : undefined}
-                    onClick={() => {
-                      favorites.clearNotice();
-                      router.push({ name: "favorite", ...here, favorite: String(item.id) });
-                    }}
-                  >
-                    <FavoriteSidebarThumb connection={connection} account={here.account} item={item} detail={detail} ensureDetail={favorites.ensureDetail} />
-                    <span className="fav-row-copy">
-                      <span className="fav-row-top">
-                        <strong className="fav-row-title">{title}</strong>
-                        {dateLabel && <time className="fav-row-date">{dateLabel}</time>}
-                      </span>
-                      {item.status === "pending" ? (
-                        <span className="fav-row-shimmer" aria-hidden="true" />
-                      ) : (
-                        subtitle && <span className="fav-row-preview">{subtitle}</span>
-                      )}
-                      {item.tags.length > 0 && (
-                        <span className="fav-row-tags">
-                          {item.tags.slice(0, 2).map((tag) => (
-                            <span key={tag.id} className="fav-row-tag">
-                              {tag.name ?? `#${tag.id}`}
-                            </span>
-                          ))}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
+              {visibleItems.map((item) => (
+                <FavoriteSidebarRow
+                  key={item.id}
+                  connection={connection}
+                  here={here}
+                  item={item}
+                  detail={favorites.detailsById[item.id]}
+                  selected={selectedId === item.id}
+                  ensureDetail={favorites.ensureDetail}
+                  onSelect={favorites.clearNotice}
+                />
+              ))}
             </div>
           )}
           <InfiniteScrollSentinel

@@ -60,10 +60,10 @@ impl Core {
         thumb: bool,
     ) -> Result<wechat_profile::CachedBytes> {
         let id = parse_id(id)?;
-        // A post this account deleted serves no media: its receipt says so
-        // without asking WeChat.
+        // A post known to be deleted (own receipt or stale-list tombstone)
+        // serves no media without asking WeChat.
         ensure!(
-            !self.moment_deleted(account, id).await?,
+            !self.moment_known_deleted(account, id).await?,
             codes::MOMENT_NOT_FOUND
         );
         // Cached verified bytes come first, without asking WeChat.
