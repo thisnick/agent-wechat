@@ -68,6 +68,17 @@ export function createNativeFacade(
       fail(res, 403, "facade_account_forbidden");
       return true;
     }
+    let resource: string | undefined;
+    try {
+      resource = pieces[3] ? decodeURIComponent(pieces[3]) : undefined;
+    } catch {
+      fail(res, 400, "invalid_facade_path");
+      return true;
+    }
+    if (resource === "unsafe") {
+      fail(res, 403, "facade_route_forbidden");
+      return true;
+    }
     if (!["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].includes(req.method ?? "")) {
       fail(res, 405, "method_not_allowed");
       return true;

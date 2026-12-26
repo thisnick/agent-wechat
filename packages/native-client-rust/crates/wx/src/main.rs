@@ -63,6 +63,7 @@ mod store_cli;
 mod transcribe_cli;
 mod transfer_commands;
 mod translate_cli;
+mod unsafe_cli;
 mod wait;
 use messages_send_args::MessageSendArgs;
 use outcome::{failure, set_exit};
@@ -327,6 +328,12 @@ enum Command {
     Store {
         #[command(subcommand)]
         command: StoreCommand,
+    },
+    /// UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG, with dedicated unsafe-* scopes).
+    #[command(hide = true)]
+    Unsafe {
+        #[command(subcommand)]
+        command: unsafe_cli::UnsafeCommand,
     },
 }
 #[derive(Subcommand)]
@@ -1302,7 +1309,8 @@ async fn serve(
     let mut options = wechat_hub::Options::new(&config.data_dir)
         .listen(config.listen)
         .token(token)
-        .computer_name(config.computer_name);
+        .computer_name(config.computer_name)
+        .allow_unsafe_protocol(config.allow_unsafe_protocol);
     if let Some(path) = &config.storage_key_file {
         options = options.storage_key_file(path);
     }

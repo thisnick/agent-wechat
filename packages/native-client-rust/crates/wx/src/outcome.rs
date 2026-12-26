@@ -56,6 +56,8 @@ struct DaemonErrorBody {
     reason: Option<Value>,
     #[serde(default)]
     upstream_status: Option<Value>,
+    #[serde(default)]
+    service_code: Option<Value>,
     /// The pin that `group_pin_limit_reached` is about.
     #[serde(default)]
     pin: Option<Value>,
@@ -166,13 +168,18 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
     let reason = safe_error_token(parsed.as_ref().and_then(|err| err.reason.as_ref()));
     let upstream_status =
         valid_upstream_status(parsed.as_ref().and_then(|err| err.upstream_status.as_ref()));
+    let service_code = parsed
+        .as_ref()
+        .and_then(|err| err.service_code.as_ref())
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok());
     let expired = if code == RECALL_WINDOW_EXPIRED {
         expired_recalls(parsed.as_ref().and_then(|err| err.expired.as_ref()))
     } else {
         Vec::new()
     };
     let exit = daemon_failure_exit(status.as_u16(), &code);
-    let message = match (&reason, upstream_status) {
+    let message = match (&reason, upstream_status, service_code) {
         _ if !expired.is_empty() => {
             let late = expired
                 .iter()
@@ -182,25 +189,37 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
                 late.collect::<Vec<_>>().join(", ")
             )
         }
-        (Some(reason), _) if code == RECALL_WINDOW_EXPIRED => {
+        (Some(reason), _, _) if code == RECALL_WINDOW_EXPIRED => {
             format!(
                 "too late to recall ({status}): {code}: {}",
                 recall_limit(reason)
             )
         }
         _ if code == "article_blocked" => "WeChat blocked this page".into(),
-        (Some(reason), Some(upstream)) => {
+        (Some(reason), Some(upstream), _) => {
             format!("daemon request failed ({status}): {code} ({reason}, upstream HTTP {upstream})")
         }
-        (Some(reason), None) => format!("daemon request failed ({status}): {code} ({reason})"),
-        (None, Some(upstream)) => {
+        (Some(reason), None, _) => format!("daemon request failed ({status}): {code} ({reason})"),
+        (None, Some(upstream), _) => {
             format!("daemon request failed ({status}): {code} (upstream HTTP {upstream})")
         }
-        (None, None) => format!("daemon request failed ({status}): {code}"),
+        (None, None, Some(svc)) => {
+            format!("daemon request failed ({status}): {code} (service code {svc})")
+        }
+        (None, None, None) => format!("daemon request failed ({status}): {code}"),
     };
     let message = match parsed.as_ref().and_then(|err| err.pin.as_ref()) {
         Some(pin) => format!("{message}: {}", full_group(pin)),
         None => message,
+    };
+    let next = match code.as_str() {
+        "unsafe_protocol_disabled" => vec![
+            "Set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml ($XDG_CONFIG_HOME/agent-wechat/server/config.toml, or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and restart the daemon.".into(),
+        ],
+        "unsafe_rpc_scope_required" => vec![
+            "Create a dedicated token with `wx tokens create <NAME> --accounts <ACCOUNT> --scopes unsafe-rpc` and pass it with --token-file or AGENT_WECHAT_TOKEN.".into(),
+        ],
+        _ => Vec::new(),
     };
     Error {
         exit,
@@ -210,7 +229,7 @@ pub fn daemon_failure(status: reqwest::StatusCode, body: &Value) -> anyhow::Erro
         expired,
         message,
         retryable: None,
-        next: Vec::new(),
+        next,
     }
     .into()
 }
@@ -330,10 +349,15 @@ pub fn daemon_failure_exit(status: u16, code: &str) -> i32 {
         | "not_authenticated"
         | "saved_device_unavailable"
         | "upstream_unavailable" => 5,
-        "favorite_change_uncertain" | "reminder_uncertain" | "text_status_uncertain" => 8,
+        "favorite_change_uncertain"
+        | "reminder_uncertain"
+        | "text_status_uncertain"
+        | "unsafe_rpc_uncertain" => 8,
         "favorite_change_rejected"
         | "reminder_refused"
         | "text_status_rejected"
+        | "unsafe_rpc_envelope_rejected"
+        | "unsafe_rpc_reply_too_large"
         | "article_blocked" => 9,
         _ if (400..500).contains(&status) => 9,
         _ => 3,

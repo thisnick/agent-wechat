@@ -110,6 +110,8 @@ payloads! {
     "OwnTextStatusView" => wechat_core::OwnTextStatusView,
     "OwnTextStatusClearResult" => wechat_core::OwnTextStatusClearResult,
     "TextStatusIconCatalog" => wechat_core::TextStatusIconCatalog,
+    "UnsafeRpcRequest" => wechat_core::UnsafeRpcRequest,
+    "UnsafeRpcResponse" => wechat_core::UnsafeRpcResponse,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -275,6 +277,7 @@ fn scope_attribute(scope: &Scope) -> String {
         Scope::None => "scope none".into(),
         Scope::Owner => "scope owner token".into(),
         Scope::One(scope) => format!("scope {scope}"),
+        Scope::Unsafe(scope) => format!("opt-in, unsafe, scope {scope} (refuses owner and admin)"),
         Scope::All(scopes) => format!("scope {}", scopes.join(" and ")),
         Scope::Depends { .. } => "scope varies".into(),
     }
@@ -585,6 +588,7 @@ fn operation(components: &Components, route: &Route) -> Value {
         Scope::None => (json!([]), None),
         Scope::Owner => (json!([{"bearer": ["owner"]}]), None),
         Scope::One(scope) => (json!([{"bearer": [scope]}]), None),
+        Scope::Unsafe(scope) => (json!([{"bearer": [scope]}]), None),
         Scope::All(scopes) => (json!([{"bearer": scopes}]), None),
         Scope::Depends { roles, note } => (json!([{"bearer": roles}]), Some(*note)),
     };
@@ -612,6 +616,11 @@ fn operation(components: &Components, route: &Route) -> Value {
     if let Some(note) = note {
         operation["description"] = json!(format!("Scope: {note}"));
         operation["x-agent-wechat-scope"] = json!("depends on the request");
+    }
+    if matches!(route.scope, Scope::Unsafe(_)) {
+        operation["x-agent-wechat-unsafe"] = json!(true);
+        operation["x-agent-wechat-scope"] =
+            json!("exact scope only (owner token and admin refused; requires allowUnsafeProtocol)");
     }
     if let Some(body) = request_body(components, route) {
         operation["requestBody"] = body;
@@ -685,6 +694,10 @@ const TAGS: &[(&str, &str)] = &[
         "tokens",
         "API tokens, which only the owner token can manage.",
     ),
+    (
+        "unsafe",
+        "Opt-in unsupported advanced routes (disabled by default; require allowUnsafeProtocol = true and dedicated unsafe-* scopes; refuse the owner token and admin).",
+    ),
 ];
 
 fn openapi() -> Value {
@@ -720,6 +733,7 @@ fn openapi() -> Value {
                     "code": {"type": "string", "description": "A stable, machine-readable error code."},
                     "reason": {"type": "string", "description": "Optional machine-readable factual reason narrowing `code`, such as an `ArticleUnavailableReason` for `article_unavailable`."},
                     "upstreamStatus": {"type": "integer", "minimum": 100, "maximum": 599, "description": "Optional upstream HTTP status code when the failure was a non-success HTTP response (set for `article_unavailable` with `reason: \"http_status\"`)."},
+                    "serviceCode": {"type": "integer", "description": "Optional integer service/envelope code returned by WeChat (set for `unsafe_rpc_envelope_rejected`)."},
                     "pin": {"allOf": [{"$ref": "#/components/schemas/GroupPin"}], "description": "For `group_pin_limit_reached`: the pin that would be replaced."},
                 },
             }},

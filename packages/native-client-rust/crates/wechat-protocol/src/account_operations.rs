@@ -1789,6 +1789,20 @@ impl NativeClient {
         .await
     }
 
+    /// Execute one raw authenticated short-link request with a final check right before
+    /// transport handoff. Request and reply bytes are redacted from `Debug` and zeroized on drop.
+    pub async fn raw_authenticated_rpc_guarded<F>(
+        &self,
+        request: crate::RawRpcRequest,
+        before_submit: F,
+    ) -> Result<crate::RawRpcReply>
+    where
+        F: FnOnce() -> Result<()> + MaybeSend + 'static,
+    {
+        self.raw_authenticated_rpc_guarded_impl(request, before_submit)
+            .await
+    }
+
     /// Read one exact OpenIM contact using optional group context and a supplied ticket.
     pub async fn lookup_openim_contact(
         &self,

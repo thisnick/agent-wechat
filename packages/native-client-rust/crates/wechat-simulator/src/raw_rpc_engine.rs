@@ -1,0 +1,104 @@
+//! Simulator handlers for raw authenticated RPC rules (`Control::RawRpcRule`, `Request::RawRpc`).
+
+use crate::contract::{RawRpcSimBehavior, RawRpcSimResponse, Session};
+use anyhow::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+use wechat_protocol::protobuf as p;
+
+pub(super) fn create(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS raw_rpc_rules(\
+           account TEXT NOT NULL,\
+           cgi INTEGER NOT NULL,\
+           path TEXT NOT NULL,\
+           behavior TEXT NOT NULL,\
+           PRIMARY KEY(account,cgi,path)\
+         );",
+    )?;
+    Ok(())
+}
+
+pub(super) fn set_rule(
+    db: &Connection,
+    account: &str,
+    cgi: u16,
+    path: &str,
+    behavior: &RawRpcSimBehavior,
+) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO raw_rpc_rules(account,cgi,path,behavior) VALUES(?1,?2,?3,?4)",
+        params![
+            account,
+            i64::from(cgi),
+            path,
+            serde_json::to_string(behavior)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn handle(
+    db: &Connection,
+    session: &Session,
+    cgi: u16,
+    path: &str,
+) -> Result<RawRpcSimResponse> {
+    let scripted: Option<String> = db
+        .query_row(
+            "SELECT behavior FROM raw_rpc_rules WHERE account=?1 AND cgi=?2 AND path=?3",
+            params![session.account, i64::from(cgi), path],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(raw) = scripted else {
+        // Default synthetic BaseResponse{ret=0} so `wx-dev` works out of the box.
+        let ok = p::message(&[p::bytes(1, &p::uint(1, 0))])?;
+        return Ok(RawRpcSimResponse {
+            body: ok,
+            cookie_updated: false,
+            envelope_error: None,
+            drop_after_submit: false,
+        });
+    };
+    let behavior: RawRpcSimBehavior = serde_json::from_str(&raw)?;
+    match behavior {
+        RawRpcSimBehavior::Reply {
+            body,
+            update_cookie,
+        } => Ok(RawRpcSimResponse {
+            body,
+            cookie_updated: update_cookie,
+            envelope_error: None,
+            drop_after_submit: false,
+        }),
+        RawRpcSimBehavior::EnvelopeRejected { code } => Ok(RawRpcSimResponse {
+            body: Vec::new(),
+            cookie_updated: false,
+            envelope_error: Some(code),
+            drop_after_submit: false,
+        }),
+        RawRpcSimBehavior::DropAfterSubmit => Ok(RawRpcSimResponse {
+            body: Vec::new(),
+            cookie_updated: false,
+            envelope_error: None,
+            drop_after_submit: true,
+        }),
+        RawRpcSimBehavior::SignOutSession => {
+            db.execute(
+                "UPDATE accounts SET revoked=1 WHERE id=?1",
+                params![session.account],
+            )?;
+            db.execute(
+                "INSERT OR REPLACE INTO saved_login_faults(account,code) VALUES(?1,?2)",
+                params![session.account, -13i64],
+            )?;
+            let ok = p::message(&[p::bytes(1, &p::uint(1, 0))])?;
+            Ok(RawRpcSimResponse {
+                body: ok,
+                cookie_updated: false,
+                envelope_error: None,
+                drop_after_submit: false,
+            })
+        }
+    }
+}

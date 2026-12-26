@@ -167,6 +167,56 @@ impl Upstream for SimulatorUpstream {
             request: request.clone(),
         })
     }
+    fn raw_authenticated_rpc_guarded(
+        &self,
+        state: &mut AccountState,
+        request: wechat_protocol::RawRpcRequest,
+        before_submit: wechat_core::upstream::TextSendGuard,
+    ) -> Result<wechat_protocol::RawRpcReply> {
+        request
+            .validate()
+            .map_err(|err| err.context(wechat_protocol::NativeRequestNotSubmitted))?;
+        let body = if let Some(scene) = request.prepend_base_request_scene() {
+            let base = wechat_protocol::wire::base_request(&state.device, state.uin, scene)
+                .map_err(|err| err.context(wechat_protocol::NativeRequestNotSubmitted))?;
+            let prefix =
+                wechat_protocol::protobuf::message(&[wechat_protocol::protobuf::bytes(1, &base)])
+                    .map_err(|err| err.context(wechat_protocol::NativeRequestNotSubmitted))?;
+            let mut combined = Vec::with_capacity(prefix.len() + request.body().len());
+            combined.extend_from_slice(&prefix);
+            combined.extend_from_slice(request.body());
+            combined
+        } else {
+            request.body().to_vec()
+        };
+        let session = self
+            .session(state)
+            .map_err(|err| err.context(wechat_protocol::NativeRequestNotSubmitted))?;
+        before_submit().map_err(|err| err.context(wechat_protocol::NativeRequestNotSubmitted))?;
+        let response: RawRpcSimResponse = self.rpc(&Request::RawRpc {
+            session,
+            cgi: request.cgi(),
+            path: request.path().to_owned(),
+            body,
+        })?;
+        if response.drop_after_submit {
+            bail!("simulator_raw_rpc_dropped");
+        }
+        if let Some(code) = response.envelope_error {
+            return Err(wechat_protocol::ServiceRejected::new(
+                wechat_protocol::Service::NativeEnvelope,
+                code,
+            )
+            .into());
+        }
+        if response.body.len() > request.max_reply_bytes() {
+            return Err(anyhow::Error::new(wechat_protocol::RawRpcReplyTooLarge));
+        }
+        Ok(wechat_protocol::RawRpcReply::new(
+            response.body,
+            response.cookie_updated,
+        ))
+    }
     fn group_pin_change_raw(
         &self,
         state: &mut AccountState,

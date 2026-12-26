@@ -1183,6 +1183,10 @@ pub fn typescript() -> String {
         NativeMediaBatch::decl(),
         wechat_core::media_types::MediaJob::decl(),
         wechat_store::OwnedMediaSource::decl(),
+        wechat_core::UnsafeRpcTransport::decl(),
+        wechat_core::UnsafeRpcBaseRequestMode::decl(),
+        wechat_core::UnsafeRpcRequest::decl(),
+        wechat_core::UnsafeRpcResponse::decl(),
     ];
     let mut output = format!(
         "// Generated from wechat-api/src/contracts.rs. Do not edit.\nexport const NATIVE_MAX_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_ORDINARY_SOURCE_BYTES = {} as const;\nexport const NATIVE_MAX_VIDEO_SOURCE_BYTES = {} as const;\n",

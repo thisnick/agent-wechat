@@ -640,6 +640,32 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     ),
     (codes::UNREQUESTED_STICKER_METADATA, 500, "operation_failed"),
     (
+        codes::UNSAFE_PROTOCOL_DISABLED,
+        403,
+        "unsafe_protocol_disabled",
+    ),
+    (
+        codes::UNSAFE_RPC_ALREADY_SUBMITTED,
+        409,
+        "unsafe_rpc_already_submitted",
+    ),
+    (
+        codes::UNSAFE_RPC_ENVELOPE_REJECTED,
+        502,
+        "unsafe_rpc_envelope_rejected",
+    ),
+    (
+        codes::UNSAFE_RPC_REPLY_TOO_LARGE,
+        502,
+        "unsafe_rpc_reply_too_large",
+    ),
+    (
+        codes::UNSAFE_RPC_SCOPE_REQUIRED,
+        403,
+        "unsafe_rpc_scope_required",
+    ),
+    (codes::UNSAFE_RPC_UNCERTAIN, 502, "unsafe_rpc_uncertain"),
+    (
         codes::UNSUPPORTED_APPLICATION_MEDIA,
         409,
         "unsupported_application_media",
@@ -783,6 +809,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         409,
         "unsupported_profile",
     ),
+    (codes::UNSUPPORTED_TRANSPORT, 400, "unsupported_transport"),
     (
         codes::UNSUPPORTED_VIDEO_CONTAINER,
         409,

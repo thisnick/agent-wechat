@@ -381,6 +381,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     singleton("event:profile-recovery-pending", "Once-only event receipt from earlier releases; no longer written."),
     kind("event:profile-wal-conversion:", Tail::Sha256, 29 + 64, KEEP, Growth::Singleton, "Once-only event receipt from earlier releases; no longer written."),
     kind("event:profile-wal-conversion-skipped:", Tail::Sha256, 37 + 64, R1, Growth::PerTraffic, "Once-only event receipt from earlier releases; no longer written."),
+    kind("unsafe-rpc:", Tail::Sha256, 11 + 64, R1, Growth::PerTraffic, "Body-free idempotency receipt (request hash, CGI, path and outcome state) preventing accidental duplicate unsafe raw RPC submissions; never stores request or reply bodies."),
 ];
 
 /// Where a key belongs.

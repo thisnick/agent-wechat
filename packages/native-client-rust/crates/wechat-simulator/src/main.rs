@@ -61,6 +61,9 @@ enum Commands {
         /// stopped and closed its store, so shutdown's own work is counted
         #[arg(long)]
         print_counts_on_exit: bool,
+        /// Enable the opt-in `/unsafe/*` routes on this simulator hub.
+        #[arg(long)]
+        allow_unsafe_protocol: bool,
     },
     /// Report, as JSON, what a stopped hub keeps in each account's sidecar
     /// store and any database copies left beside its stores. It never writes a
@@ -132,7 +135,17 @@ async fn main() -> Result<()> {
             upstream,
             listen,
             print_counts_on_exit,
-        } => hub(&data_dir, upstream, listen, print_counts_on_exit).await,
+            allow_unsafe_protocol,
+        } => {
+            hub(
+                &data_dir,
+                upstream,
+                listen,
+                print_counts_on_exit,
+                allow_unsafe_protocol,
+            )
+            .await
+        }
         Commands::Audit { data_dir } => audit::audit(&data_dir),
         Commands::Retain {
             data_dir,
@@ -183,6 +196,7 @@ async fn hub(
     upstream: SocketAddr,
     listen: SocketAddr,
     print_counts: bool,
+    allow_unsafe_protocol: bool,
 ) -> Result<()> {
     loopback(listen)?;
     loopback(upstream)?;
@@ -197,6 +211,7 @@ async fn hub(
     let store = Arc::new(wechat_store::Store::open(&hub)?);
     let core = Core::with_upstream(store, None, upstream)?;
     core.configure_profile_format_key(&[9; 16])?;
+    core.configure_allow_unsafe_protocol(allow_unsafe_protocol);
     core.start_workers()?;
     let listener = tokio::net::TcpListener::bind(listen).await?;
     println!(
