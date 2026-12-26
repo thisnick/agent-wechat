@@ -87,9 +87,9 @@ jobs:
             - Docs, state "missing": create the translation file from the English page. State "stale":
               update the existing translation to match the current English, changing only what differs.
               Keep code exactly (translate only comments and quoted example text), keep every link target
-              exactly as in English, keep imports and components, and end every heading with the English
-              heading's ID as `\{#id}`. Translate `title` and `description`; do not add `sourceHash` or
-              `banner`.
+              exactly as in English, keep imports and components, keep `\<` and `\>` escaped where English
+              escapes them, and end every heading with the English heading's ID as `\{#id}`. Translate
+              `title` and `description`; do not add `sourceHash` or `banner`.
             - Use natural, plain language. Where WeChat has its own wording, use the official WeChat
               client's wording in that language.
             - Edit only the files named in work.json.

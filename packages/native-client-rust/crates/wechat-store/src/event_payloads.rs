@@ -60,7 +60,7 @@ pub struct JobUpdatedEvent {
     pub account_id: String,
     /// ID of the attachment being downloaded. Null for sends.
     pub asset_id: Option<String>,
-    /// How many times the job has been started.
+    /// How many times the job has been started, not counting a batch's automatic retries.
     pub attempts: u32,
     /// True when a cancel has been requested for the job.
     pub cancel_requested: bool,

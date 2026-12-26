@@ -175,6 +175,9 @@ pub(crate) fn parse_mmreader_summary(
         return None;
     }
     let reader = child(app, "mmreader")?;
+    if let Some(due) = crate::due_reminders::parse_due_reminder(app, reader) {
+        return Some(due.summary);
+    }
     let template = parse_template(app, reader);
     let articles = parse_articles(app, reader);
     let template_has_fields = matches!(

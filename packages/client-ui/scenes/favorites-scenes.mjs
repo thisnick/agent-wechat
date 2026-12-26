@@ -436,4 +436,96 @@ export const favoritesScenes = [
       await expect(reader.getByRole("link", { name: "Open original" })).toHaveAttribute("href", "http://mp.weixin.qq.com/s/simulator-article");
     },
   },
+  {
+    name: "favorites-starred",
+    route: "favorite",
+    description:
+      "Favorites with starred items: gold Starred toggle in detail topbar, star icon on starred sidebar rows, and Starred filter chip backed by ?starred=true.",
+    viewports: ["desktop", "narrow"],
+    setup: async (sim) =>
+      sim.snapshot("favorites-starred", async () => {
+        const base = await standardWorld(sim);
+        const { items } = await sim.seedFavorites();
+        const chatHistory = items.find((item) => item.type === "chat_history");
+        const note = items.find((item) => item.type === "note");
+        if (!chatHistory || !note) throw new Error("Seeded favorites missing chat_history or note");
+        await sim.client.setFavoriteStarred(ACCOUNT.id, chatHistory.id, true);
+        await sim.client.setFavoriteStarred(ACCOUNT.id, note.id, true);
+        const deadline = Date.now() + 20_000;
+        for (;;) {
+          const [a, b] = await Promise.all([sim.client.favorite(ACCOUNT.id, chatHistory.id), sim.client.favorite(ACCOUNT.id, note.id)]);
+          if (a.starred === true && b.starred === true) break;
+          if (Date.now() > deadline) throw new Error("Timed out waiting for starred favorites to sync");
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        return { ...base, chatHistoryFavoriteId: String(chatHistory.id), noteFavoriteId: String(note.id) };
+      }),
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.chatHistoryFavoriteId }),
+    ready: async ({ page, expect }) => {
+      const detail = page.locator(".fav-detail-card");
+      await expect(detail.getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
+      const starBtn = page.getByRole("main").getByRole("button", { name: "Starred", exact: true });
+      await expect(starBtn).toHaveAttribute("aria-pressed", "true");
+      const viewport = page.viewportSize();
+      if (!viewport || viewport.width > 720) {
+        await expect(page.locator(".fav-row-star")).toHaveCount(2);
+      }
+    },
+    actions: async ({ page, expect }) => {
+      const viewport = page.viewportSize();
+      if (!viewport || viewport.width > 720) {
+        const filterChip = page.locator(".fav-filters").getByRole("button", { name: "Starred", exact: true });
+        await filterChip.click();
+        await expect(filterChip).toHaveAttribute("aria-pressed", "true");
+        await expect(page.locator(".fav-row")).toHaveCount(2);
+      }
+    },
+  },
+  {
+    name: "favorites-star-unknown",
+    route: "favorite",
+    description: "Favorite with unknown star status (starred: null) showing neutral Star control and explanatory info popover.",
+    viewports: ["desktop"],
+    setup: favoritesWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.chatHistoryFavoriteId }),
+    prepare: async ({ page, world }) => {
+      await page.route(new RegExp(`/v1/accounts/[^/]+/favorites/${world.chatHistoryFavoriteId}$`), async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const response = await route.fetch();
+        const json = await response.json();
+        return route.fulfill({ response, json: { ...json, starred: null } });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
+      await expect(page.getByRole("button", { name: "Star status unknown", exact: true })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Star status unknown", exact: true }).click();
+      await expect(page.getByRole("tooltip")).toContainText("WeChat’s saved copy doesn’t say whether this item is starred");
+    },
+  },
+  {
+    name: "favorites-star-error",
+    route: "favorite",
+    description: "Inline error banner when starring a favorite returns favorite_change_uncertain.",
+    viewports: ["desktop"],
+    setup: favoritesWorld,
+    target: (world) => ({ account: ACCOUNT.id, favorite: world.chatHistoryFavoriteId }),
+    prepare: async ({ page, world }) => {
+      await page.route(new RegExp(`/v1/accounts/[^/]+/favorites/${world.chatHistoryFavoriteId}$`), async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        return route.fulfill({ status: 502, json: { error: { code: "favorite_change_uncertain" } } });
+      });
+    },
+    ready: async ({ page, expect }) => {
+      await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Star", exact: true })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      await page.getByRole("button", { name: "Star", exact: true }).click();
+      await expect(page.locator(".fav-star-error")).toBeVisible();
+    },
+  },
 ];

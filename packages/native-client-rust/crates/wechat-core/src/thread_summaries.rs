@@ -387,6 +387,23 @@ mod tests {
             message["type"] = json!(kind);
             assert_eq!(message_summary(&message, None)["text"], expected);
         }
+        message["type"] = json!(10000);
+        for expected in [
+            "\"Eve\" changed the group name to \"Sprint -> Q2\"",
+            "\"<Ada>\" changed the group name to \"Book <club>\"",
+            "You changed the group name to \"Sprint -> Q2\"",
+        ] {
+            message["body"] = json!(expected);
+            assert_eq!(message_summary(&message, None)["text"], expected);
+        }
+        for raw in [
+            "<sysmsg type=\"unknown\"><k>v</k></sysmsg>",
+            "You invited Ada <_wc_custom_link_ href=\"x\">Undo</_wc_custom_link_>",
+            "You recalled a message <a href=\"weixin://revoke_edit\">Edit</a>",
+        ] {
+            message["body"] = json!(raw);
+            assert_eq!(message_summary(&message, None)["text"], "System message");
+        }
     }
 
     #[test]

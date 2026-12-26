@@ -14,7 +14,7 @@ use note_args::{AddNoteArgs, NoteBlockArg, SetNoteArgs};
 
 #[derive(Subcommand)]
 pub enum FavoriteCommand {
-    /// List favorites, newest change first, and start reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say.
+    /// List favorites, newest change first, or search saved favorites locally with --search without syncing from WeChat. Without --search, listing the first page starts reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say.
     List {
         /// Only favorites of this type, such as text, image, link, file, location or chat_history.
         #[arg(long = "type", value_name = "TYPE")]
@@ -22,6 +22,12 @@ pub enum FavoriteCommand {
         /// Only favorites with this tag, by name or ID.
         #[arg(long)]
         tag: Option<String>,
+        /// Only starred favorites. Items whose star status is unknown are left out.
+        #[arg(long)]
+        starred: bool,
+        /// Search only saved favorites on this computer without syncing from WeChat (whitespace-separated terms must all match).
+        #[arg(long, value_name = "TEXT")]
+        search: Option<String>,
         /// How many favorites to show, from 1 to 200 (default 50).
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
         limit: Option<u32>,
@@ -121,6 +127,8 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         FavoriteCommand::List {
             favorite_type,
             tag,
+            starred,
+            search,
             limit,
             cursor,
         } => {
@@ -134,6 +142,8 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                     &[
                         ("type", favorite_type),
                         ("tag", tag),
+                        ("starred", starred.then(|| "true".to_owned())),
+                        ("search", search),
                         ("limit", limit.map(|n| n.to_string())),
                         ("cursor", cursor),
                     ],

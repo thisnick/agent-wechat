@@ -963,3 +963,192 @@ fn the_view_reads_the_fields_of_each_type() {
     );
     assert_eq!(other.summary.description, None);
 }
+
+fn seed_starred_favorites(core: &Core) {
+    core.ensure_profile_database(
+        "one",
+        INTENT,
+        wechat_profile::FAVORITE_DATABASE,
+        wechat_profile::apply_initialize_favorites,
+    )
+    .unwrap();
+    let (location, keys) = core.profile_location_keys("one").unwrap();
+    let options = core.write_options("one", INTENT).unwrap();
+    wechat_profile::apply_favorite_tag_page(
+        &location,
+        &keys,
+        &[wechat_profile::FavoriteTagChange {
+            id: 7,
+            name: "work".into(),
+            deleted: false,
+            seq: 1,
+        }],
+        b"tag-1",
+        &options,
+    )
+    .unwrap();
+    let item = |id: u32, item_type: i32, update_time: u32, update_seq: u32| {
+        wechat_profile::FavoriteItemChange {
+            id,
+            item_type,
+            flag: 0,
+            update_time,
+            update_seq,
+        }
+    };
+    // Seed 6 items: 3 starred (ids 10, 12, 14), 1 unstarred (11), 1 unknown (13), 1 pending (15).
+    wechat_profile::apply_favorite_item_page(
+        &location,
+        &keys,
+        &[
+            item(10, 1, 100, 1),
+            item(11, 1, 101, 2),
+            item(12, 1, 102, 3),
+            item(13, 1, 103, 4),
+            item(14, 5, 104, 5),
+            item(15, 1, 105, 6),
+        ],
+        b"item-1",
+        &options,
+    )
+    .unwrap();
+    let detail = |id: u32, item_type: i32, time: u32, startype: Option<u8>, tag: Option<u32>| {
+        let star_xml = match startype {
+            Some(v) => format!("<startype>{v}</startype><starbizkey></starbizkey>"),
+            None => String::new(),
+        };
+        let tag_xml = tag
+            .map(|t| format!("<tagid>{t}</tagid>"))
+            .unwrap_or_default();
+        wechat_profile::FavoriteDetail {
+            id,
+            flag: 0,
+            update_time: time,
+            update_seq: time,
+            edit_count: 1,
+            xml: format!(
+                "<favitem type=\"{item_type}\"><desc>item {id}</desc><source sourcetype=\"1\">\
+                 <fromusr>wxid_synthetic</fromusr><createtime>1700000000</createtime>\
+                 <sourceid>s{id}</sourceid></source><tagidlist>{tag_xml}</tagidlist>\
+                 {star_xml}</favitem>"
+            ),
+        }
+    };
+    wechat_profile::apply_favorite_details(
+        &location,
+        &keys,
+        &[
+            detail(10, 1, 100, Some(1), Some(7)),
+            detail(11, 1, 101, Some(0), Some(7)),
+            detail(12, 1, 102, Some(1), None),
+            detail(13, 1, 103, None, Some(7)),
+            detail(14, 5, 104, Some(1), Some(7)),
+        ],
+        &options,
+    )
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stored_favorites_filters_by_starred_with_cursor_pagination() {
+    let (_temporary, _store, core, _server) = fixture(Server::default());
+    seed_starred_favorites(&core);
+
+    // starred=true pages newest-first (14, 12, then 10) and excludes unstarred (11), unknown (13), and pending (15).
+    let page1 = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                starred: Some(true),
+                limit: Some(2),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    let ids1: Vec<u32> = page1.items.iter().map(|i| i.id).collect();
+    assert_eq!(ids1, [14, 12]);
+    assert!(page1.items.iter().all(|i| i.starred == Some(true)));
+    let cursor = page1.next_cursor.expect("page 1 cursor");
+
+    let page2 = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                starred: Some(true),
+                limit: Some(2),
+                cursor: Some(cursor.clone()),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    let ids2: Vec<u32> = page2.items.iter().map(|i| i.id).collect();
+    assert_eq!(ids2, [10]);
+    assert_eq!(page2.next_cursor, None);
+
+    // Reusing a starred=true cursor with starred=false or unfiltered list is rejected,
+    // and an unfiltered cursor is rejected by starred=true.
+    for starred in [Some(false), None] {
+        let wrong = core.stored_favorites(
+            "one",
+            &FavoriteFilter {
+                starred,
+                cursor: Some(cursor.clone()),
+                ..FavoriteFilter::default()
+            },
+        );
+        assert!(
+            wrong.is_err(),
+            "starred={starred:?} must reject starred=true cursor"
+        );
+    }
+    let unfiltered_page = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                limit: Some(2),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    let unfiltered_cursor = unfiltered_page.next_cursor.expect("unfiltered cursor");
+    let cross_wrong = core.stored_favorites(
+        "one",
+        &FavoriteFilter {
+            starred: Some(true),
+            cursor: Some(unfiltered_cursor),
+            ..FavoriteFilter::default()
+        },
+    );
+    assert!(
+        cross_wrong.is_err(),
+        "starred=true must reject unfiltered cursor"
+    );
+
+    // starred=false returns only explicitly unstarred item 11 (excludes unknown 13 and pending 15).
+    let unstarred = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                starred: Some(false),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    let unstarred_ids: Vec<u32> = unstarred.items.iter().map(|i| i.id).collect();
+    assert_eq!(unstarred_ids, [11]);
+
+    // Combining starred=true with tag=7 and type=text narrows to item 10.
+    let combined = core
+        .stored_favorites(
+            "one",
+            &FavoriteFilter {
+                favorite_type: Some(FavoriteType::Text),
+                tag: Some(7),
+                starred: Some(true),
+                ..FavoriteFilter::default()
+            },
+        )
+        .unwrap();
+    let combined_ids: Vec<u32> = combined.items.iter().map(|i| i.id).collect();
+    assert_eq!(combined_ids, [10]);
+}

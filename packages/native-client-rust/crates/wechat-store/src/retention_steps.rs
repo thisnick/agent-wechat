@@ -234,12 +234,6 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
             "'pending','awaiting_contact_sync'",
         ),
         (
-            "contact_mutations",
-            "encrypted_request=x'',encrypted_receipts=x''",
-            "'succeeded','failed','cancelled'",
-            "'pending','awaiting_contact_sync'",
-        ),
-        (
             "message_forwards",
             "encrypted_request=x'',encrypted_receipts=x''",
             "'succeeded','failed','cancelled'",
@@ -278,6 +272,22 @@ pub(super) fn compact(tx: &Transaction, now: i64, budget: &mut i64) -> Result<us
             )?,
         );
     }
+    // Cancelled and non-partial failed contact mutations never await local
+    // profile projection; keep failed rows whole only while waiting on contact
+    // sync (such as a partial privacy update).
+    compacted += take(
+        budget,
+        write_found(
+            tx,
+            "UPDATE contact_mutations SET encrypted_request=x'',encrypted_receipts=x'' WHERE operation_id IN",
+            "SELECT t.operation_id FROM contact_mutations t JOIN operations o ON o.id=t.operation_id
+                WHERE length(t.encrypted_request)>0 AND o.updated_at<=?1
+                AND ((t.phase='succeeded' AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') NOT IN ('pending','awaiting_contact_sync'))
+                    OR (t.phase='failed' AND coalesce(json_extract(o.result_json,'$.profileProjection'),'')!='awaiting_contact_sync')
+                    OR t.phase='cancelled') LIMIT ?2",
+            params![before, (*budget).max(0)],
+        )?,
+    );
     // Ended calls keep their action IDs and outcomes, never their bytes.
     compacted += take(
         budget,
@@ -334,7 +344,7 @@ fn retire_send_receipts(tx: &Transaction, now: i64, budget: &mut i64) -> Result<
         retire(tx, SEND_KEY, &key, now)?;
         retire(tx, SEND_ID, &id, now)?;
         tx.execute(
-            "DELETE FROM runtime WHERE key IN ('send-projected:'||?1,'send-projection:'||?1,'send-projection:'||?1||':message-started','pat-send-reply:'||?1)",
+            "DELETE FROM runtime WHERE key IN ('send-projected:'||?1,'send-projection:'||?1,'send-projection:'||?1||':message-started','pat-send-reply:'||?1,'send-service-code:'||?1)",
             [&id],
         )?;
         tx.execute("DELETE FROM outbox WHERE id=?1", [&id])?;

@@ -10,7 +10,7 @@ use wechat_protocol::miniprogram::{
 use wechat_protocol::{Service, ServiceRejected};
 
 /// The only program the simulator knows. It refuses every other AppID.
-const APP_ID: &str = "wx0123456789abcdef";
+pub(crate) const APP_ID: &str = "wx0123456789abcdef";
 const VERSION: u32 = 7;
 /// The host the package is downloaded from. Nothing serves a `.invalid` host.
 pub(crate) const HOST: &str = "packages.simulator.invalid";

@@ -19,6 +19,7 @@ native-calls = []
 call-audio = []
 
 [dependencies]
+wechat-error = { path = "../wechat-error" }
 wechat-platform = { path = "../wechat-platform" }
 anyhow.workspace = true
 clap = { workspace = true, features = ["string"] }

@@ -176,6 +176,7 @@ impl Core {
             accepted: reply.accepted,
             correlated,
             server_message_id: reply.server_message_id.clone(),
+            service_code: reply.service_code,
         })
     }
 

@@ -1439,7 +1439,7 @@ h1 {
     padding: 8px 12px 13px;
   }
   .composer-hint {
-    font-size: 8px;
+    display: none;
   }
   .detail-panel {
     top: 72px;

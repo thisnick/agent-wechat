@@ -928,3 +928,120 @@ async fn a_completed_upload_retry_reports_why_it_was_refused() {
     let reply = owner(&app, "POST", uri, body()).await;
     assert_eq!(reply.line(), r#"503 {"error":{"code":"service_stopping"}}"#);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn upload_repairs_open_media_directory_and_refuses_symlink() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+
+    let (_temp, core, app) = setup();
+    let media_dir = core.store.root.join("accounts/one/agent/media");
+    std::fs::create_dir_all(&media_dir).unwrap();
+    std::fs::set_permissions(&media_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let parts: &[(&str, &str, &[u8])] = &[("file", "a.txt", b"synthetic")];
+    let reply = owner(&app, "POST", "/v1/accounts/one/uploads", multipart(parts)).await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{}", reply.line());
+    assert_eq!(
+        std::fs::symlink_metadata(&media_dir).unwrap().mode() & 0o777,
+        0o700
+    );
+    let upload_id = reply.json()["id"].as_str().unwrap().to_owned();
+    let (meta, _) = core.store.media_source("one", &upload_id).unwrap();
+    assert_eq!(meta.byte_length, 9);
+
+    // Replace agent/media with a symlink and verify refusal leaves target untouched.
+    std::fs::remove_dir_all(&media_dir).unwrap();
+    let outside = core.store.root.join("outside-target");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(&outside, &media_dir).unwrap();
+
+    let reply = owner(&app, "POST", "/v1/accounts/one/uploads", multipart(parts)).await;
+    assert_eq!(
+        reply.line(),
+        r#"409 {"error":{"code":"media_storage_unsafe"}}"#
+    );
+    assert_eq!(
+        std::fs::symlink_metadata(&outside).unwrap().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn upload_refuses_non_directory_media_path() {
+    let (_temp, core, app) = setup();
+    let media_dir = core.store.root.join("accounts/one/agent/media");
+    std::fs::write(&media_dir, b"not-a-directory").unwrap();
+
+    let parts: &[(&str, &str, &[u8])] = &[("file", "a.txt", b"synthetic")];
+    let reply = owner(&app, "POST", "/v1/accounts/one/uploads", multipart(parts)).await;
+    assert_eq!(
+        reply.line(),
+        r#"409 {"error":{"code":"media_storage_unsafe"}}"#
+    );
+    assert_eq!(std::fs::read(&media_dir).unwrap(), b"not-a-directory");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn media_content_repairs_open_payload_file_and_handles_symlinked_media_dir() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+
+    let (_temp, core, app) = setup();
+    let (_source, job) = prepared_sticker(&app).await;
+    let original = job["result"]["original"]["id"].as_str().unwrap().to_owned();
+    let content_uri = format!("/v1/accounts/one/media/{original}/content");
+    let media_dir = core.store.root.join("accounts/one/agent/media");
+
+    let payload_files: Vec<_> = std::fs::read_dir(&media_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
+        .collect();
+    assert!(!payload_files.is_empty());
+    for file in &payload_files {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    let reply = owner(&app, "GET", &content_uri, None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.line());
+    assert_eq!(
+        reply.body.as_ref(),
+        include_bytes!("../../wechat-simulator/fixtures/sticker.gif")
+    );
+    // At least the asset's opened payload file is now tightened to 0600.
+    assert!(payload_files
+        .iter()
+        .any(|file| std::fs::symlink_metadata(file).unwrap().mode() & 0o777 == 0o600));
+
+    // Moving agent/media and symlinking it keeps already-private 0600 reads working.
+    let moved = core.store.root.join("moved-media");
+    std::fs::rename(&media_dir, &moved).unwrap();
+    symlink(&moved, &media_dir).unwrap();
+    let reply = owner(&app, "GET", &content_uri, None).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.line());
+    assert_eq!(
+        reply.body.as_ref(),
+        include_bytes!("../../wechat-simulator/fixtures/sticker.gif")
+    );
+
+    // An open 0644 file inside a symlinked agent/media is refused without repairing its mode.
+    let moved_files: Vec<_> = std::fs::read_dir(&moved)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("bin"))
+        .collect();
+    for file in &moved_files {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let reply = owner(&app, "GET", &content_uri, None).await;
+    assert_eq!(
+        reply.line(),
+        r#"409 {"error":{"code":"media_storage_unsafe"}}"#
+    );
+    assert!(moved_files
+        .iter()
+        .all(|file| std::fs::symlink_metadata(file).unwrap().mode() & 0o777 == 0o644));
+}

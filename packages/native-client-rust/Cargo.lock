@@ -3850,6 +3850,7 @@ dependencies = [
  "wechat-error",
  "wechat-media",
  "wechat-platform",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 
@@ -4132,6 +4133,7 @@ dependencies = [
  "wechat-call-client",
  "wechat-calls",
  "wechat-core",
+ "wechat-error",
  "wechat-hub",
  "wechat-media",
  "wechat-miniprogram",

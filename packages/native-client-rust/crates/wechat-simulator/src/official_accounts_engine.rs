@@ -6,6 +6,7 @@ use wechat_protocol::official_accounts::{BizAttrEntry, BizAttrSyncReply};
 const HARBOUR_ID: &str = "gh_sim_harbour";
 const TRANSIT_ID: &str = "gh_sim_transit";
 const WEATHER_ID: &str = "gh_sim_weather";
+const COFFEE_ID: &str = "gh_sim_coffee";
 
 struct SyntheticOa {
     id: &'static str,
@@ -37,6 +38,11 @@ const WEATHER_MENU_JSON: &str = concat!(
     r#"{"ServiceType":1,"MMBizMenu":{"button_list":["#,
     r#"{"id":"301","name":"Marine Forecast","type":1,"key":"sim_marine"},"#,
     r#"{"id":"302","name":"Radar","type":2,"value":"https://weather.simulator.invalid/radar"}"#,
+    r#"]}}"#,
+);
+const COFFEE_MENU_JSON: &str = concat!(
+    r#"{"ServiceType":0,"MMBizMenu":{"button_list":["#,
+    r#"{"id":"401","name":"冲煮指南","type":1,"key":"sim_brew"}"#,
     r#"]}}"#,
 );
 
@@ -73,6 +79,17 @@ const SYNTHETIC_OAS: &[SyntheticOa] = &[
         default_followed: false,
         default_starred: false,
         welcome_text: "Welcome to Harbour Weather. Coastal breeze 12 kt, clear visibility.",
+    },
+    SyntheticOa {
+        id: COFFEE_ID,
+        nickname: "山海咖啡志",
+        alias: "shanhaicoffee",
+        signature: "手冲咖啡器具、烘焙笔记与产区风味。",
+        verify_info: "山海咖啡实验室",
+        external_info: COFFEE_MENU_JSON,
+        default_followed: false,
+        default_starred: false,
+        welcome_text: "欢迎关注山海咖啡志。",
     },
 ];
 
@@ -295,6 +312,19 @@ pub(super) fn follow(db: &Connection, account: &str, fields: &[p::Field]) -> Res
         now.saturating_add(1),
     )?;
     super::append(db, account, &welcome)?;
+    if oa.id == COFFEE_ID {
+        let push_xml = coffee_multi_article_push_xml();
+        let (_, push_cmd) = super::store_message(
+            db,
+            account,
+            49,
+            COFFEE_ID,
+            &self_user,
+            (push_xml.as_bytes(), ""),
+            now.saturating_add(2),
+        )?;
+        super::append(db, account, &push_cmd)?;
+    }
     super::notify(db, account, 1)?;
     p::message(&[p::bytes(1, &p::int32(1, 0)), p::bytes(2, oa.id.as_bytes())])
 }
@@ -308,6 +338,26 @@ pub(super) fn unfollow(db: &Connection, account: &str, username: &str) -> Result
     super::append(db, account, &SyncCommand { id: 2, payload })?;
     super::notify(db, account, 1)?;
     Ok(())
+}
+
+fn coffee_multi_article_push_xml() -> String {
+    let cover_url = "http://mp.weixin.qq.com/s/simulator-article";
+    let second_url = "http://mp.weixin.qq.com/s/simulator-article-2";
+    format!(
+        "<msg><appmsg appid=\"\" sdkver=\"0\"><title>浅烘咖啡豆入门</title>\
+         <des>埃塞俄比亚产区风味速览</des><type>5</type><url>{cover_url}</url>\
+         <mmreader><publisher><username>{COFFEE_ID}</username><nickname>山海咖啡志</nickname></publisher>\
+         <category count=\"2\">\
+         <item><title><![CDATA[浅烘咖啡豆入门]]></title>\
+         <url><![CDATA[{cover_url}]]></url>\
+         <digest><![CDATA[埃塞俄比亚产区风味速览]]></digest>\
+         <pub_time>1700001800</pub_time></item>\
+         <item><title><![CDATA[手冲滤杯与水温指南]]></title>\
+         <url><![CDATA[{second_url}]]></url>\
+         <digest><![CDATA[从研磨度到 pour-over 萃取时间]]></digest>\
+         <pub_time>1700001800</pub_time></item>\
+         </category></mmreader></appmsg><fromusername>{COFFEE_ID}</fromusername></msg>"
+    )
 }
 
 fn multi_article_push_xml() -> String {
@@ -446,6 +496,23 @@ pub(super) fn sync_attributes(
                 BizAttrEntry {
                     key: "ExternalInfo".into(),
                     value: WEATHER_MENU_JSON.into(),
+                },
+            ],
+        }),
+        COFFEE_ID => Ok(BizAttrSyncReply {
+            last_attr_version: b"sim-coffee-v2".to_vec(),
+            attributes: vec![
+                BizAttrEntry {
+                    key: "NickName".into(),
+                    value: "山海咖啡志".into(),
+                },
+                BizAttrEntry {
+                    key: "Signature".into(),
+                    value: "手冲咖啡器具、烘焙笔记与产区风味。".into(),
+                },
+                BizAttrEntry {
+                    key: "ExternalInfo".into(),
+                    value: COFFEE_MENU_JSON.into(),
                 },
             ],
         }),

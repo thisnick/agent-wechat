@@ -107,14 +107,16 @@
   font-size: 12px;
   font-weight: 550;
   color: var(--ink);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.fav-action-btn:hover,
-.fav-subtle-btn:hover {
+.fav-action-btn:hover:not(:disabled),
+.fav-subtle-btn:hover:not(:disabled) {
   background: #f2f2f3;
 }
 
-.fav-action-btn.danger:hover {
+.fav-action-btn.danger:hover:not(:disabled) {
   border-color: #e4bdb6;
   background: #fdf2f0;
   color: #a93222;
@@ -386,8 +388,8 @@
 }
 
 .dark .fav-cancel-link:hover,
-.dark .fav-action-btn:hover,
-.dark .fav-subtle-btn:hover {
+.dark .fav-action-btn:hover:not(:disabled),
+.dark .fav-subtle-btn:hover:not(:disabled) {
   background: #353537;
 }
 
@@ -410,7 +412,7 @@
   color: #b4b3b8;
 }
 
-.dark .fav-action-btn.danger:hover {
+.dark .fav-action-btn.danger:hover:not(:disabled) {
   border-color: #6d3a33;
   background: #3e2623;
   color: #f2b4aa;
@@ -444,6 +446,18 @@
   }
 }
 
+@media (max-width: 560px) {
+  .fav-detail-actions .fav-action-btn:not(.fav-star-btn) {
+    padding: 0 8px;
+    min-width: 32px;
+    justify-content: center;
+  }
+
+  .fav-detail-actions .fav-action-btn:not(.fav-star-btn) span {
+    display: none;
+  }
+}
+
 @media (max-width: 440px) {
   .fav-detail-topbar {
     gap: 6px;
@@ -458,6 +472,18 @@
   }
 
   .fav-type-pill span {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .fav-detail-actions .fav-action-btn.fav-star-btn {
+    padding: 0 8px;
+    min-width: 32px;
+    justify-content: center;
+  }
+
+  .fav-detail-actions .fav-action-btn.fav-star-btn span {
     display: none;
   }
 }

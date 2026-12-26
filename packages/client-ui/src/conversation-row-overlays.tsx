@@ -5,6 +5,7 @@ import { formatLocale, t } from "./i18n.ts";
 import type { FoldState, ThreadFolding } from "./thread-folding.ts";
 import type { PreferenceState, ThreadMuting, ThreadPinning } from "./thread-pinning.ts";
 import { threadBadgeCount, threadPreview } from "./thread-preview.ts";
+import type { ThreadUnread, ThreadUnreadState } from "./thread-unread.ts";
 import { Icon } from "./ui.tsx";
 
 export function ThreadInfoCard({
@@ -68,7 +69,10 @@ export function ThreadRowMenu({
   menuId,
   name,
   anchor,
+  contextPoint,
   isGroup,
+  unread,
+  unreadModel,
   pin,
   pinModel,
   pinLabel,
@@ -83,7 +87,10 @@ export function ThreadRowMenu({
   menuId: string;
   name: string;
   anchor: DOMRect | undefined;
+  contextPoint?: { x: number; y: number } | null;
   isGroup: boolean;
+  unread: ThreadUnreadState;
+  unreadModel: ThreadUnread;
   pin: PreferenceState<"pinned">;
   pinModel: ThreadPinning;
   pinLabel: string;
@@ -94,6 +101,8 @@ export function ThreadRowMenu({
   foldModel: ThreadFolding;
   close: (restore?: boolean) => void;
 }) {
+  const showUnreadItem = unread.unread ? unread.canMarkRead : unread.supported;
+  const unreadLabel = unread.unread ? t("conversationRow.markAsRead") : t("conversationRow.markAsUnread");
   const foldLabel = fold.folded ? t("threadFold.moveOutOfMinimized") : isGroup ? t("threadFold.minimizeGroup") : t("threadFold.minimizeChat");
   const foldTitle = fold.muteRequired
     ? isGroup
@@ -102,6 +111,9 @@ export function ThreadRowMenu({
     : fold.folded === null
       ? t("threadFold.stateUnavailable")
       : undefined;
+
+  const baseTop = contextPoint ? contextPoint.y + 2 : (anchor?.bottom ?? 8) + 4;
+  const baseLeft = contextPoint ? contextPoint.x : (anchor?.right ?? 8) - 188;
 
   return createPortal(
     <div
@@ -112,8 +124,8 @@ export function ThreadRowMenu({
       aria-label={t("conversationRow.actions", { name })}
       className="thread-row-menu"
       style={{
-        top: Math.max(8, Math.min((anchor?.bottom ?? 8) + 4, innerHeight - 210)),
-        left: Math.max(8, Math.min((anchor?.right ?? 8) - 180, innerWidth - 188)),
+        top: Math.max(8, Math.min(baseTop, innerHeight - 250)),
+        left: Math.max(8, Math.min(baseLeft, innerWidth - 204)),
       }}
       onKeyDown={(event) => {
         const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
@@ -139,6 +151,25 @@ export function ThreadRowMenu({
         }
       }}
     >
+      {showUnreadItem && (
+        <>
+          <button
+            type="button"
+            role="menuitem"
+            className="is-featured"
+            disabled={unread.disabled}
+            title={unread.permissionDenied ? t("conversationRow.readStatePermission") : undefined}
+            onClick={() => {
+              close(true);
+              void unreadModel.toggle();
+            }}
+          >
+            <Icon name={unread.unread ? "mail-open" : "mail"} />
+            {unreadLabel}
+          </button>
+          <hr className="menu-divider" />
+        </>
+      )}
       {fold.supported && (
         <button
           type="button"

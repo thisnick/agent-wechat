@@ -8,6 +8,32 @@ pub(super) fn event(tx: &rusqlite::Transaction<'_>, intent: &SendIntent) -> Resu
     Ok(())
 }
 impl Store {
+    /// Mark a send as refused by WeChat and keep the code WeChat gave.
+    pub fn reject_send(&self, account: &str, id: &str, service_code: i32) -> Result<SendIntent> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let changed = tx.execute(
+                "UPDATE outbox SET state='failed',error_code='service_rejected' \
+                 WHERE id=?1 AND state!='cancelled'",
+                [id],
+            )?;
+            // In a note, because the outbox has no column for it.
+            if changed == 1 && service_code != 0 {
+                tx.execute(
+                    "INSERT INTO runtime(key,value) VALUES(?1,?2) \
+                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    params![
+                        format!("send-service-code:{id}"),
+                        service_code.to_string().as_bytes()
+                    ],
+                )?;
+            }
+            let intent = read_send(&tx, account, id)?;
+            event(&tx, &intent)?;
+            tx.commit()?;
+            Ok(intent)
+        })
+    }
     /// Admit one protected read notification while atomically checking logout.
     /// An existing receipt must never be replaced by a fresh submission.
     pub fn begin_read_notification(
@@ -212,6 +238,49 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_refused_send_keeps_the_service_code() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(&temp.path().join("data")).unwrap();
+        store.create_account("one").unwrap();
+        let queue = |key: &str| {
+            let (send, _) = store
+                .create_send("one", key, "peer", "hash", b"sealed", "client")
+                .unwrap();
+            send.id
+        };
+        let refused = store.reject_send("one", &queue("a"), -24).unwrap();
+        assert_eq!(refused.state, "failed");
+        assert_eq!(refused.error_code.as_deref(), Some("service_rejected"));
+        assert_eq!(refused.service_code, Some(-24));
+        assert_eq!(store.send("one", &refused.id).unwrap(), refused);
+        let events = store.events("one", 0, 100).unwrap();
+        assert_eq!(events.last().unwrap().data["serviceCode"], -24);
+
+        let other = store.reject_send("one", &queue("b"), 0).unwrap();
+        assert_eq!((other.state.as_str(), other.service_code), ("failed", None));
+
+        let cancelled = queue("c");
+        store
+            .update_send("one", &cancelled, "cancelled", None, None)
+            .unwrap();
+        let kept = store.reject_send("one", &cancelled, -24).unwrap();
+        assert_eq!(
+            (kept.state.as_str(), kept.service_code),
+            ("cancelled", None)
+        );
+
+        let audit = store.control("one", |db| crate::audit_runtime(db)).unwrap();
+        assert_eq!((audit.unknown_rows, audit.malformed_rows), (0, 0));
+
+        // Retiring the refused send after 90 days removes its send-service-code note.
+        let code_key = format!("send-service-code:{}", refused.id);
+        assert!(store.runtime("one", &code_key).unwrap().is_some());
+        store
+            .retention_step("one", crate::unix_seconds() + 91 * 86_400, 1000)
+            .unwrap();
+        assert!(store.runtime("one", &code_key).unwrap().is_none());
+    }
     #[test]
     fn read_notification_admission_preserves_existing_receipts_and_logout_fences() {
         let temp = tempfile::tempdir().unwrap();

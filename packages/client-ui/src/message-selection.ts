@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MessageForwardMode, NativeMessage } from "@agent-wechat/shared";
+import type { BatchRecallAttempt } from "./batch-recall-helpers.ts";
+import { canBatchRecallSelection } from "./batch-recall-helpers.ts";
 import type { Connection } from "./connection.ts";
 import { canDownloadMessage, canSelectMessage, MAX_SELECTED_MESSAGES } from "./download-helpers.ts";
 import { canForwardMessage, type ForwardAttempt } from "./forward-helpers.ts";
@@ -15,8 +17,13 @@ export type DownloadDialogState = {
   messages: NativeMessage[];
 };
 
+export type BatchRecallDialogState = {
+  sourceThreadId: string;
+  messages: NativeMessage[];
+};
+
 /**
- * Manages thread-scoped multi-select state plus the Forward and Download modals.
+ * Manages thread-scoped multi-select state plus the Forward, Download, and Batch Recall modals.
  */
 export function useMessageSelection({
   connection,
@@ -25,6 +32,7 @@ export function useMessageSelection({
   messages,
   forwardEnabled,
   downloadEnabled,
+  recallEnabled = false,
 }: {
   connection: Connection;
   account: string | null;
@@ -32,6 +40,7 @@ export function useMessageSelection({
   messages: NativeMessage[];
   forwardEnabled: boolean;
   downloadEnabled: boolean;
+  recallEnabled?: boolean;
 }) {
   const [selection, setSelection] = useState<{
     threadId: string;
@@ -39,7 +48,9 @@ export function useMessageSelection({
   } | null>(null);
   const [forwardDialog, setForwardDialog] = useState<ForwardDialogState | null>(null);
   const [downloadDialog, setDownloadDialog] = useState<DownloadDialogState | null>(null);
+  const [batchRecallDialog, setBatchRecallDialog] = useState<BatchRecallDialogState | null>(null);
   const forwardAttempts = useRef(new Map<string, ForwardAttempt>());
+  const batchRecallAttempts = useRef(new Map<string, BatchRecallAttempt>());
 
   const scopeRef = useRef({ account, connection });
   useEffect(() => {
@@ -50,7 +61,9 @@ export function useMessageSelection({
     setSelection(null);
     setForwardDialog(null);
     setDownloadDialog(null);
+    setBatchRecallDialog(null);
     forwardAttempts.current.clear();
+    batchRecallAttempts.current.clear();
   }, [account, connection]);
 
   useEffect(() => {
@@ -60,12 +73,12 @@ export function useMessageSelection({
   const selectingForThread = !!selection && selection.threadId === selectedThreadId;
   const selectedIds = useMemo(() => new Set(selectingForThread ? selection.ids : []), [selectingForThread, selection]);
   const selectedMessages = useMemo(
-    () => (selectingForThread ? messages.filter((m) => selectedIds.has(m.id) && canSelectMessage(m, { forwardEnabled, downloadEnabled })) : []),
-    [selectingForThread, messages, selectedIds, forwardEnabled, downloadEnabled],
+    () => (selectingForThread ? messages.filter((m) => selectedIds.has(m.id) && canSelectMessage(m, { forwardEnabled, downloadEnabled, recallEnabled })) : []),
+    [selectingForThread, messages, selectedIds, forwardEnabled, downloadEnabled, recallEnabled],
   );
 
   function canSelect(message: NativeMessage): boolean {
-    return canSelectMessage(message, { forwardEnabled, downloadEnabled });
+    return canSelectMessage(message, { forwardEnabled, downloadEnabled, recallEnabled });
   }
 
   function startSelect(message: NativeMessage) {
@@ -175,6 +188,16 @@ export function useMessageSelection({
     });
   }
 
+  function openBatchRecall() {
+    if (!selectedThreadId || !recallEnabled || !canBatchRecallSelection(selectedMessages)) {
+      return;
+    }
+    setBatchRecallDialog({
+      sourceThreadId: selectedThreadId,
+      messages: selectedMessages,
+    });
+  }
+
   return {
     selectingForThread,
     selectedIds,
@@ -183,7 +206,10 @@ export function useMessageSelection({
     setForwardDialog,
     downloadDialog,
     setDownloadDialog,
+    batchRecallDialog,
+    setBatchRecallDialog,
     forwardAttempts,
+    batchRecallAttempts,
     canSelect,
     startSelect,
     startSelectMany,
@@ -194,6 +220,7 @@ export function useMessageSelection({
     downloadMany,
     openForward,
     openDownload,
+    openBatchRecall,
     clearSelection: () => setSelection(null),
   };
 }

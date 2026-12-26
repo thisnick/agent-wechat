@@ -85,7 +85,11 @@ export class NativeSocialMethods extends NativeImageMethods {
   deleteContactLabel(accountId: string, labelId: number): Promise<NativeOperation> {
     return this.request(`v1/accounts/${id(accountId)}/contact-labels/${labelPath(labelId)}`, { method: "DELETE" });
   }
-  /** List the Moments feed, or one person's album, newest first. The first page is read from WeChat and stored in the profile. */
+  /**
+   * List the Moments feed, or one person's album, newest first, or search saved posts locally in
+   * `sns.db` with `search` without contacting WeChat. Without `search`, the first page is read
+   * from WeChat and stored in the profile.
+   */
   moments(accountId: string, query: MomentsQuery = {}, signal?: AbortSignal): Promise<MomentPage> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));
@@ -224,7 +228,10 @@ export class NativeSocialMethods extends NativeImageMethods {
   refreshOfficialAccount(accountId: string, officialAccountId: string, signal?: AbortSignal): Promise<OfficialAccount> {
     return this.request(`v1/accounts/${id(accountId)}/official-accounts/${id(officialAccountId)}/refresh`, { method: "POST", signal });
   }
-  /** Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article pushes. */
+  /**
+   * Read saved Official Account article pushes in newest-first order, expanding every article item in multi-article
+   * pushes, or filtering locally to matching articles while preserving each item's original `index` when `search` is set.
+   */
   officialAccountsFeed(accountId: string, query: OfficialAccountFeedQuery = {}, signal?: AbortSignal): Promise<OfficialAccountFeed> {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, String(value));

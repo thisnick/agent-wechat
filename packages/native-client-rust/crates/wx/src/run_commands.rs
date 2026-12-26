@@ -483,13 +483,24 @@ async fn messages(
         MessageCommand::Sends { command } => sends(r, command).await?,
         MessageCommand::List {
             thread,
+            search,
+            kind,
             cursor,
             limit,
         } => {
+            let route = match thread {
+                Some(thread) => r.path(&format!("threads/{}/messages", encode(&thread)))?,
+                None => r.path("messages")?,
+            };
             let page = r
                 .get(&query(
-                    r.path(&format!("threads/{}/messages", encode(&thread)))?,
-                    &[("cursor", cursor), ("limit", limit.map(|v| v.to_string()))],
+                    route,
+                    &[
+                        ("search", search),
+                        ("kind", kind),
+                        ("cursor", cursor),
+                        ("limit", limit.map(|v| v.to_string())),
+                    ],
                 ))
                 .await?;
             output.messages(&page)?;

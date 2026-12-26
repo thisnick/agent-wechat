@@ -7,8 +7,14 @@ pub mod engine;
 #[cfg(test)]
 mod inbound_quote_tests;
 #[cfg(test)]
+mod local_search_tests;
+#[cfg(test)]
 mod media_reply_tests;
+mod message_reading_fixture;
+mod message_reminders_fixture;
 mod miniprogram_fixture;
+#[cfg(test)]
+mod official_accounts_search_tests;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod test_hub;

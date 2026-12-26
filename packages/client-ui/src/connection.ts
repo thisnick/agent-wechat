@@ -14,14 +14,19 @@ import { MediaOutbox, validPendingMediaBatch, type PendingMedia } from "./media-
 import { AttachmentDrafts } from "./attachment-drafts.ts";
 import { AvatarCache } from "./avatar-cache.ts";
 import { clearCardAvatars, closeCardAvatars, invalidateCardAvatar } from "./card-avatar-cache.ts";
+import { ContactRemarkImageCache } from "./contact-remark-image.ts";
 import { MediaInbox } from "./media-inbox.ts";
 import { FavoriteMediaStore } from "./favorites/favorite-media-store.ts";
 import { OwnCoverCache } from "./me/own-cover-cache.ts";
 import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
+import { applyTranscriptPatch, applyTranslationPatch } from "./message-patch.ts";
+import { MessageReadingStore } from "./message-reading.ts";
+import { MessageRemindersStore, REMINDER_NOTIFICATION_THREADS } from "./message-reminders-helpers.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
+import { ThreadUnread } from "./thread-unread.ts";
 import { validQuoteReference } from "./reply.ts";
 import { validMentionReceipt } from "./mentions.ts";
 import { previewFetch, previewMediaUrl, previewWebSocketFactory } from "./preview-transport.ts";
@@ -56,10 +61,13 @@ export type Connection = {
   attachmentDrafts: AttachmentDrafts;
   close: () => void;
   avatars: AvatarCache;
+  contactRemarkImages: ContactRemarkImageCache;
   incomingMedia: MediaInbox;
   favoriteMedia: FavoriteMediaStore;
   momentMedia: MomentMediaCache;
   ownCover: OwnCoverCache;
+  messageReading: MessageReadingStore;
+  messageReminders: MessageRemindersStore;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
   clearLogout: (account: string) => void;
@@ -67,6 +75,7 @@ export type Connection = {
   threadPinning: (account: string, target: string) => ThreadPinning;
   threadMuting: (account: string, target: string) => ThreadMuting;
   threadFolding: (account: string, target: string) => ThreadFolding;
+  threadUnread: (account: string, target: string) => ThreadUnread;
   calls: (account: string) => CallController;
 };
 export async function connect(
@@ -193,16 +202,32 @@ export async function connect(
   const media = new Map<string, MediaOutbox>();
   const attachmentDrafts = new AttachmentDrafts();
   const avatars = new AvatarCache(client, Date.now, () => !session.snapshot().opening, persistent);
+  const contactRemarkImages = new ContactRemarkImageCache(client, { persistent });
   const incomingMedia = new MediaInbox(client, persistent);
   const favoriteMedia = new FavoriteMediaStore(client);
   const momentMedia = new MomentMediaCache(client);
   const ownCover = new OwnCoverCache(client, { persistent });
+  const messageReading = new MessageReadingStore(client, {
+    onTranscript(account, messageId, transcript) {
+      session.patchMessage(account, messageId, (message) => applyTranscriptPatch(message, transcript));
+    },
+    onTranslation(account, messageId, translation) {
+      session.patchMessage(account, messageId, (message) => applyTranslationPatch(message, translation));
+    },
+  });
+  const stopReadingReconcile = session.subscribe(() => {
+    if (messageReading.hasOverrides()) messageReading.reconcileMessages(session.snapshot().messages);
+  });
+  const messageReminders = new MessageRemindersStore(client);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
     favoriteMedia.clear(account);
     momentMedia.clear(account);
     ownCover.clear(account);
+    messageReading.clearAccount(account);
+    messageReminders.clearAccount(account);
+    contactRemarkImages.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
   });
@@ -214,9 +239,20 @@ export async function connect(
   });
   const stopMediaInvalidation = session.onMediaInvalidated((account, messageId) => {
     incomingMedia.invalidateMessage(account, messageId);
+    messageReading.invalidateMessage(account, messageId);
     invalidateCardAvatar(client, account, messageId);
   });
   const stopOwnProfileAvatar = session.onEvent((event, account) => {
+    if (
+      event.kind === "message.committed" &&
+      event.data.origin === "live" &&
+      event.data.direction === "incoming" &&
+      typeof event.data.threadId === "string" &&
+      REMINDER_NOTIFICATION_THREADS.has(event.data.threadId)
+    ) {
+      void messageReminders.refresh(account);
+      return;
+    }
     if (event.kind !== "contact.updated" || event.data.source !== "remote_sync") return;
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername && event.data.contactId === ownUsername) {
@@ -224,6 +260,8 @@ export async function connect(
     }
   });
   const stopOwnProfileAvatarGap = session.onEventGap((account) => {
+    messageReading.clearAccount(account);
+    void messageReminders.refresh(account);
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername) void avatars.revalidateOwn(account, ownUsername).catch(() => {});
   });
@@ -231,6 +269,7 @@ export async function connect(
   const pins = new Map<string, ThreadPinning>();
   const mutes = new Map<string, ThreadMuting>();
   const folds = new Map<string, ThreadFolding>();
+  const unreads = new Map<string, ThreadUnread>();
   const callControllers = new Map<string, CallController>();
   const stopSignOut = session.onSignedOut((account) => {
     attachmentDrafts.clear(account);
@@ -238,6 +277,9 @@ export async function connect(
     favoriteMedia.clear(account);
     momentMedia.clear(account);
     ownCover.clear(account);
+    messageReading.clearAccount(account);
+    messageReminders.clearAccount(account);
+    contactRemarkImages.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
     media.get(account)?.close();
@@ -263,6 +305,11 @@ export async function connect(
       if ((JSON.parse(key) as string[])[0] === account) {
         fold.close();
         folds.delete(key);
+      }
+    for (const [key, unread] of unreads)
+      if ((JSON.parse(key) as string[])[0] === account) {
+        unread.close();
+        unreads.delete(key);
       }
     for (const [key, group] of groups)
       if ((JSON.parse(key) as string[])[0] === account) {
@@ -319,6 +366,9 @@ export async function connect(
       favoriteMedia.clear(account);
       momentMedia.clear(account);
       ownCover.clear(account);
+      messageReading.clearAccount(account);
+      messageReminders.clearAccount(account);
+      contactRemarkImages.clear(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
       await session.clearLocalCache(account);
@@ -346,20 +396,25 @@ export async function connect(
       void persistent.close();
       for (const queue of media.values()) queue.close();
       avatars.close();
+      contactRemarkImages.close();
       closeCardAvatars(client);
       stopMedia();
       stopSettings();
       stopMediaInvalidation();
+      stopReadingReconcile();
       stopOwnProfileAvatar();
       stopOwnProfileAvatarGap();
       incomingMedia.close();
       favoriteMedia.close();
       momentMedia.close();
       ownCover.close();
+      messageReading.close();
+      messageReminders.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
       for (const mute of mutes.values()) mute.close();
       for (const fold of folds.values()) fold.close();
+      for (const unread of unreads.values()) unread.close();
       for (const group of groups.values()) group.close();
       for (const call of callControllers.values()) call.close();
       callControllers.clear();
@@ -385,10 +440,13 @@ export async function connect(
       return controller;
     },
     avatars,
+    contactRemarkImages,
     incomingMedia,
     favoriteMedia,
     momentMedia,
     ownCover,
+    messageReading,
+    messageReminders,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);
@@ -442,6 +500,15 @@ export async function connect(
         folds.set(key, fold);
       }
       return fold;
+    },
+    threadUnread(account, target) {
+      const key = JSON.stringify([account, target]);
+      let unread = unreads.get(key);
+      if (!unread) {
+        unread = new ThreadUnread(session, account, target);
+        unreads.set(key, unread);
+      }
+      return unread;
     },
     clearLogout(account) {
       saveLogout(account, null);
