@@ -667,3 +667,41 @@ async fn downloads_leave_the_account_lock_free_while_their_bytes_move() {
         assert_lock_free(&core, &cdn, &what);
     }
 }
+
+#[test]
+fn finish_media_send_records_service_code_on_rejection_and_keeps_native_receipt() {
+    let (_dir, core, _cdn, _starts, id) = media_send(MediaKind::Image, None);
+    core.finish_media_send(
+        "one",
+        &id,
+        MediaSendResult {
+            status: SendStatus::Rejected,
+            service_code: -24,
+            server_message_id: None,
+            client_id_matches: Some(true),
+        },
+    )
+    .unwrap();
+    let job = core.media_job("one", &id).unwrap();
+    assert_eq!(job.state, "failed");
+    assert_eq!(job.result["serviceCode"], -24);
+    assert_eq!(job.result["nativeReceipt"]["serviceCode"], -24);
+    assert_eq!(job.result["nativeReceipt"]["status"], "rejected");
+
+    let (_dir2, core2, _cdn2, _starts2, id2) = media_send(MediaKind::File, None);
+    core2
+        .finish_media_send(
+            "one",
+            &id2,
+            MediaSendResult {
+                status: SendStatus::Rejected,
+                service_code: 0,
+                server_message_id: None,
+                client_id_matches: Some(true),
+            },
+        )
+        .unwrap();
+    let job2 = core2.media_job("one", &id2).unwrap();
+    assert_eq!(job2.state, "failed");
+    assert!(job2.result.get("serviceCode").is_none());
+}

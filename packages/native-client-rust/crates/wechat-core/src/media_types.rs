@@ -291,7 +291,8 @@ pub struct MediaJob {
     #[ts(type = "number | null")]
     pub total_bytes: Option<u64>,
     /// Details of the outcome. Its fields depend on the job, and it is null until there is
-    /// something to report. A `send_batch` job reports a `MediaBatchResult`.
+    /// something to report. When WeChat refused a media or sticker send, `result.serviceCode`
+    /// holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
     #[ts(type = "unknown")]
     pub result: Value,
     /// When the job was created, as an RFC 3339 time.

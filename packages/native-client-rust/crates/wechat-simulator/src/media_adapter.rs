@@ -336,7 +336,13 @@ pub(super) fn submit(
         } else {
             SendStatus::Rejected
         },
-        service_code: if reply.accepted { 0 } else { -1 },
+        service_code: if reply.accepted {
+            0
+        } else if reply.service_code != 0 {
+            reply.service_code
+        } else {
+            -1
+        },
         server_message_id: reply.server_id,
         client_id_matches: Some(true),
     })
@@ -572,6 +578,7 @@ mod tests {
             let body = serde_json::to_string(&SendReply {
                 accepted: true,
                 server_id: Some("9001".into()),
+                service_code: 0,
             })
             .unwrap();
             let resp = format!(

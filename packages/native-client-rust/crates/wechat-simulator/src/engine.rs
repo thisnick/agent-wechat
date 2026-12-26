@@ -496,6 +496,7 @@ impl Engine {
                 Ok(serde_json::to_value(SendReply {
                     accepted: true,
                     server_id: None,
+                    service_code: 0,
                 })?)
             }
             Request::Heartbeat { session, cursor } => {
@@ -641,6 +642,7 @@ impl Engine {
                     return Ok(serde_json::to_value(SendReply {
                         accepted,
                         server_id,
+                        service_code: if accepted { 0 } else { -1 },
                     })?);
                 }
                 let tx = db.transaction()?;
@@ -653,7 +655,7 @@ impl Engine {
                     "UPDATE accounts SET fault='none' WHERE id=?1",
                     [&session.account],
                 )?;
-                let accepted = fault != "reject";
+                let (accepted, service_code) = inbound::parse_send_fault(&fault);
                 let server_id = if accepted {
                     let (sid, _) = store_message(
                         &tx,
@@ -684,6 +686,7 @@ impl Engine {
                 Ok(serde_json::to_value(SendReply {
                     accepted,
                     server_id,
+                    service_code,
                 })?)
             }
             Request::SendPat {
@@ -739,6 +742,7 @@ impl Engine {
                     return Ok(serde_json::to_value(SendReply {
                         accepted,
                         server_id,
+                        service_code: if accepted { 0 } else { -1 },
                     })?);
                 }
                 let tx = db.transaction()?;
@@ -751,7 +755,7 @@ impl Engine {
                     "UPDATE accounts SET fault='none' WHERE id=?1",
                     [&session.account],
                 )?;
-                let accepted = fault != "reject";
+                let (accepted, service_code) = inbound::parse_send_fault(&fault);
                 let server_id = if accepted {
                     let stored_xml = if content.trim_start().starts_with("<msg") {
                         content.clone()
@@ -782,6 +786,7 @@ impl Engine {
                 Ok(serde_json::to_value(SendReply {
                     accepted,
                     server_id,
+                    service_code,
                 })?)
             }
             Request::Poll { session, after } => {
@@ -1092,18 +1097,18 @@ impl Engine {
                     }
                 };
             }
-            Control::SendFault { account, fault } => {
+            Control::SendFault {
+                account,
+                fault,
+                service_code,
+            } => {
                 seed(&mut db, &account)?;
                 db.execute(
                     "UPDATE accounts SET fault=?2 WHERE id=?1",
-                    params![
-                        account,
-                        serde_json::to_value(fault)?
-                            .as_str()
-                            .context("invalid_fault")?
-                    ],
+                    params![account, inbound::encode_send_fault(fault, service_code)?],
                 )?;
             }
+            Control::GroupNotice(notice) => return groups::deliver_notice(&mut db, &notice),
             Control::Revoke { account } => {
                 db.execute(
                     "UPDATE accounts SET revoked=1,generation=generation+1 WHERE id=?1",

@@ -94,14 +94,7 @@ impl Core {
         };
         let (result, server_time) =
             native.send_app_msg_with_source(state, &params, Some(MSG_SOURCE))?;
-        Ok((
-            SendReceipt {
-                accepted: result.status == wechat_protocol::media_send::SendStatus::ServerAccepted,
-                correlated: result.client_id_matches == Some(true),
-                server_message_id: result.server_message_id,
-            },
-            server_time,
-        ))
+        Ok((result.into(), server_time))
     }
 
     /// Store our own copy of an accepted note. The sender gets no sync echo, so the row comes

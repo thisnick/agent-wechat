@@ -661,6 +661,11 @@ pub struct NativeSendIntent {
     pub server_id: Option<String>,
     /// Why the send failed or needs review. Null otherwise.
     pub error_code: Option<String>,
+    /// WeChat's own result code when it refused the send (`service_rejected`), such as -24.
+    /// Omitted otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service_code: Option<i32>,
     /// ID of the saved message that represents this send, once it appears in the profile. Omitted
     /// until then.
     #[serde(default)]

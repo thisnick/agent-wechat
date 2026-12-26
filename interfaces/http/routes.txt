@@ -920,7 +920,7 @@ response MediaJob.id | string, required | Job ID.
 response MediaJob.kind | string, required | `send`, `send_batch`, `download`, `sticker_prepare`, `sticker_saved`, `sticker_pack`, `sticker_acquire` or `sticker_send`.
 response MediaJob.phase | string, required | Current step: `queued`, `preparing`, `downloading`, `reserving`, `uploading`, `submitting`, `readback`, `projecting` or `completed`.
 response MediaJob.reason | string, required, nullable | Error code of the last failure. Null when there has been none.
-response MediaJob.result | any, required | Details of the outcome. Its fields depend on the job, and it is null until there is something to report. A `send_batch` job reports a `MediaBatchResult`.
+response MediaJob.result | any, required | Details of the outcome. Its fields depend on the job, and it is null until there is something to report. When WeChat refused a media or sticker send, `result.serviceCode` holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
 response MediaJob.retryable | boolean, required | True when the job can be retried.
 response MediaJob.serverMessageId | string, required, nullable | WeChat's ID of the sent message once WeChat accepted it. Null until then.
 response MediaJob.sourceId | string, required, nullable | ID of the uploaded source being sent. Null for downloads.
@@ -2435,6 +2435,7 @@ response NativeSendIntent.errorCode | string, required, nullable | Why the send 
 response NativeSendIntent.id | string, required | Send ID, used to look the send up or cancel it.
 response NativeSendIntent.localMessageId | string, required, nullable | ID of the saved message that represents this send, once it appears in the profile. Omitted until then.
 response NativeSendIntent.serverId | string, required, nullable | WeChat's ID of the message once it was accepted, as a string. Null until then.
+response NativeSendIntent.serviceCode | integer, nullable, format int32 | WeChat's own result code when it refused the send (`service_rejected`), such as -24. Omitted otherwise.
 response NativeSendIntent.state | string, required | `queued`, `submitting`, `accepted` (WeChat took it), `failed` (WeChat refused it), `needs_review` (the outcome is unknown, so check the chat before sending again) or `cancelled`.
 response NativeStatus | object | Identity and state of the running daemon.
 response NativeStatus.auth | object, nullable | Capabilities and identity of the bearer token authenticating this request.
