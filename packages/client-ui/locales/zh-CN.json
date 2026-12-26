@@ -1818,6 +1818,8 @@
     "searchContacts": "搜索联系人",
     "searchConversations": "搜索会话",
     "searchingHistoryAgentWechatHub": "正在此 agent-wechat Hub上搜索历史记录…",
+    "searchStopped": "搜索已停止",
+    "stopSearch": "停止",
     "send": "发送",
     "send2": "发送",
     "sendPhone": "从手机发送",

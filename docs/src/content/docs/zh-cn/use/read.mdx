@@ -1,7 +1,7 @@
 ---
 title: 阅读与关注聊天
 description: 列出和搜索聊天与消息，阅读分享的文章，查找小程序，置顶和折叠聊天，关注新消息的到达，将聊天标记为已读，阅读和整理收藏，以及阅读朋友圈及其通知。
-sourceHash: "abcb471bb918"
+sourceHash: "9b61399419dc"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -67,27 +67,30 @@ import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
-按名称或 ID 查找聊天：
+按名称或 ID 查找聊天，或在所有聊天中搜索已保存的消息文字，也可以只在某一个聊天中搜索：
 
 ```bash
 wx chats find "Book club"
+wx messages list --search "invoice"
+wx messages list CHAT_ID --search "invoice"
 ```
 
-CLI 没有搜索消息正文的命令。搜索消息请使用 HTTP API。
+传入相同的 `--search` 值并加上 `--cursor CURSOR`，即可继续向前搜索更早的消息。
 
 </TabItem>
 <TabItem label="HTTP API">
 
-搜索账号中所有聊天已保存的消息：
+搜索账号中所有聊天已保存的消息，或只搜索某一个聊天：
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=invoice"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads/CHAT_ID/messages?search=invoice"
 ```
 
 </TabItem>
 </Tabs>
 
-搜索不区分大小写，且每个词都必须匹配。因此搜索 `invoice march` 会找到同时包含这两个词的消息。
+搜索不区分大小写，也不区分全角和半角的英文字符，且每个词都必须匹配。因此搜索 `invoice march` 会找到同时包含这两个词的消息。消息搜索会从最新的消息开始，按固定大小的窗口逐段扫描。当返回 `nextCursor`（`scanComplete: false`）时，请使用相同的搜索条件传入它，以继续扫描更早的历史记录，即使当前窗口没有匹配的消息也是如此。
 
 ## 阅读分享的文章 \{#read-a-shared-article}
 
@@ -156,11 +159,13 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages/MESSAGE_I
 
 ```bash
 wx official-accounts list
+wx official-accounts list --search "shaoshupai"
 wx official-accounts list --kind subscription --starred
 wx official-accounts get gh_example
 wx official-accounts refresh gh_example
 wx official-accounts feed --limit 20
 wx official-accounts feed --account-id gh_example
+wx official-accounts feed --search "coffee"
 wx official-accounts search exact_wechat_id
 wx official-accounts follow --target-ref TARGET_REF
 wx official-accounts follow gh_example
@@ -179,9 +184,11 @@ wx chats mute gh_example
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts?search=shaoshupai"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example"
 curl -X POST -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/refresh"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?limit=20"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/feed?search=coffee"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"query":"exact_wechat_id"}' "$WX/accounts/$ACCOUNT/official-accounts/search"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: follow-1" \
@@ -198,7 +205,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: click-1" \
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/official-accounts/gh_example/notices"
 ```
 
-读取、搜索、菜单和通知相关的路由需要 `read` 权限范围；点击菜单按钮需要 `send` 权限范围和 `Idempotency-Key`；关注、取消关注和加星标需要 `admin` 权限范围。关注时必须提供 `Idempotency-Key` 请求头，并可以使用 `search` 返回的不透明 `targetRef`，也可以直接传入 `gh_` 开头的 `id`。通知设置（`notices`）为只读。`feed` 中的每一项都会列出该次推送的全部文章，并附带从 0 开始的 `index`，将其传给 `GET /messages/{id}/article?item=<index>` 即可读取。
+读取、搜索、菜单和通知相关的路由需要 `read` 权限范围；点击菜单按钮需要 `send` 权限范围和 `Idempotency-Key`；关注、取消关注和加星标需要 `admin` 权限范围。关注时必须提供 `Idempotency-Key` 请求头，并可以使用 `search` 返回的不透明 `targetRef`，也可以直接传入 `gh_` 开头的 `id`。通知设置（`notices`）为只读。在本地筛选你关注的公众号（`list --search` / `--q`，或 `GET /official-accounts?search=...`）时，会按中文名称的全拼、拼音首字母、备注拼音、别名以及全角文字进行匹配。搜索已保存的文章（`feed --search` / `--q`，或 `GET /official-accounts/feed?search=...`）在本地运行，不会联系微信。多图文推送中只保留匹配的文章，并保留每篇文章原本从 0 开始的 `index`，以便传给 `GET /messages/{id}/article?item=<index>`。只要更早的推送尚未扫描完，就会返回 `nextCursor`；如果在填满 `limit` 之前达到了单次请求的扫描上限，则返回 `scanComplete: false`。
 
 </TabItem>
 </Tabs>
@@ -308,13 +315,20 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/message-
 </TabItem>
 </Tabs>
 
-提醒时间必须比现在晚五分钟以上。提醒由微信保存，因此列表中也包括你在手机上设置的提醒，并且只显示尚未触发的提醒。每次 `add` 都会设置一个新的提醒：如果返回了 `reminder_uncertain`（表示微信的回复丢失），请先查看列表，再重试。微信不为通话、红包和系统通知等消息提供提醒，这些消息会返回 `reminder_message_unsupported`。
+提醒时间必须比现在晚五分钟以上。提醒由微信保存，因此列表中也包括你在手机上设置的提醒，并且只显示尚未触发的提醒。每次 `add` 都会设置一个新的提醒：如果返回了 `reminder_uncertain`（表示微信的回复丢失），请先查看列表，再重试。微信不为通话、红包和系统通知等消息提供提醒，这些消息会返回 `reminder_message_unsupported`。提醒触发时，微信会在提醒聊天（公众号则为服务通知）中发送一张通知卡片。该消息的 JSON 中包含 `reminder`，其中有原聊天的 ID（`threadId`）和原消息的服务端 ID（`serverId`）；如果本地只保存了一条匹配的消息，还会包含 `messageId`。收藏相关的提醒没有 `reminder`。
 
 ## 翻译消息 \{#translate-a-message}
 
 微信可以翻译文字消息、引用回复中的文字，或已[转为文字](/use/media/#turn-a-voice-note-into-text)的语音消息。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+1. 将鼠标悬停在或聚焦到文字消息、引用回复或语音消息上，然后选择**翻译**（或打开**更多 → 翻译为 <语言>**）。对于尚未转文字的语音消息，请选择**转文字并翻译**，先将其转为文字。
+2. 选择已翻译消息下方的语言标签，即可在微信支持的语言之间切换；你上次选择的语言会被记住，用于之后的翻译。
+3. 选择**清除**，即可从消息中删除已保存的译文。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -521,10 +535,16 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" \
 ## 阅读收藏 \{#read-your-favorites}
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+在左侧导航栏中打开**收藏**，即可浏览、搜索，并按类型、标签或**星标**筛选已保存的内容。已加星标的收藏会在列表中显示星标图标。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
 wx favorites list
+wx favorites list --starred
 wx favorites list --type link --tag Work
 wx favorites get FAVORITE_ID
 wx favorites media FAVORITE_ID --output ./saved-photo.jpg
@@ -537,6 +557,7 @@ wx favorites tags list
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?starred=true"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -544,6 +565,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media-transfers"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 ```
+
+传入 `starred=true` 可列出已加星标的收藏，传入 `starred=false` 可列出未加星标的收藏；星标状态未知（`starred: null`）的收藏不会出现在这两个结果中。
 
 </TabItem>
 </Tabs>
@@ -553,6 +576,11 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 ### 添加、编辑、删除收藏并设置标签 \{#add-edit-remove-and-tag-favorites}
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+打开任意收藏，然后点击顶部栏中的**加星标**或**已加星标**，即可为其加星标或取消星标。如果已保存的副本没有记录星标状态，则会显示一条提示信息，而不会猜测。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -623,6 +651,11 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
 列出朋友圈动态信息流，或某人的相册，按从新到旧排列。每条动态会显示其文字、照片或视频、分享的链接、点赞和评论。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+在左侧导航栏中打开**朋友圈**，即可阅读信息流或打开相册。置顶的动态会出现在相册顶部，并带有**置顶**标记（在**我的相册**的网格视图中，还会有专门的**置顶**分区）。
+
+</TabItem>
 <TabItem label="CLI">
 
 1. 列出动态信息流；使用 `--author` 则列出某人的相册：
