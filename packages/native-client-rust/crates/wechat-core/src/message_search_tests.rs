@@ -20,23 +20,13 @@ fn open_encrypted(path: &std::path::Path) -> rusqlite::Connection {
     db
 }
 
+const CONVERSATION_LAYOUT_SQL: &str =
+    include_str!("../../wechat-profile/src/layout/conversation.sql");
+
 fn create_msg_table(db: &rusqlite::Connection, peer: &str) -> String {
     let table = format!("Msg_{:x}", md5::Md5::digest(peer.as_bytes()));
-    db.execute_batch(&format!(
-        "CREATE TABLE {table}(\
-         local_id INTEGER PRIMARY KEY,\
-         server_id INTEGER,\
-         local_type INTEGER,\
-         sort_seq INTEGER,\
-         create_time INTEGER,\
-         real_sender_id INTEGER,\
-         message_content BLOB,\
-         source TEXT,\
-         WCDB_CT_message_content INTEGER,\
-         WCDB_CT_source INTEGER);\
-         CREATE INDEX {table}_time ON {table}(create_time DESC, local_id DESC);"
-    ))
-    .unwrap();
+    db.execute_batch(&CONVERSATION_LAYOUT_SQL.replace("__MESSAGE_TABLE__", &table))
+        .unwrap();
     table
 }
 
@@ -659,11 +649,11 @@ async fn single_chat_sort_seq_order_thread_kind_filter_cursor_binding_and_parall
     assert_eq!(second["scanComplete"], true);
     assert!(second["nextCursor"].is_null());
 
-    // 2. Account-wide `thread_kind` skips non-matching tables up front.
+    // 2. Account-wide `thread_kind` skips non-matching tables up front and uses `sort_seq DESC`.
     for (kind, expected_server, expected_scanned) in [
         ("group", "40", 1usize),
         ("system", "50", 1usize),
-        ("direct", "20", 3usize),
+        ("direct", "10", 3usize),
     ] {
         let q = CatalogQuery {
             limit: Some(10),
@@ -909,4 +899,259 @@ fn recalled_word_query_skips_unrecalled_media_and_exact_batch_end_sets_scan_comp
     assert_eq!(exact["items"][0]["serverId"], "206");
     assert_eq!(exact["scanComplete"], true);
     assert!(exact["nextCursor"].is_null());
+}
+
+#[test]
+#[ignore = "large-profile timing measurement; run explicitly with -- --ignored --nocapture"]
+fn bench_single_chat_300k_rows_production_layout() {
+    let (_temp, profile, core) = setup_profile();
+    let mut db = open_encrypted(&profile.join("db_storage/message/message_0.db"));
+    db.execute(
+        "INSERT INTO Name2Id(rowid,user_name,is_session) VALUES(1,'big_chat',1)",
+        [],
+    )
+    .unwrap();
+    let table = create_msg_table(&db, "big_chat");
+    let total = 300_000i64;
+    let filler = zstd_blob("Routine daily chat update about schedules and logistics.");
+    let recent_hit = zstd_blob("recent_beacon_alpha confirmed for Tuesday morning");
+    let old_hit = zstd_blob("ancient_beacon_omega archived from two years ago");
+
+    let tx = db.transaction().unwrap();
+    {
+        let mut stmt = tx
+            .prepare(&format!(
+                "INSERT INTO {table}({MSG_COLS}) VALUES(?1,?1,1,?2,?3,1,?4,'',4,0)"
+            ))
+            .unwrap();
+        for seq in 1..=total {
+            let create_time = 1_650_000_000 + seq;
+            let sort_seq = create_time * 1000;
+            let blob = if seq == total - 15 {
+                &recent_hit
+            } else if seq == 250_000 {
+                &old_hit
+            } else {
+                &filler
+            };
+            stmt.execute(rusqlite::params![seq, sort_seq, create_time, blob])
+                .unwrap();
+        }
+    }
+    tx.commit().unwrap();
+    drop(db);
+
+    // Baseline comparison against main's `message_references(chat, 100_000)` cap.
+    let reader = core.profile_reader_owned("a").unwrap();
+    let baseline_start = std::time::Instant::now();
+    let baseline_err = reader.message_references(Some("big_chat"), 100_000);
+    let baseline_ms = baseline_start.elapsed().as_secs_f64() * 1000.0;
+    assert!(baseline_err.is_err());
+    eprintln!(
+        "msg_bench_single_300k main_message_references_ms={baseline_ms:.2} err={:?}",
+        baseline_err.unwrap_err()
+    );
+    drop(reader);
+
+    let run_workload = |label: &str, query: &str, expect_hit_on_page: Option<usize>| {
+        let q = CatalogQuery {
+            limit: Some(20),
+            search: Some(query.into()),
+            ..Default::default()
+        };
+        let mut samples_ms = Vec::with_capacity(3);
+        let mut last_pages = 0usize;
+        let mut last_rows = 0usize;
+        let mut last_hits = 0usize;
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let mut cursor: Option<String> = None;
+            let mut pages = 0usize;
+            let mut rows = 0usize;
+            let mut hits = 0usize;
+            let max_pages = expect_hit_on_page.unwrap_or(1);
+            loop {
+                pages += 1;
+                let mut page_q = q.clone();
+                page_q.cursor = cursor.clone();
+                let (page, stats) = core
+                    .search_messages_page_with_budget(
+                        "a",
+                        Some("big_chat"),
+                        &page_q,
+                        &query_hash_for(Some("big_chat"), &page_q),
+                        20,
+                        MAX_MESSAGE_SEARCH_SCAN_ROWS,
+                        MAX_MESSAGE_SEARCH_SCAN_BYTES,
+                    )
+                    .unwrap();
+                rows += stats.scanned_rows;
+                hits += page["items"].as_array().unwrap().len();
+                cursor = page["nextCursor"].as_str().map(str::to_owned);
+                if hits > 0 || cursor.is_none() || pages >= max_pages {
+                    break;
+                }
+            }
+            samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            last_pages = pages;
+            last_rows = rows;
+            last_hits = hits;
+        }
+        samples_ms.sort_by(|a, b| a.total_cmp(b));
+        eprintln!(
+            "msg_bench_single_300k workload={label} median_ms={:.2} min_ms={:.2} max_ms={:.2} \
+             pages={last_pages} scanned_rows={last_rows} hits={last_hits}",
+            samples_ms[1], samples_ms[0], samples_ms[2]
+        );
+    };
+
+    run_workload("recent_hit_1_of_20", "recent_beacon_alpha", Some(1));
+    run_workload("old_hit_50k_back", "ancient_beacon_omega", Some(5));
+    run_workload("no_hit_one_page_20k", "absent_query_zzz", Some(1));
+    run_workload("no_hit_full_300k", "absent_query_zzz", Some(20));
+}
+
+#[test]
+#[ignore = "large-profile timing measurement; run explicitly with -- --ignored --nocapture"]
+fn bench_multi_chat_250_chats_250k_rows_production_layout() {
+    let (_temp, profile, core) = setup_profile();
+    let filler = zstd_blob("Short conversation line for multi-chat benchmark.");
+    let recent_hit = zstd_blob("multi_recent_beacon_alpha across active chats");
+    let old_hit = zstd_blob("multi_old_beacon_omega buried in older history");
+
+    let base_shard = profile.join("db_storage/message/message_0.db");
+    for shard_idx in 1..4usize {
+        std::fs::copy(
+            &base_shard,
+            profile.join(format!("db_storage/message/message_{shard_idx}.db")),
+        )
+        .unwrap();
+    }
+
+    let mut global_seq = 0i64;
+    for shard_idx in 0..4usize {
+        let db_path = profile.join(format!("db_storage/message/message_{shard_idx}.db"));
+        let mut db = open_encrypted(&db_path);
+        let chats_in_shard = if shard_idx < 3 { 63 } else { 61 };
+        let tx = db.transaction().unwrap();
+        for c in 0..chats_in_shard {
+            let chat_num = shard_idx * 63 + c;
+            let peer = format!("peer_{chat_num:03}");
+            tx.execute(
+                "INSERT INTO Name2Id(rowid,user_name,is_session) VALUES(?1,?2,1)",
+                rusqlite::params![(c + 1) as i64, peer],
+            )
+            .unwrap();
+            let table = create_msg_table(&tx, &peer);
+            let mut stmt = tx
+                .prepare(&format!(
+                    "INSERT INTO {table}({MSG_COLS}) VALUES(?1,?2,1,?3,?4,?5,?6,'',4,0)"
+                ))
+                .unwrap();
+            for local in 1..=1_000i64 {
+                global_seq += 1;
+                // Interleave timestamps across all 250 chats so every chat spans the timeline.
+                let create_time = 1_650_000_000 + local * 1000 + chat_num as i64;
+                let sort_seq = create_time * 1000;
+                let blob = if local == 999 && chat_num == 120 {
+                    &recent_hit
+                } else if local == 800 && chat_num == 42 {
+                    &old_hit
+                } else {
+                    &filler
+                };
+                stmt.execute(rusqlite::params![
+                    local,
+                    global_seq,
+                    sort_seq,
+                    create_time,
+                    (c + 1) as i64,
+                    blob
+                ])
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+        drop(db);
+    }
+
+    // Register extra shard keys in keys.json (matching each copied shard's path and salt).
+    let key_path = core.store.keys_file("a").unwrap().unwrap();
+    let mut keys = wechat_profile::KeyFile::load(&key_path).unwrap();
+    let base_key = keys.databases["message/message_0.db"].clone();
+    for shard_idx in 1..4usize {
+        let mut shard_key = base_key.clone();
+        shard_key.relative_path = format!("message/message_{shard_idx}.db");
+        keys.databases
+            .insert(shard_key.relative_path.clone(), shard_key);
+    }
+    std::fs::remove_file(&key_path).unwrap();
+    keys.write_new(&key_path).unwrap();
+
+    let reader = core.profile_reader_owned("a").unwrap();
+    let baseline_start = std::time::Instant::now();
+    let baseline_err = reader.message_references(None, 100_000);
+    let baseline_ms = baseline_start.elapsed().as_secs_f64() * 1000.0;
+    assert!(baseline_err.is_err());
+    eprintln!(
+        "msg_bench_multi_250k main_message_references_ms={baseline_ms:.2} err={:?}",
+        baseline_err.unwrap_err()
+    );
+    drop(reader);
+
+    let run_workload = |label: &str, query: &str, max_pages: usize| {
+        let q = CatalogQuery {
+            limit: Some(20),
+            search: Some(query.into()),
+            ..Default::default()
+        };
+        let mut samples_ms = Vec::with_capacity(3);
+        let mut last_pages = 0usize;
+        let mut last_rows = 0usize;
+        let mut last_hits = 0usize;
+        for _ in 0..3 {
+            let started = std::time::Instant::now();
+            let mut cursor: Option<String> = None;
+            let mut pages = 0usize;
+            let mut rows = 0usize;
+            let mut hits = 0usize;
+            loop {
+                pages += 1;
+                let mut page_q = q.clone();
+                page_q.cursor = cursor.clone();
+                let (page, stats) = core
+                    .search_messages_page_with_budget(
+                        "a",
+                        None,
+                        &page_q,
+                        &query_hash_for(None, &page_q),
+                        20,
+                        MAX_MESSAGE_SEARCH_SCAN_ROWS,
+                        MAX_MESSAGE_SEARCH_SCAN_BYTES,
+                    )
+                    .unwrap();
+                rows += stats.scanned_rows;
+                hits += page["items"].as_array().unwrap().len();
+                cursor = page["nextCursor"].as_str().map(str::to_owned);
+                if hits > 0 || cursor.is_none() || pages >= max_pages {
+                    break;
+                }
+            }
+            samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            last_pages = pages;
+            last_rows = rows;
+            last_hits = hits;
+        }
+        samples_ms.sort_by(|a, b| a.total_cmp(b));
+        eprintln!(
+            "msg_bench_multi_250k workload={label} median_ms={:.2} min_ms={:.2} max_ms={:.2} \
+             pages={last_pages} scanned_rows={last_rows} hits={last_hits}",
+            samples_ms[1], samples_ms[0], samples_ms[2]
+        );
+    };
+
+    run_workload("recent_hit_1_of_20", "multi_recent_beacon_alpha", 1);
+    run_workload("old_hit_50k_back", "multi_old_beacon_omega", 5);
+    run_workload("no_hit_one_page_20k", "absent_query_zzz", 1);
+    run_workload("no_hit_full_250k", "absent_query_zzz", 20);
 }

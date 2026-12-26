@@ -424,10 +424,10 @@ field wechat_profile::MessageScanBatch::scanned_bytes | usize | Cumulative numbe
 field wechat_profile::MessageScanBatch::scanned_rows | usize | Cumulative number of rows inspected by this scanner so far.
 field wechat_profile::MessageScanPosition::database | alloc::string::String | Relative message database path (for example `message/message_0.db`).
 field wechat_profile::MessageScanPosition::local_id | i64 | Positive `local_id` of the boundary row.
-field wechat_profile::MessageScanPosition::order_key | i64 | Ordering timestamp or sort sequence of the boundary row.
+field wechat_profile::MessageScanPosition::order_key | i64 | Ordering sort sequence (or millisecond timestamp fallback) of the boundary row.
 field wechat_profile::MessageScanPosition::table | alloc::string::String | Message table name (`Msg_<md5>`).
 field wechat_profile::MessageScanQuery::after | core::option::Option<wechat_profile::reader_message_search::MessageScanPosition> | Exclusive upper-bound keyset position; only rows strictly older than this position in scan order are visited.
-field wechat_profile::MessageScanQuery::chat | core::option::Option<alloc::string::String> | Restrict the scan to this single chat (`sort_seq` order). When `None`, scans readable message tables across shards (`create_time` order).
+field wechat_profile::MessageScanQuery::chat | core::option::Option<alloc::string::String> | Restrict the scan to this single chat. When `None`, scans readable message tables across shards. Both modes order newest-first by `sort_seq` (falling back to `create_time * 1000`).
 field wechat_profile::MessageScanQuery::max_bytes | usize | Maximum number of decoded `message_content` bytes to inspect in one scan (at least 1). At least one row is always visited for forward progress.
 field wechat_profile::MessageScanQuery::max_rows | usize | Maximum number of message rows to inspect in one scan (1 to 1,000,000).
 field wechat_profile::MessageScanQuery::own_username | core::option::Option<alloc::string::String> | Own WeChat username, used to populate `Message::outgoing` on rows.

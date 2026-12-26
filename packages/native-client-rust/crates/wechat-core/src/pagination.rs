@@ -265,7 +265,8 @@ impl Core {
         } else {
             // An unfiltered first page needs the full membership/order, but
             // only its delivered rows need content and recall normalization.
-            // A kind-only filter without search still reads via catalog_rows.
+            // A kind filter on one chat, or a search with only whitespace,
+            // still reads via catalog_rows.
             if kind == "messages" && q.search.is_none() && q.thread_kind.is_none() {
                 let (rows, first_size) =
                     self.first_message_rows(account, subject, &reader, own.as_deref(), limit)?;

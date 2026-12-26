@@ -58,20 +58,34 @@ export function SearchResults({
             ? t("main.searchingHistoryAgentWechatHub")
             : t(state.nextCursor ? "main.matchesInConversationMore" : "main.matchesInConversation", { count: state.items.length })}
         </span>
-        <button onClick={close}>{t("main.backChat")}</button>
+        <span className="history-search-actions">
+          {current && state.loading && (
+            <button type="button" onClick={() => search.stop()}>
+              {t("main.stopSearch")}
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            {t("main.backChat")}
+          </button>
+        </span>
       </div>
       {current && state.error && (
         <ErrorNotice>
-          {state.error} <button onClick={() => void search.search(query)}>{t("main.retrySearch")}</button>
+          {state.error}{" "}
+          <button type="button" onClick={() => void (state.nextCursor ? search.more() : search.search(query))}>
+            {t("main.retrySearch")}
+          </button>
         </ErrorNotice>
       )}
       {current && state.items.map((message) => <Message key={message.id} message={message} connection={connection} name={name} />)}
-      {current && state.nextCursor && (
-        <button className="load-history" disabled={state.loading} onClick={() => void search.more()}>
+      {current && state.nextCursor && (!state.loading || state.items.length > 0) && (
+        <button type="button" className="load-history" disabled={state.loading} onClick={() => void search.more()}>
           {t("main.loadMoreMatches")}
         </button>
       )}
-      {current && !state.loading && !state.error && !state.items.length && <p className="empty-chat">{t("main.noMatchesHistoryAvailableAgent")}</p>}
+      {current && !state.loading && !state.error && !state.items.length && !state.nextCursor && (
+        <p className="empty-chat">{t("main.noMatchesHistoryAvailableAgent")}</p>
+      )}
     </section>
   );
 }

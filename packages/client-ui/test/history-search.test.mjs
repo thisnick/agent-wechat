@@ -97,3 +97,106 @@ test("clearing a query invalidates pending results without fetching all history"
     error: null,
   });
 });
+
+test("history search automatically continues through empty scan windows until a match or end of history", async () => {
+  const cursors = [];
+  const search = new HistorySearch(
+    {
+      async messages(_a, _t, options) {
+        cursors.push(options.cursor ?? null);
+        if (!options.cursor) return page([], "window-1");
+        if (options.cursor === "window-1") return page([], "window-2");
+        return page([{ id: "old-hit", body: "found deep in history" }], "window-3");
+      },
+    },
+    "personal",
+    "mei",
+  );
+  const snapshots = [];
+  search.subscribe(() => snapshots.push({ ...search.snapshot() }));
+
+  await search.search("deep");
+  assert.deepEqual(cursors, [null, "window-1", "window-2"]);
+  // Never dropped loading to false with 0 items while nextCursor was still set.
+  assert.equal(
+    snapshots.some((s) => !s.loading && s.items.length === 0 && s.nextCursor !== null),
+    false,
+  );
+  assert.deepEqual(search.snapshot(), {
+    query: "deep",
+    items: [{ id: "old-hit", body: "found deep in history" }],
+    nextCursor: "window-3",
+    loading: false,
+    error: null,
+  });
+
+  // Continuing past the end across another empty window finishes with nextCursor=null.
+  const emptyEnd = new HistorySearch(
+    {
+      async messages(_a, _t, options) {
+        return options.cursor ? page([], null) : page([], "scan-1");
+      },
+    },
+    "personal",
+    "mei",
+  );
+  await emptyEnd.search("absent");
+  assert.deepEqual(emptyEnd.snapshot(), {
+    query: "absent",
+    items: [],
+    nextCursor: null,
+    loading: false,
+    error: null,
+  });
+});
+
+test("stopping mid-scan aborts the in-flight page, preserves nextCursor, and lets more() resume", async () => {
+  const second = deferred();
+  let aborted = false;
+  const cursors = [];
+  const search = new HistorySearch(
+    {
+      async messages(_a, _t, options, signal) {
+        cursors.push(options.cursor ?? null);
+        if (!options.cursor) return page([], "after-20k");
+        if (cursors.length === 2) {
+          signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+          return second.promise;
+        }
+        return page([{ id: "resumed-hit", body: "found after resume" }], null);
+      },
+    },
+    "personal",
+    "mei",
+  );
+
+  const running = search.search("needle");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(search.snapshot().loading, true);
+  assert.equal(search.snapshot().nextCursor, "after-20k");
+
+  search.stop();
+  second.resolve(page([{ id: "stale-after-stop" }], "stale-cursor"));
+  await running;
+
+  assert.equal(aborted, true);
+  assert.deepEqual(search.snapshot(), {
+    query: "needle",
+    items: [],
+    nextCursor: "after-20k",
+    loading: false,
+    error: null,
+  });
+
+  await search.more();
+  assert.deepEqual(cursors, [null, "after-20k", "after-20k"]);
+  assert.deepEqual(search.snapshot(), {
+    query: "needle",
+    items: [{ id: "resumed-hit", body: "found after resume" }],
+    nextCursor: null,
+    loading: false,
+    error: null,
+  });
+});

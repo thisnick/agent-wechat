@@ -1,10 +1,12 @@
 //! Streaming, keyset-bounded message scanner across profile message shards.
 //!
 //! Performs a k-way merge across selected `Msg_*` tables in strict newest-first
-//! order (`create_time DESC` across chats, `sort_seq DESC` within one chat)
-//! without materializing the full message history in memory. Memory usage is
-//! bounded to `O(batch_size + num_tables)` and each request enforces explicit
-//! deterministic row and decoded-byte budgets.
+//! `sort_seq` order (`sort_seq DESC, database DESC, table DESC, local_id DESC`,
+//! falling back to `create_time * 1000` when a table lacks integer `sort_seq`),
+//! served directly by the production `Msg_*_SORTSEQ` covering index without
+//! adding any index to WeChat's databases. Legacy or synthetic tables lacking a
+//! clean integer `sort_seq` index are read in a single bounded pass per request.
+//! Each request enforces explicit deterministic row and decoded-byte budgets.
 
 #[path = "reader_message_search_sql.rs"]
 mod sql;
@@ -25,14 +27,13 @@ use md5::{Digest as _, Md5};
 
 /// Keyset position for streaming message scans across shards and tables.
 ///
-/// For account-wide scans (`chat == None`), `order_key` is `create_time` (Unix
-/// seconds). For single-chat scans (`chat == Some(_)`), `order_key` is the
-/// chat's `sort_seq` (or `create_time * 1000` when `sort_seq` is absent),
-/// matching [`ProfileReader::messages`].
+/// `order_key` is the row's `sort_seq` (or `create_time * 1000` when `sort_seq`
+/// is absent or non-integer) for both single-chat and account-wide scans, so
+/// head probes and key refills use the production `Msg_*_SORTSEQ` index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MessageScanPosition {
-    /// Ordering timestamp or sort sequence of the boundary row.
+    /// Ordering sort sequence (or millisecond timestamp fallback) of the boundary row.
     pub order_key: i64,
     /// Relative message database path (for example `message/message_0.db`).
     pub database: String,
@@ -46,8 +47,9 @@ pub struct MessageScanPosition {
 /// [`ProfileReader::message_scanner`].
 #[derive(Clone, Debug)]
 pub struct MessageScanQuery {
-    /// Restrict the scan to this single chat (`sort_seq` order). When `None`,
-    /// scans readable message tables across shards (`create_time` order).
+    /// Restrict the scan to this single chat. When `None`, scans readable
+    /// message tables across shards. Both modes order newest-first by
+    /// `sort_seq` (falling back to `create_time * 1000`).
     pub chat: Option<String>,
     /// Own WeChat username, used to populate `Message::outgoing` on rows.
     pub own_username: Option<String>,
@@ -242,11 +244,11 @@ impl ProfileReader {
     /// Open a streaming newest-first scanner over readable message tables
     /// matching `query` and `include_peer`.
     ///
-    /// For single-chat scans (`query.chat.is_some()`), rows are ordered by the
-    /// chat's sort sequence (`sort_seq DESC, database DESC, table DESC, local_id
-    /// DESC`). For account-wide scans (`query.chat.is_none()`), rows are
-    /// ordered by creation time (`create_time DESC, database DESC, table DESC,
-    /// local_id DESC`).
+    /// Both single-chat and account-wide scans order rows newest-first by
+    /// `sort_seq` (`sort_seq DESC, database DESC, table DESC, local_id DESC`,
+    /// falling back to `create_time * 1000` when a table lacks integer
+    /// `sort_seq`), using the production `Msg_*_SORTSEQ` covering index when
+    /// present and a single bounded pass per request otherwise.
     ///
     /// `include_peer` receives each table's resolved peer username (or `None`
     /// when a table's peer cannot be resolved) before any message rows are
@@ -268,10 +270,17 @@ impl ProfileReader {
             let database = shards[shard_idx].database;
             let conn = self.snapshot.open(database)?;
             for cursor_idx in indices {
-                match probe_table_head(&conn, database, &cursors[cursor_idx], query.after.as_ref())?
-                {
+                match probe_table_head(
+                    &conn,
+                    database,
+                    &mut cursors[cursor_idx],
+                    query.after.as_ref(),
+                    query.max_rows,
+                )? {
                     Some((order_key, local_id)) => {
-                        cursors[cursor_idx].last_fetched = Some((order_key, local_id));
+                        if cursors[cursor_idx].indexed_sort_seq {
+                            cursors[cursor_idx].last_fetched = Some((order_key, local_id));
+                        }
                         heap.push(HeapEntry {
                             order_key,
                             cursor_idx,

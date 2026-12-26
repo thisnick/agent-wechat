@@ -87,7 +87,7 @@ impl Output {
         };
         super::outcome::record(value);
         if items.is_empty() {
-            if value["scanComplete"] == false && value["nextCursor"].is_string() {
+            if value["nextCursor"].is_string() {
                 println!(
                     "No matches found in this scan window; pass --cursor to scan older messages."
                 );

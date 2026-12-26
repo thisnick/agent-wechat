@@ -8,8 +8,8 @@ use crate::schema::{message_table, quote_identifier};
 use crate::{DatabaseState, Message, ProfileError, ProfileReader, Result, SourceMessageId};
 use md5::{Digest as _, Md5};
 use rusqlite::{params, types::ValueRef, Connection};
-use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::cmp::{Ordering, Reverse};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 use zstd::stream::raw::Operation;
 
 pub(super) const MAX_SHARDS: usize = 128;
@@ -91,6 +91,7 @@ pub(super) struct TableCursor<'a> {
     pub(super) table: &'a crate::TableSchema,
     pub(super) peer: Option<String>,
     pub(super) order_sql: &'static str,
+    pub(super) indexed_sort_seq: bool,
     pub(super) has_status: bool,
     pub(super) pending: VecDeque<(i64, i64)>,
     pub(super) last_fetched: Option<(i64, i64)>,
@@ -137,6 +138,61 @@ pub(super) fn validate_scan_query(query: &MessageScanQuery) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Inspect a shard connection to determine whether `table_name` has a
+/// non-partial B-tree index whose leading column is `sort_seq`, and verify in
+/// `O(log N)` using two covering-index probes that no row stores `NULL` or
+/// non-numeric (`TEXT`/`BLOB`) values in `sort_seq`.
+fn table_has_indexed_integer_sort_seq(conn: &Connection, table_name: &str) -> Result<bool> {
+    let quoted_table = quote_identifier(table_name);
+    let mut index_names = Vec::new();
+    {
+        let mut stmt = conn.prepare(&format!("PRAGMA index_list({quoted_table})"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let name: String = row.get(1)?;
+            let partial: i64 = row.get(4).unwrap_or(0);
+            if partial == 0 {
+                index_names.push(name);
+            }
+        }
+    }
+    let mut has_index = false;
+    for index_name in index_names {
+        let quoted_index = quote_identifier(&index_name);
+        let mut stmt = conn.prepare(&format!("PRAGMA index_info({quoted_index})"))?;
+        let mut rows = stmt.query([])?;
+        if let Some(row) = rows.next()? {
+            let col_name: Option<String> = row.get(2)?;
+            if col_name
+                .as_deref()
+                .is_some_and(|c| c.eq_ignore_ascii_case("sort_seq"))
+            {
+                has_index = true;
+                break;
+            }
+        }
+    }
+    if !has_index {
+        return Ok(false);
+    }
+    // Both probes execute as O(log N) covering-index seeks on the low and high
+    // ends of SQLite's storage-class order (NULL < INTEGER/REAL < TEXT < BLOB).
+    let has_null: bool = conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM {quoted_table} WHERE sort_seq IS NULL)"),
+        [],
+        |row| row.get(0),
+    )?;
+    if has_null {
+        return Ok(false);
+    }
+    let has_text_or_blob: bool = conn.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM {quoted_table} WHERE sort_seq >= '')"),
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(!has_text_or_blob)
 }
 
 pub(super) fn discover_shards_and_cursors<'a>(
@@ -224,11 +280,15 @@ pub(super) fn discover_shards_and_cursors<'a>(
         }
         require_message_columns(table, shards[shard_idx].database)?;
         let has_status = table.columns.iter().any(|c| c.name == "status");
+        // Both single-chat and account-wide streaming scans use `sort_seq`
+        // (milliseconds + collision sequence in WeChat 4.x); `probe_table_head`
+        // enables direct covering-index seeks when a clean `sort_seq` index exists.
         cursors.push(TableCursor {
             shard_idx,
             table,
             peer,
-            order_sql: order_sql(in_chat, table),
+            order_sql: order_sql(true, table),
+            indexed_sort_seq: false,
             has_status,
             pending: VecDeque::new(),
             last_fetched: None,
@@ -247,59 +307,137 @@ fn read_key_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(Option<i64>, Optio
     Ok((row.get(0)?, row.get(1)?))
 }
 
-pub(super) fn probe_table_head(
+pub(super) fn indexed_head_sql(table_name: &str, cmp: Option<Ordering>) -> String {
+    let quoted = quote_identifier(table_name);
+    match cmp {
+        None => format!(
+            "SELECT local_id,sort_seq FROM {quoted} ORDER BY sort_seq DESC,local_id DESC LIMIT 1"
+        ),
+        Some(Ordering::Less) => format!(
+            "SELECT local_id,sort_seq FROM {quoted} \
+             WHERE sort_seq<=?1 ORDER BY sort_seq DESC,local_id DESC LIMIT 1"
+        ),
+        Some(Ordering::Greater) => format!(
+            "SELECT local_id,sort_seq FROM {quoted} \
+             WHERE sort_seq<?1 ORDER BY sort_seq DESC,local_id DESC LIMIT 1"
+        ),
+        Some(Ordering::Equal) => format!(
+            "SELECT local_id,sort_seq FROM {quoted} \
+             WHERE (sort_seq,local_id)<(?1,?2) ORDER BY sort_seq DESC,local_id DESC LIMIT 1"
+        ),
+    }
+}
+
+pub(super) fn indexed_refill_sql(table_name: &str) -> String {
+    let quoted = quote_identifier(table_name);
+    format!(
+        "SELECT local_id,sort_seq FROM {quoted} \
+         WHERE (sort_seq,local_id)<(?1,?2) ORDER BY sort_seq DESC,local_id DESC LIMIT ?3"
+    )
+}
+
+/// Single-pass bounded fallback for legacy or synthetic tables lacking a clean
+/// integer `sort_seq` index: scans `(local_id, order_key)` once per request,
+/// retains at most `max_keep` highest pairs passing `after`, populates
+/// `cursor.pending`, and marks `cursor.exhausted = true` so the table is never
+/// rescanned during key refills.
+fn load_unindexed_table_keys(
     conn: &Connection,
     database: &str,
-    cursor: &TableCursor<'_>,
+    cursor: &mut TableCursor<'_>,
     after: Option<&MessageScanPosition>,
+    max_keep: usize,
 ) -> Result<Option<(i64, i64)>> {
     let quoted = quote_identifier(&cursor.table.name);
     let key = cursor.order_sql;
+    let sql = format!("SELECT local_id,{key} FROM {quoted}");
+    let cmp = after.map(|pos| {
+        (database, cursor.table.name.as_str()).cmp(&(pos.database.as_str(), pos.table.as_str()))
+    });
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query([])?;
+    let mut top: BinaryHeap<Reverse<(i64, i64)>> = BinaryHeap::new();
+    while let Some(row) = rows.next()? {
+        let local_id: i64 = row
+            .get::<_, Option<i64>>(0)?
+            .filter(|id| *id > 0)
+            .ok_or(ProfileError::InvalidMetadata)?;
+        let order_key: i64 = row
+            .get::<_, Option<i64>>(1)?
+            .ok_or(ProfileError::InvalidMetadata)?;
+        let passes = match (after, cmp) {
+            (None, _) => true,
+            (Some(pos), Some(Ordering::Less)) => order_key <= pos.order_key,
+            (Some(pos), Some(Ordering::Greater)) => order_key < pos.order_key,
+            (Some(pos), Some(Ordering::Equal)) => {
+                (order_key, local_id) < (pos.order_key, pos.local_id)
+            }
+            (Some(_), None) => true,
+        };
+        if !passes {
+            continue;
+        }
+        let pair = (order_key, local_id);
+        if top.len() < max_keep {
+            top.push(Reverse(pair));
+        } else if let Some(&Reverse(smallest)) = top.peek() {
+            if pair > smallest {
+                top.pop();
+                top.push(Reverse(pair));
+            }
+        }
+    }
+    cursor.exhausted = true;
+    let mut sorted: Vec<(i64, i64)> = top.into_iter().map(|Reverse(p)| p).collect();
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    cursor.last_fetched = sorted.last().copied();
+    let mut iter = sorted.into_iter();
+    let first = iter.next();
+    cursor.pending.extend(iter);
+    Ok(first)
+}
+
+pub(super) fn probe_table_head(
+    conn: &Connection,
+    database: &str,
+    cursor: &mut TableCursor<'_>,
+    after: Option<&MessageScanPosition>,
+    max_rows: usize,
+) -> Result<Option<(i64, i64)>> {
+    let indexed = cursor.table.columns.iter().any(|c| c.name == "sort_seq")
+        && table_has_indexed_integer_sort_seq(conn, &cursor.table.name)?;
+    cursor.indexed_sort_seq = indexed;
+    if indexed {
+        cursor.order_sql = "sort_seq";
+    } else {
+        let max_keep = max_rows.saturating_add(1);
+        return load_unindexed_table_keys(conn, database, cursor, after, max_keep);
+    }
     let row = match after {
         None => {
-            let sql = format!(
-                "SELECT local_id,{key} FROM {quoted} ORDER BY {key} DESC,local_id DESC LIMIT 1"
-            );
+            let sql = indexed_head_sql(&cursor.table.name, None);
             conn.prepare(&sql)?
                 .query_map([], read_key_row)?
                 .next()
                 .transpose()?
         }
-        Some(pos) => match (database, cursor.table.name.as_str())
-            .cmp(&(pos.database.as_str(), pos.table.as_str()))
-        {
-            Ordering::Less => {
-                let sql = format!(
-                    "SELECT local_id,{key} FROM {quoted} WHERE {key}<=?1 \
-                     ORDER BY {key} DESC,local_id DESC LIMIT 1"
-                );
-                conn.prepare(&sql)?
+        Some(pos) => {
+            let cmp = (database, cursor.table.name.as_str())
+                .cmp(&(pos.database.as_str(), pos.table.as_str()));
+            let sql = indexed_head_sql(&cursor.table.name, Some(cmp));
+            match cmp {
+                Ordering::Less | Ordering::Greater => conn
+                    .prepare(&sql)?
                     .query_map([pos.order_key], read_key_row)?
                     .next()
-                    .transpose()?
-            }
-            Ordering::Greater => {
-                let sql = format!(
-                    "SELECT local_id,{key} FROM {quoted} WHERE {key}<?1 \
-                     ORDER BY {key} DESC,local_id DESC LIMIT 1"
-                );
-                conn.prepare(&sql)?
-                    .query_map([pos.order_key], read_key_row)?
-                    .next()
-                    .transpose()?
-            }
-            Ordering::Equal => {
-                let sql = format!(
-                    "SELECT local_id,{key} FROM {quoted} \
-                     WHERE {key}<=?1 AND ({key}<?1 OR local_id<?2) \
-                     ORDER BY {key} DESC,local_id DESC LIMIT 1"
-                );
-                conn.prepare(&sql)?
+                    .transpose()?,
+                Ordering::Equal => conn
+                    .prepare(&sql)?
                     .query_map(params![pos.order_key, pos.local_id], read_key_row)?
                     .next()
-                    .transpose()?
+                    .transpose()?,
             }
-        },
+        }
     };
     let Some((local_id, order_key)) = row else {
         return Ok(None);
@@ -315,6 +453,10 @@ pub(super) fn refill_table_keys(
     conn: &Connection,
     cursor: &mut TableCursor<'_>,
 ) -> Result<Option<(i64, i64)>> {
+    if !cursor.indexed_sort_seq {
+        cursor.exhausted = true;
+        return Ok(None);
+    }
     let Some((last_key, last_local)) = cursor.last_fetched else {
         cursor.exhausted = true;
         return Ok(None);
@@ -325,13 +467,7 @@ pub(super) fn refill_table_keys(
         _ => FULL_KEY_REFILL,
     };
     cursor.refills = cursor.refills.saturating_add(1);
-    let quoted = quote_identifier(&cursor.table.name);
-    let key = cursor.order_sql;
-    let sql = format!(
-        "SELECT local_id,{key} FROM {quoted} \
-         WHERE {key}<=?1 AND ({key}<?1 OR local_id<?2) \
-         ORDER BY {key} DESC,local_id DESC LIMIT ?3"
-    );
+    let sql = indexed_refill_sql(&cursor.table.name);
     let mut stmt = conn.prepare(&sql)?;
     let raw_rows = stmt
         .query_map(

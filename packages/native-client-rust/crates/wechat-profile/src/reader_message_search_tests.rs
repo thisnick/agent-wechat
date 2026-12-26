@@ -20,28 +20,28 @@ fn open_reader(root: &std::path::Path) -> ProfileReader {
     .unwrap()
 }
 
+const CONVERSATION_LAYOUT_SQL: &str = include_str!("layout/conversation.sql");
+
 fn create_msg_table(db: &Connection, peer: &str, with_sort_seq: bool) -> String {
     let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
-    let sort_col = if with_sort_seq {
-        "sort_seq INTEGER,"
+    if with_sort_seq {
+        db.execute_batch(&CONVERSATION_LAYOUT_SQL.replace("__MESSAGE_TABLE__", &table))
+            .unwrap();
     } else {
-        ""
-    };
-    db.execute_batch(&format!(
-        "CREATE TABLE {table}(\
-         local_id INTEGER PRIMARY KEY,\
-         server_id INTEGER,\
-         local_type INTEGER,\
-         {sort_col}\
-         create_time INTEGER,\
-         real_sender_id INTEGER,\
-         message_content BLOB,\
-         source TEXT,\
-         WCDB_CT_message_content INTEGER,\
-         WCDB_CT_source INTEGER);\
-         CREATE INDEX {table}_time ON {table}(create_time DESC, local_id DESC);"
-    ))
-    .unwrap();
+        db.execute_batch(&format!(
+            "CREATE TABLE {table}(\
+             local_id INTEGER PRIMARY KEY,\
+             server_id INTEGER,\
+             local_type INTEGER,\
+             create_time INTEGER,\
+             real_sender_id INTEGER,\
+             message_content BLOB,\
+             source TEXT,\
+             WCDB_CT_message_content INTEGER,\
+             WCDB_CT_source INTEGER);"
+        ))
+        .unwrap();
+    }
     table
 }
 
@@ -421,4 +421,143 @@ fn zstd_expansion_over_blob_limit_charges_decompressed_bytes_and_exhausts_budget
     );
     assert!(batch.budget_exhausted);
     assert!(batch.has_more);
+}
+
+#[test]
+fn production_layout_uses_sort_seq_covering_index_without_temp_btree() {
+    let db = Connection::open_in_memory().unwrap();
+    let table = create_msg_table(&db, "prod_peer", true);
+    let cols = "local_id,server_id,local_type,sort_seq,create_time,real_sender_id,\
+                message_content,source,WCDB_CT_message_content,WCDB_CT_source";
+    for i in 1..=200i64 {
+        db.execute(
+            &format!("INSERT INTO {table}({cols}) VALUES(?1,?1,1,?2,?3,1,'msg','',0,0)"),
+            params![i, (1_700_000_000 + i) * 1000, 1_700_000_000 + i],
+        )
+        .unwrap();
+    }
+    let explain = |sql: &str| -> String {
+        let mut stmt = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let bound = vec![1_700_000_100_000i64; stmt.parameter_count()];
+        let rows: Vec<String> = stmt
+            .query_map(rusqlite::params_from_iter(bound), |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        rows.join(" | ")
+    };
+    let expected_idx = format!("{table}_SORTSEQ");
+    for (label, sql) in [
+        ("head_no_after", sql::indexed_head_sql(&table, None)),
+        (
+            "head_less",
+            sql::indexed_head_sql(&table, Some(std::cmp::Ordering::Less)),
+        ),
+        (
+            "head_greater",
+            sql::indexed_head_sql(&table, Some(std::cmp::Ordering::Greater)),
+        ),
+        (
+            "head_equal",
+            sql::indexed_head_sql(&table, Some(std::cmp::Ordering::Equal)),
+        ),
+        ("refill", sql::indexed_refill_sql(&table)),
+    ] {
+        let plan = explain(&sql);
+        assert!(
+            plan.contains("COVERING INDEX") && plan.contains(&expected_idx),
+            "{label} plan must use covering index {expected_idx}, got: {plan}"
+        );
+        assert!(
+            !plan.contains("TEMP B-TREE"),
+            "{label} plan must not allocate a temp B-tree, got: {plan}"
+        );
+    }
+}
+
+#[test]
+fn unindexed_and_null_sort_seq_tables_use_single_bounded_pass() {
+    let temp = tempfile::tempdir().unwrap();
+    let msg_dir = temp.path().join("account/db_storage/message");
+    std::fs::create_dir_all(&msg_dir).unwrap();
+    let db = Connection::open(msg_dir.join("message_0.db")).unwrap();
+    db.execute_batch("CREATE TABLE Name2Id(user_name TEXT PRIMARY KEY, is_session INTEGER)")
+        .unwrap();
+    db.execute(
+        "INSERT INTO Name2Id(user_name,is_session) VALUES('legacy', 1), ('mixed_null', 1)",
+        [],
+    )
+    .unwrap();
+    // Table 1: production schema but one row has NULL sort_seq -> falls back cleanly to single pass.
+    let t_mixed = create_msg_table(&db, "mixed_null", true);
+    let cols = "local_id,server_id,local_type,sort_seq,create_time,real_sender_id,\
+                message_content,source,WCDB_CT_message_content,WCDB_CT_source";
+    db.execute(
+        &format!("INSERT INTO {t_mixed}({cols}) VALUES(1,1,1,NULL,200,1,'null-200','',0,0)"),
+        [],
+    )
+    .unwrap();
+    db.execute(
+        &format!("INSERT INTO {t_mixed}({cols}) VALUES(2,2,1,300000,300,1,'int-300','',0,0)"),
+        [],
+    )
+    .unwrap();
+    // Table 2: unindexed table without sort_seq column -> single bounded pass on create_time * 1000.
+    let t_legacy = create_msg_table(&db, "legacy", false);
+    let legacy_cols = "local_id,server_id,local_type,create_time,real_sender_id,\
+                       message_content,source,WCDB_CT_message_content,WCDB_CT_source";
+    for (local, ts) in [(1i64, 150i64), (2, 250), (3, 350)] {
+        db.execute(
+            &format!("INSERT INTO {t_legacy}({legacy_cols}) VALUES(?1,?1,1,?2,1,?3,'',0,0)"),
+            params![local, ts, format!("legacy-{ts}")],
+        )
+        .unwrap();
+    }
+    drop(db);
+
+    let reader = open_reader(&temp.path().join("account"));
+    let mut visited = Vec::new();
+    let mut after = None;
+    loop {
+        let mut scanner = reader
+            .message_scanner(
+                &MessageScanQuery {
+                    chat: None,
+                    own_username: None,
+                    after: after.clone(),
+                    max_rows: 2,
+                    max_bytes: 1024 * 1024,
+                },
+                |_| true,
+            )
+            .unwrap();
+        // Both fallback cursors completed their single pass on open (`exhausted == true`).
+        assert!(scanner
+            .cursors
+            .iter()
+            .all(|c| !c.indexed_sort_seq && c.exhausted));
+        let batch = scanner
+            .next_batch(10, |row| {
+                let _ = row.decode_content()?;
+                Ok(true)
+            })
+            .unwrap();
+        for (_, msg) in batch.candidates {
+            visited.push(msg.content.text.unwrap());
+        }
+        if !batch.has_more {
+            break;
+        }
+        after = batch.last_position;
+    }
+    assert_eq!(
+        visited,
+        vec![
+            "legacy-350",
+            "int-300",
+            "legacy-250",
+            "null-200",
+            "legacy-150"
+        ]
+    );
 }

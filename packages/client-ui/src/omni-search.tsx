@@ -405,7 +405,7 @@ export function OmniSearch({
               )}
             </Command.Group>
           ))}
-        {!merged.length && !Object.values(pages).some((page) => page?.loading || page?.error) && !loading && (
+        {!merged.length && !Object.values(pages).some((page) => page?.loading || page?.error || page?.nextCursor) && !loading && (
           <Command.Empty>{t("main.noMatches")}</Command.Empty>
         )}
       </Command.List>

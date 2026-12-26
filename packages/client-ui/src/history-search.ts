@@ -9,7 +9,12 @@ type SearchState = {
   error: string | null;
 };
 
-/** One conversation owns each search; late queries cannot replace newer results. */
+/**
+ * One conversation owns each search; late queries cannot replace newer results.
+ * Automatically continues through empty scan windows while `nextCursor` is set
+ * so older matches are found without flashing a false "no matches" state, and
+ * supports cancelling mid-scan via `stop()` while preserving progress.
+ */
 export class HistorySearch {
   private value: SearchState = {
     query: "",
@@ -20,6 +25,7 @@ export class HistorySearch {
   };
   private generation = 0;
   private closed = false;
+  private abort: AbortController | null = null;
   private listeners = new Set<() => void>();
   private client: NativeWeChatClient;
   private account: string;
@@ -39,14 +45,26 @@ export class HistorySearch {
     this.value = { ...this.value, ...patch };
     for (const listener of this.listeners) listener();
   }
+  private cancelInFlight(): void {
+    this.abort?.abort();
+    this.abort = null;
+  }
   close(): void {
     this.closed = true;
     this.generation++;
+    this.cancelInFlight();
     this.listeners.clear();
+  }
+  stop(): void {
+    if (this.closed || !this.value.loading) return;
+    this.generation++;
+    this.cancelInFlight();
+    this.publish({ loading: false });
   }
   async search(query: string): Promise<void> {
     if (this.closed) return;
     const generation = ++this.generation;
+    this.cancelInFlight();
     query = query.trim();
     this.publish({
       query,
@@ -59,29 +77,59 @@ export class HistorySearch {
   }
   async more(): Promise<void> {
     if (this.closed || this.value.loading || !this.value.nextCursor) return;
+    const generation = ++this.generation;
+    this.cancelInFlight();
     this.publish({ loading: true, error: null });
-    await this.read(this.generation, this.value.nextCursor);
+    await this.read(generation, this.value.nextCursor);
   }
-  private async read(generation: number, cursor?: string): Promise<void> {
+  private async read(generation: number, startCursor?: string): Promise<void> {
+    let cursor: string | undefined = startCursor;
+    const items = new Map(this.value.items.map((item) => [item.id, item]));
+    const controller = new AbortController();
+    this.abort = controller;
     try {
-      const page = await this.client.messages(this.account, this.thread, {
-        query: this.value.query,
-        limit: 50,
-        ...(cursor ? { cursor } : {}),
-      });
-      if (this.closed || generation !== this.generation) return;
-      const items = new Map(this.value.items.map((item) => [item.id, item]));
-      for (const item of page.items) {
-        if (isNativeTombstone(item)) items.delete(item.id);
-        else items.set(item.id, item);
+      while (!this.closed && generation === this.generation) {
+        const page = await this.client.messages(
+          this.account,
+          this.thread,
+          {
+            query: this.value.query,
+            limit: 50,
+            ...(cursor ? { cursor } : {}),
+          },
+          controller.signal,
+        );
+        if (this.closed || generation !== this.generation) return;
+        let added = 0;
+        for (const item of page.items) {
+          if (isNativeTombstone(item)) {
+            items.delete(item.id);
+          } else {
+            if (!items.has(item.id)) added += 1;
+            items.set(item.id, item);
+          }
+        }
+        const nextCursor = page.nextCursor ?? null;
+        // Empty scan window with more history remaining: advance cursor and keep
+        // searching automatically until matches arrive, history ends, or stop().
+        if (added === 0 && nextCursor) {
+          this.publish({ items: [...items.values()], nextCursor, loading: true });
+          cursor = nextCursor;
+          continue;
+        }
+        this.publish({
+          items: [...items.values()],
+          nextCursor,
+          loading: false,
+        });
+        return;
       }
-      this.publish({
-        items: [...items.values()],
-        nextCursor: page.nextCursor,
-        loading: false,
-      });
     } catch (error) {
-      if (!this.closed && generation === this.generation) this.publish({ error: readableError(error), loading: false });
+      if (!this.closed && generation === this.generation) {
+        this.publish({ error: readableError(error), loading: false });
+      }
+    } finally {
+      if (this.abort === controller) this.abort = null;
     }
   }
 }
