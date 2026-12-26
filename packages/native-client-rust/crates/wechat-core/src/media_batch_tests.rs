@@ -204,6 +204,63 @@ async fn a_failed_item_does_not_stop_the_batch() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_dropped_before_its_upload_is_sent_again_in_its_place() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    cdn.unreachable.store(1, Ordering::SeqCst);
+    let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "blip", batch(items, true))
+        .await
+        .unwrap();
+    let job = ended(&core, &job.id).await;
+    assert_eq!(job.state, "accepted");
+    let item0 = child(&core, &job.id, 0);
+    assert_eq!(item0.attempts, 1);
+    assert_eq!(item0.automatic_retries(), 1);
+    // Each image arrives once, in order and in the same set.
+    let sent: Vec<_> = cdn
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(client, _)| client.clone())
+        .collect();
+    let expected: Vec<_> = (0..3)
+        .map(|index| client_id(&core, &child(&core, &job.id, index)))
+        .collect();
+    assert_eq!(sent, expected);
+    let sets = groups(&cdn);
+    assert!(sets
+        .iter()
+        .all(|set| set.is_some() && set.map(|g| g.id()) == sets[0].map(|g| g.id())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_item_still_unreachable_fails_and_can_be_retried_by_hand() {
+    let (_dir, core, cdn, _) = connected(None, png(2));
+    cdn.unreachable.store(3, Ordering::SeqCst);
+    let items: Vec<_> = (0..3).map(|n| image(&core, &format!("{n}.png"))).collect();
+    let job = core
+        .send_media_batch("one", "gone", batch(items, true))
+        .await
+        .unwrap();
+    let job = ended(&core, &job.id).await;
+    assert_eq!(job.state, "partial");
+    assert_eq!(job.reason.as_deref(), Some("transport_unavailable"));
+    use MediaBatchItemState::{Accepted, Failed};
+    let states: Vec<_> = result(&job).items.iter().map(|item| item.state).collect();
+    assert_eq!(states, vec![Failed, Accepted, Accepted]);
+    let item0 = child(&core, &job.id, 0);
+    assert_eq!(item0.attempts, 1);
+    assert_eq!(item0.automatic_retries(), 2);
+    core.retry_media_job("one", &job.id).unwrap();
+    let job = ended(&core, &job.id).await;
+    assert_eq!(job.state, "accepted");
+    assert_eq!(child(&core, &job.id, 0).attempts, 2);
+    assert_eq!(submissions(&cdn), 3);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retry_sends_the_cancelled_items_and_retries_a_failed_item_job() {
     let (_dir, core, cdn, _) = connected(None, png(2));
     // While the account is disconnected, the batch waits queued, as a single send does.
