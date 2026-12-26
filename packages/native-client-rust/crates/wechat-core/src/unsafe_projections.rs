@@ -114,10 +114,9 @@ fn push_link_key(push_id: &str) -> String {
 }
 
 fn row_matches_record(msg: &wechat_profile::Message, record: &UnsafeProjectionRecord) -> bool {
-    let expected_origin_source = match record.direction {
-        crate::MessageDirection::Outgoing => "1",
-        crate::MessageDirection::Incoming => "2",
-    };
+    let expected_origin_source =
+        validate::expected_origin_source(record.direction, record.message_type, record.local_type)
+            .to_string();
     let content_matches = msg
         .content
         .text
@@ -125,11 +124,11 @@ fn row_matches_record(msg: &wechat_profile::Message, record: &UnsafeProjectionRe
         .is_some_and(|text| sha256_hex(text.as_bytes()) == record.content_sha256);
     let source_matches = sha256_hex(msg.source.text.as_deref().unwrap_or_default().as_bytes())
         == record.source_sha256;
-    let sender_matches = msg.sender.as_deref() == Some(record.sender.as_str());
+    let sender_matches = msg.sender.as_deref().unwrap_or("") == record.sender.as_str();
     let server_seq_zero =
         msg.raw_fields.get("server_seq") == Some(&SqlValue::Integer("0".to_owned()));
-    let origin_source_matches = msg.raw_fields.get("origin_source")
-        == Some(&SqlValue::Integer(expected_origin_source.to_owned()));
+    let origin_source_matches =
+        msg.raw_fields.get("origin_source") == Some(&SqlValue::Integer(expected_origin_source));
     msg.server_message_id.as_deref() == Some(record.server_id.as_str())
         && msg.local_type == record.local_type.to_string()
         && msg.create_time == record.create_time
@@ -398,6 +397,9 @@ impl Core {
             &validated.from,
             &validated.to,
         ] {
+            if name.is_empty() {
+                continue;
+            }
             wechat_profile::apply_contact_patch(
                 location,
                 keys,
@@ -470,6 +472,9 @@ impl Core {
             )?;
         }
 
+        let session_sender = (validated.message_type != 10000
+            && validated.local_type != wechat_profile::PAT_LOCAL_TYPE)
+            .then(|| validated.sender.clone());
         wechat_profile::apply_message_session_projection(
             location,
             keys,
@@ -479,7 +484,7 @@ impl Core {
                 summary: validated.summary.clone(),
                 outgoing: validated.direction == crate::MessageDirection::Outgoing,
                 unread: false,
-                sender: Some(validated.sender.clone()),
+                sender: session_sender,
                 sender_display: None,
                 created_by_this_intent: true,
             },
