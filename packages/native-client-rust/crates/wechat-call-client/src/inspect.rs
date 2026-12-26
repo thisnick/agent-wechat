@@ -17,8 +17,8 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use video_recording::RawVideoWriter;
 pub use video_recording::RecordedVideoFrame;
+use video_recording::{FinishBudget, RawVideoWriter};
 use wechat_call_contracts::{
     call_types::{CallTrack, CallVideoCodec, CallVideoMode, CallView},
     pcm_envelope::{WireMediaFrame, FLAG_CODEC_CONFIG, FLAG_KEYFRAME},
@@ -920,7 +920,11 @@ impl CallRecorder {
         }
     }
 
-    pub fn finish(mut self) -> Result<RecordingReport> {
+    pub fn finish(self) -> Result<RecordingReport> {
+        self.finish_with_budget(FinishBudget::default_from(Instant::now()))
+    }
+
+    fn finish_with_budget(mut self, budget: FinishBudget) -> Result<RecordingReport> {
         let audio_tx = self
             .audio_tx
             .take()
@@ -937,7 +941,7 @@ impl CallRecorder {
             }
         }
         for (id, writer) in std::mem::take(&mut self.video_rx_tracks) {
-            if let Ok(Some(path)) = writer.finish() {
+            if let Ok(Some(path)) = writer.finish(&budget) {
                 self.finalized_video_rx.insert(id, path);
             }
         }

@@ -1,6 +1,11 @@
+use super::super::CallRecorder;
 use super::*;
 use crate::video::probe_ffmpeg_capabilities;
-use std::io::Cursor;
+use std::{cell::Cell, io::Cursor};
+
+fn default_budget() -> FinishBudget {
+    FinishBudget::default_from(Instant::now())
+}
 
 fn run(start_frame: u64, end_frame: u64, rotation_degrees: u16) -> RotationRun {
     RotationRun {
@@ -170,7 +175,7 @@ fn has_vcl_slice_handles_oob_config_and_zero_frame_finish_removes_empty_file() {
             codec_config: Some(&h264_sps_pps),
         })
         .unwrap());
-    assert_eq!(empty.finish().unwrap(), None);
+    assert_eq!(empty.finish(&default_budget()).unwrap(), None);
     assert!(!dir.join("no-idr.h264").exists());
     let _ = fs::remove_dir_all(&dir);
 }
@@ -345,7 +350,7 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
             })
             .unwrap());
     }
-    let zero_mp4 = copy_zero.finish().unwrap().unwrap();
+    let zero_mp4 = copy_zero.finish(&default_budget()).unwrap().unwrap();
     assert_eq!(zero_mp4.extension().and_then(|e| e.to_str()), Some("mp4"));
     let (zw, zh, zframes) = decode_mp4_rgb_frames(&ffmpeg, &zero_mp4);
     assert_eq!((zw, zh), (160, 96));
@@ -364,7 +369,7 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
             })
             .unwrap());
     }
-    let portrait_mp4 = portrait.finish().unwrap().unwrap();
+    let portrait_mp4 = portrait.finish(&default_budget()).unwrap().unwrap();
     assert_eq!(
         portrait_mp4.extension().and_then(|e| e.to_str()),
         Some("mp4")
@@ -397,7 +402,7 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
             })
             .unwrap());
     }
-    let mixed_mp4 = mixed.finish().unwrap().unwrap();
+    let mixed_mp4 = mixed.finish(&default_budget()).unwrap().unwrap();
     let (mw, mh, mframes) = decode_mp4_rgb_frames(&ffmpeg, &mixed_mp4);
     assert_eq!((mw, mh), (160, 160));
     assert_eq!(mframes.len(), 24);
@@ -455,7 +460,7 @@ fn failed_h264_transcode_falls_back_to_stream_copy_mp4() {
         graph: "[0:v]nonexistent_filter_xyz[out]".to_string(),
     };
     let fallback_out =
-        fallback.export_with_plan(&ffmpeg, 1000, None, &broken_plan, FFMPEG_TRANSCODE_TIMEOUT);
+        fallback.export_with_plan(&ffmpeg, 1000, None, &broken_plan, &default_budget());
     assert_eq!(
         fallback_out.extension().and_then(|e| e.to_str()),
         Some("mp4"),
@@ -574,7 +579,7 @@ fn h264_mid_call_resolution_change_keeps_full_size_and_rotation_alignment() {
             .unwrap());
     }
     assert_eq!(writer.canvas_size(), Some((320, 320)));
-    let mp4 = writer.finish().unwrap().unwrap();
+    let mp4 = writer.finish(&default_budget()).unwrap().unwrap();
     let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, &mp4);
     // Must export at the largest rotated size (320x320), not downscaled to 160x160.
     assert_eq!((w, h), (320, 320));
@@ -696,7 +701,7 @@ fn mid_call_h264_start_skips_leading_pframes_and_keeps_rotation_aligned() {
             .unwrap();
         assert_eq!(wrote, i >= 6, "unit {i} write mismatch");
     }
-    let mp4 = writer.finish().unwrap().unwrap();
+    let mp4 = writer.finish(&default_budget()).unwrap().unwrap();
     let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, &mp4);
     assert_eq!((w, h), (160, 160));
     assert_eq!(frames.len(), 12);
@@ -774,7 +779,7 @@ fn mjpeg_mixed_rotation_in_leading_dash_dir_exports_upright() {
             })
             .unwrap();
     }
-    let mp4 = writer.finish().unwrap().unwrap();
+    let mp4 = writer.finish(&default_budget()).unwrap().unwrap();
     assert_eq!(mp4.extension().and_then(|e| e.to_str()), Some("mp4"));
     let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, &mp4);
     assert_eq!((w, h), (96, 96));
@@ -791,4 +796,242 @@ fn mjpeg_mixed_rotation_in_leading_dash_dir_exports_upright() {
     );
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn export_policy_keeps_30s_primary_copy_and_skips_transcode_on_copy_timeout() {
+    let t0 = Instant::now();
+    let budget = FinishBudget::default_from(t0);
+
+    // Plain 0° stream copy gets the full 30 s primary copy limit, not the shorter fallback limit.
+    let mut seen = Vec::new();
+    let ok = execute_export_policy(
+        CallVideoCodec::H264,
+        &VideoExportPlan::Copy {
+            display_rotation_ccw: None,
+        },
+        None,
+        &budget,
+        || t0,
+        |step, timeout| {
+            seen.push((format!("{step:?}"), timeout));
+            FfmpegOutcome::Succeeded
+        },
+    );
+    assert!(ok);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].1, Duration::from_secs(30));
+
+    // Rotated primary copy also gets 30 s; if it times out on slow I/O, do not launch a slower
+    // transcode or a second copy.
+    let fallback_tx = VideoExportPlan::SimpleTranscode {
+        vf: Some("transpose=1".to_string()),
+    };
+    seen.clear();
+    let ok = execute_export_policy(
+        CallVideoCodec::H264,
+        &VideoExportPlan::Copy {
+            display_rotation_ccw: Some(-90),
+        },
+        Some(&fallback_tx),
+        &budget,
+        || t0,
+        |step, timeout| {
+            seen.push((format!("{step:?}"), timeout));
+            FfmpegOutcome::TimedOut
+        },
+    );
+    assert!(!ok);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].1, Duration::from_secs(30));
+
+    // If `-display_rotation` fails (e.g. older FFmpeg), fall back to transcode (25 s budget),
+    // then plain copy with the shorter 15 s fallback limit.
+    let clock = Cell::new(t0);
+    seen.clear();
+    let ok = execute_export_policy(
+        CallVideoCodec::H265,
+        &VideoExportPlan::Copy {
+            display_rotation_ccw: Some(-90),
+        },
+        Some(&fallback_tx),
+        &budget,
+        || clock.get(),
+        |step, timeout| {
+            seen.push((format!("{step:?}"), timeout));
+            match step {
+                ExportStep::Copy {
+                    display_rotation_ccw: Some(_),
+                } => FfmpegOutcome::Failed,
+                ExportStep::Transcode(_) => {
+                    clock.set(clock.get() + Duration::from_secs(5));
+                    FfmpegOutcome::Failed
+                }
+                ExportStep::Copy {
+                    display_rotation_ccw: None,
+                } => FfmpegOutcome::Succeeded,
+            }
+        },
+    );
+    assert!(ok);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].1, Duration::from_secs(30));
+    assert_eq!(seen[1].1, Duration::from_secs(25));
+    assert_eq!(seen[2].1, Duration::from_secs(15));
+}
+
+#[test]
+fn export_policy_shares_recording_deadline_and_skips_transcode_once_budget_exhausted() {
+    let t0 = Instant::now();
+    let budget = FinishBudget::default_from(t0);
+    let clock = Cell::new(t0);
+    let mixed_plan = VideoExportPlan::FilterComplex {
+        graph: "[0:v]null[out]".to_string(),
+    };
+
+    // Track 1 consumes the 25 s transcode budget and times out, then finishes its fallback copy
+    // inside the remaining 15 s of the 40 s recording budget.
+    let mut track1_steps = Vec::new();
+    let ok1 = execute_export_policy(
+        CallVideoCodec::H264,
+        &mixed_plan,
+        None,
+        &budget,
+        || clock.get(),
+        |step, timeout| {
+            track1_steps.push((matches!(step, ExportStep::Transcode(_)), timeout));
+            match step {
+                ExportStep::Transcode(_) => {
+                    clock.set(clock.get() + Duration::from_secs(25));
+                    FfmpegOutcome::TimedOut
+                }
+                ExportStep::Copy { .. } => {
+                    clock.set(clock.get() + Duration::from_secs(2));
+                    FfmpegOutcome::Succeeded
+                }
+            }
+        },
+    );
+    assert!(ok1);
+    assert_eq!(
+        track1_steps,
+        vec![
+            (true, Duration::from_secs(25)),
+            (false, Duration::from_secs(15)),
+        ]
+    );
+
+    // Track 2 starts at t = 27 s: transcode budget (25 s) is already exhausted, so it skips
+    // transcoding completely and goes straight to plain stream copy with the remaining 13 s.
+    let mut track2_steps = Vec::new();
+    let ok2 = execute_export_policy(
+        CallVideoCodec::H265,
+        &mixed_plan,
+        None,
+        &budget,
+        || clock.get(),
+        |step, timeout| {
+            track2_steps.push((matches!(step, ExportStep::Transcode(_)), timeout));
+            clock.set(clock.get() + Duration::from_secs(1));
+            FfmpegOutcome::Succeeded
+        },
+    );
+    assert!(ok2);
+    assert_eq!(track2_steps, vec![(false, Duration::from_secs(13))]);
+
+    // Track 3 (MJPEG, not stream-copyable) skips transcoding immediately once budget is used up.
+    let mut mjpeg_calls = 0usize;
+    let ok3 = execute_export_policy(
+        CallVideoCodec::Jpeg,
+        &mixed_plan,
+        None,
+        &budget,
+        || clock.get(),
+        |_, _| {
+            mjpeg_calls += 1;
+            FfmpegOutcome::Succeeded
+        },
+    );
+    assert!(!ok3);
+    assert_eq!(mjpeg_calls, 0);
+
+    // Once the overall 40 s recording deadline is reached, no FFmpeg process is spawned so
+    // manifest.json is still written promptly.
+    clock.set(t0 + Duration::from_secs(40));
+    let mut past_deadline_calls = 0usize;
+    let ok4 = execute_export_policy(
+        CallVideoCodec::H264,
+        &mixed_plan,
+        None,
+        &budget,
+        || clock.get(),
+        |_, _| {
+            past_deadline_calls += 1;
+            FfmpegOutcome::Succeeded
+        },
+    );
+    assert!(!ok4);
+    assert_eq!(past_deadline_calls, 0);
+}
+
+#[test]
+fn call_recorder_finish_with_exhausted_transcode_budget_writes_manifest_via_copy() {
+    let Some(ffmpeg) = find_ffmpeg(None) else {
+        return;
+    };
+    if !probe_ffmpeg_capabilities(Some(&ffmpeg)).h264_encode {
+        return;
+    }
+    let dir = temp_dir("wx-rec-budget-manifest");
+    let units = make_four_rotation_h264_units(&ffmpeg, &dir);
+    let rec_dir = dir.join("rec");
+    let mut recorder = CallRecorder::start(rec_dir.clone(), 16_000, 1).unwrap();
+
+    // Two mixed-orientation H.264 tracks (90° -> 0°).
+    for track_id in [1u32, 2u32] {
+        for (i, unit) in units[..12].iter().enumerate() {
+            let rot = if i < 6 { 90 } else { 0 };
+            recorder.record_rx_track_video(
+                track_id,
+                Some(&format!("peer{track_id}")),
+                RecordedVideoFrame {
+                    codec: CallVideoCodec::H264,
+                    bytes: unit,
+                    flags: 0,
+                    rotation_degrees: rot,
+                    codec_config: None,
+                },
+            );
+        }
+    }
+
+    // Inject an already-exhausted transcode budget with remaining overall copy budget.
+    let now = Instant::now();
+    let report = recorder
+        .finish_with_budget(FinishBudget {
+            overall_deadline: now + Duration::from_secs(15),
+            transcode_deadline: now,
+            primary_copy_limit: FFMPEG_PRIMARY_COPY_TIMEOUT,
+            fallback_copy_limit: FFMPEG_FALLBACK_COPY_TIMEOUT,
+        })
+        .unwrap();
+
+    let manifest = report.manifest.as_deref().expect("manifest written");
+    assert!(Path::new(manifest).is_file());
+    for track_id in [1u32, 2u32] {
+        let out = report
+            .video_rx_tracks
+            .get(&track_id)
+            .expect("track finalized via stream copy");
+        assert!(
+            out.ends_with(".mp4"),
+            "expected stream-copy mp4 for track {track_id}, got {out}"
+        );
+        // Plain stream copy keeps the raw 160x96 dimensions instead of transcoding to 160x160.
+        let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, Path::new(out));
+        assert_eq!((w, h), (160, 96));
+        assert_eq!(frames.len(), 12);
+    }
+
+    let _ = fs::remove_dir_all(&dir);
 }

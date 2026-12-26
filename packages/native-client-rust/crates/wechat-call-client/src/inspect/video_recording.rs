@@ -36,8 +36,69 @@ use wechat_call_contracts::{call_types::CallVideoCodec, video_sps::sequence_pict
 
 /// Maximum inline `-filter_complex` string length before writing a temporary script file.
 const MAX_INLINE_FILTER_GRAPH_BYTES: usize = 16_384;
-const FFMPEG_TRANSCODE_TIMEOUT: Duration = Duration::from_secs(30);
-const FFMPEG_COPY_TIMEOUT: Duration = Duration::from_secs(15);
+/// Shared wall-clock budget for finalizing all video tracks of one recording.
+///
+/// Kept strictly below the shortest caller wait in `wx` (`45 s` for `hangup`; `60 s` for
+/// `record stop` and shutdown drain) so `manifest.json` is always written even on multi-track
+/// group calls.
+const RECORDING_FINISH_BUDGET: Duration = Duration::from_secs(40);
+/// Shared transcode budget across all video tracks in one recording, reserving at least `15 s`
+/// inside [`RECORDING_FINISH_BUDGET`] for fallback/remaining stream copies and `manifest.json`.
+const RECORDING_TRANSCODE_BUDGET: Duration = Duration::from_secs(25);
+/// Per-track timeout for a primary `-c:v copy` attempt (matches `main`'s 30 s limit).
+const FFMPEG_PRIMARY_COPY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Shorter per-track timeout for a fallback `-c:v copy` after a failed or timed-out transcode.
+const FFMPEG_FALLBACK_COPY_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FinishBudget {
+    pub(super) overall_deadline: Instant,
+    pub(super) transcode_deadline: Instant,
+    pub(super) primary_copy_limit: Duration,
+    pub(super) fallback_copy_limit: Duration,
+}
+
+impl FinishBudget {
+    pub(super) fn default_from(now: Instant) -> Self {
+        Self {
+            overall_deadline: now + RECORDING_FINISH_BUDGET,
+            transcode_deadline: now + RECORDING_TRANSCODE_BUDGET,
+            primary_copy_limit: FFMPEG_PRIMARY_COPY_TIMEOUT,
+            fallback_copy_limit: FFMPEG_FALLBACK_COPY_TIMEOUT,
+        }
+    }
+
+    fn remaining_overall(&self, now: Instant) -> Duration {
+        self.overall_deadline.saturating_duration_since(now)
+    }
+
+    fn remaining_transcode(&self, now: Instant) -> Duration {
+        self.transcode_deadline
+            .saturating_duration_since(now)
+            .min(self.remaining_overall(now))
+    }
+
+    fn primary_copy_timeout(&self, now: Instant) -> Duration {
+        self.primary_copy_limit.min(self.remaining_overall(now))
+    }
+
+    fn fallback_copy_timeout(&self, now: Instant) -> Duration {
+        self.fallback_copy_limit.min(self.remaining_overall(now))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FfmpegOutcome {
+    Succeeded,
+    Failed,
+    TimedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum ExportStep<'a> {
+    Copy { display_rotation_ccw: Option<i16> },
+    Transcode(&'a VideoExportPlan),
+}
 
 /// One received video frame handed to [`super::CallRecorder::record_rx_track_video`].
 #[derive(Clone, Copy, Debug)]
@@ -352,7 +413,7 @@ impl RawVideoWriter {
         Ok(())
     }
 
-    pub(super) fn finish(mut self) -> Result<Option<PathBuf>> {
+    pub(super) fn finish(mut self, budget: &FinishBudget) -> Result<Option<PathBuf>> {
         self.close_raw_file()?;
         if self.frames == 0 {
             let _ = fs::remove_file(&self.raw_path);
@@ -380,11 +441,7 @@ impl RawVideoWriter {
             self.size_varied,
         );
         Ok(Some(self.export_with_plan(
-            &ffmpeg,
-            fps_centi,
-            canvas,
-            &plan,
-            FFMPEG_TRANSCODE_TIMEOUT,
+            &ffmpeg, fps_centi, canvas, &plan, budget,
         )))
     }
 
@@ -394,7 +451,7 @@ impl RawVideoWriter {
         fps_centi: u64,
         canvas: Option<(u32, u32)>,
         plan: &VideoExportPlan,
-        transcode_timeout: Duration,
+        budget: &FinishBudget,
     ) -> PathBuf {
         let abs_raw = fs::canonicalize(&self.raw_path).unwrap_or_else(|_| self.raw_path.clone());
         let mp4_path = self.raw_path.with_extension("mp4");
@@ -418,42 +475,124 @@ impl RawVideoWriter {
             abs_raw: &abs_raw,
             mp4_path: &mp4_path,
         };
+        let fallback_constant = matches!(
+            plan,
+            VideoExportPlan::Copy {
+                display_rotation_ccw: Some(_)
+            }
+        )
+        .then(|| {
+            let degrees = self.rotation_runs.first().map_or(0, |r| r.rotation_degrees);
+            VideoExportPlan::SimpleTranscode {
+                vf: single_angle_vf(degrees, canvas, self.size_varied),
+            }
+        });
 
-        let converted = match plan {
-            VideoExportPlan::Copy {
-                display_rotation_ccw: None,
-            } => export_copy(&io, None, FFMPEG_COPY_TIMEOUT),
-            VideoExportPlan::Copy {
-                display_rotation_ccw: Some(ccw),
-            } => {
-                if export_copy(&io, Some(*ccw), FFMPEG_COPY_TIMEOUT) {
-                    true
-                } else {
-                    let degrees = self.rotation_runs.first().map_or(0, |r| r.rotation_degrees);
-                    let fallback_transcode = VideoExportPlan::SimpleTranscode {
-                        vf: single_angle_vf(degrees, canvas, self.size_varied),
-                    };
-                    export_transcode(&io, &fallback_transcode, transcode_timeout)
-                        || export_copy(&io, None, FFMPEG_COPY_TIMEOUT)
-                }
-            }
-            VideoExportPlan::SimpleTranscode { .. } | VideoExportPlan::FilterComplex { .. } => {
-                if export_transcode(&io, plan, transcode_timeout) {
-                    true
-                } else if matches!(self.codec, CallVideoCodec::H264 | CallVideoCodec::H265) {
-                    // Never regress H.264/H.265 to a raw bitstream if libx264 is absent or a long
-                    // mixed-orientation transcode exceeds the finalization deadline.
-                    export_copy(&io, None, FFMPEG_COPY_TIMEOUT)
-                } else {
-                    false
-                }
-            }
-        };
+        let converted = execute_export_policy(
+            self.codec,
+            plan,
+            fallback_constant.as_ref(),
+            budget,
+            Instant::now,
+            |step, timeout| match step {
+                ExportStep::Copy {
+                    display_rotation_ccw,
+                } => export_copy(&io, display_rotation_ccw, timeout),
+                ExportStep::Transcode(tx_plan) => export_transcode(&io, tx_plan, timeout),
+            },
+        );
 
         if converted {
             mp4_path
         } else {
             self.raw_path.clone()
+        }
+    }
+}
+
+pub(super) fn execute_export_policy(
+    codec: CallVideoCodec,
+    plan: &VideoExportPlan,
+    fallback_constant_transcode: Option<&VideoExportPlan>,
+    budget: &FinishBudget,
+    mut now: impl FnMut() -> Instant,
+    mut run: impl FnMut(ExportStep<'_>, Duration) -> FfmpegOutcome,
+) -> bool {
+    let is_copyable = matches!(codec, CallVideoCodec::H264 | CallVideoCodec::H265);
+    match plan {
+        VideoExportPlan::Copy {
+            display_rotation_ccw: None,
+        } => {
+            let timeout = budget.primary_copy_timeout(now());
+            !timeout.is_zero()
+                && run(
+                    ExportStep::Copy {
+                        display_rotation_ccw: None,
+                    },
+                    timeout,
+                ) == FfmpegOutcome::Succeeded
+        }
+        VideoExportPlan::Copy {
+            display_rotation_ccw: Some(ccw),
+        } => {
+            let timeout = budget.primary_copy_timeout(now());
+            if timeout.is_zero() {
+                return false;
+            }
+            match run(
+                ExportStep::Copy {
+                    display_rotation_ccw: Some(*ccw),
+                },
+                timeout,
+            ) {
+                FfmpegOutcome::Succeeded => true,
+                // If stream copy itself timed out (for example a very large file on a slow disk),
+                // do not start a slower transcode or another copy.
+                FfmpegOutcome::TimedOut => false,
+                // Older FFmpeg builds (<5.1) may reject `-display_rotation`; fall back to a
+                // single-filter transcode while transcode budget remains, then plain stream copy.
+                FfmpegOutcome::Failed => {
+                    let tx_timeout = budget.remaining_transcode(now());
+                    if !tx_timeout.is_zero() {
+                        if let Some(tx_plan) = fallback_constant_transcode {
+                            if run(ExportStep::Transcode(tx_plan), tx_timeout)
+                                == FfmpegOutcome::Succeeded
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                    let copy_timeout = budget.fallback_copy_timeout(now());
+                    !copy_timeout.is_zero()
+                        && run(
+                            ExportStep::Copy {
+                                display_rotation_ccw: None,
+                            },
+                            copy_timeout,
+                        ) == FfmpegOutcome::Succeeded
+                }
+            }
+        }
+        VideoExportPlan::SimpleTranscode { .. } | VideoExportPlan::FilterComplex { .. } => {
+            let tx_timeout = budget.remaining_transcode(now());
+            if !tx_timeout.is_zero()
+                && run(ExportStep::Transcode(plan), tx_timeout) == FfmpegOutcome::Succeeded
+            {
+                return true;
+            }
+            if !is_copyable {
+                return false;
+            }
+            // Once transcoding fails, times out, or the shared transcode budget is exhausted,
+            // go straight to stream copy within the remaining overall recording deadline.
+            let copy_timeout = budget.fallback_copy_timeout(now());
+            !copy_timeout.is_zero()
+                && run(
+                    ExportStep::Copy {
+                        display_rotation_ccw: None,
+                    },
+                    copy_timeout,
+                ) == FfmpegOutcome::Succeeded
         }
     }
 }
@@ -468,7 +607,11 @@ struct FfmpegIo<'a> {
     mp4_path: &'a Path,
 }
 
-fn export_copy(io: &FfmpegIo<'_>, display_rotation_ccw: Option<i16>, timeout: Duration) -> bool {
+fn export_copy(
+    io: &FfmpegIo<'_>,
+    display_rotation_ccw: Option<i16>,
+    timeout: Duration,
+) -> FfmpegOutcome {
     let mut cmd = Command::new(io.ffmpeg);
     cmd.args([
         "-hide_banner",
@@ -493,7 +636,7 @@ fn export_copy(io: &FfmpegIo<'_>, display_rotation_ccw: Option<i16>, timeout: Du
     run_ffmpeg_to_mp4(cmd, io.mp4_path, timeout)
 }
 
-fn export_transcode(io: &FfmpegIo<'_>, plan: &VideoExportPlan, timeout: Duration) -> bool {
+fn export_transcode(io: &FfmpegIo<'_>, plan: &VideoExportPlan, timeout: Duration) -> FfmpegOutcome {
     let mut script_path: Option<PathBuf> = None;
     let mut cmd = Command::new(io.ffmpeg);
     cmd.args([
@@ -520,7 +663,7 @@ fn export_transcode(io: &FfmpegIo<'_>, plan: &VideoExportPlan, timeout: Duration
             } else {
                 let path = io.abs_raw.with_extension("ffgraph");
                 if fs::write(&path, graph).is_err() {
-                    return false;
+                    return FfmpegOutcome::Failed;
                 }
                 let script_arg = if path.is_absolute() {
                     path.clone()
@@ -533,7 +676,7 @@ fn export_transcode(io: &FfmpegIo<'_>, plan: &VideoExportPlan, timeout: Duration
                 script_path = Some(path);
             }
         }
-        VideoExportPlan::Copy { .. } => return false,
+        VideoExportPlan::Copy { .. } => return FfmpegOutcome::Failed,
     }
 
     cmd.args([
@@ -553,11 +696,11 @@ fn export_transcode(io: &FfmpegIo<'_>, plan: &VideoExportPlan, timeout: Duration
     .stderr(Stdio::null());
     configure_hidden_window(&mut cmd);
 
-    let ok = run_ffmpeg_to_mp4(cmd, io.mp4_path, timeout);
+    let outcome = run_ffmpeg_to_mp4(cmd, io.mp4_path, timeout);
     if let Some(path) = script_path {
         let _ = fs::remove_file(path);
     }
-    ok
+    outcome
 }
 
 fn configure_hidden_window(cmd: &mut Command) {
@@ -572,26 +715,26 @@ fn configure_hidden_window(cmd: &mut Command) {
     }
 }
 
-fn run_ffmpeg_to_mp4(mut cmd: Command, mp4_path: &Path, timeout: Duration) -> bool {
+fn run_ffmpeg_to_mp4(mut cmd: Command, mp4_path: &Path, timeout: Duration) -> FfmpegOutcome {
     let Ok(mut child) = cmd.spawn() else {
-        return false;
+        return FfmpegOutcome::Failed;
     };
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 if status.success() && mp4_path.is_file() {
-                    return true;
+                    return FfmpegOutcome::Succeeded;
                 }
                 let _ = fs::remove_file(mp4_path);
-                return false;
+                return FfmpegOutcome::Failed;
             }
             Ok(None) => {
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = fs::remove_file(mp4_path);
-                    return false;
+                    return FfmpegOutcome::TimedOut;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
@@ -599,7 +742,7 @@ fn run_ffmpeg_to_mp4(mut cmd: Command, mp4_path: &Path, timeout: Duration) -> bo
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_file(mp4_path);
-                return false;
+                return FfmpegOutcome::Failed;
             }
         }
     }
