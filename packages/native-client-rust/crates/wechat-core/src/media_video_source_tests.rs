@@ -711,14 +711,12 @@ fn slightly_damaged_video_is_encoded_whole() {
     assert!(files.prepare(&delayed).is_ok());
 }
 
-#[test]
-fn normal_gop_single_damaged_p_frame_is_accepted_and_heavy_damage_is_refused() {
-    let files = Fixture::new();
-    // Four seconds at 30 fps (120 frames) with normal multi-frame GOPs (-g 60
-    // and x264 default B-frames), within copy limits so the damaged P-frame
-    // trips strict copy verification, falls back to encoding, and runs
-    // `verify_source_damage` with `-err_detect explode`.
-    let base = files.ffmpeg(
+/// Four seconds at 30 fps (120 frames) with normal multi-frame GOPs (`-g 60`
+/// and x264 default B-frames), within copy limits. `-threads 1` keeps x264's
+/// VBV output deterministic across CPU counts so corrupted bytes do not drift
+/// into syntactically valid CABAC data.
+fn normal_gop_fixture(files: &Fixture, name: &str) -> std::path::PathBuf {
+    files.ffmpeg(
         &[
             "-f",
             "lavfi",
@@ -730,6 +728,8 @@ fn normal_gop_single_damaged_p_frame_is_accepted_and_heavy_damage_is_refused() {
             "sine=frequency=440:sample_rate=48000:duration=4",
             "-c:v",
             "libx264",
+            "-threads",
+            "1",
             "-preset",
             "fast",
             "-g",
@@ -747,11 +747,97 @@ fn normal_gop_single_damaged_p_frame_is_accepted_and_heavy_damage_is_refused() {
             "-b:a",
             "64000",
         ],
-        "normal_gop_base.mp4",
+        name,
+    )
+}
+
+/// Find a B-frame packet in `base` whose `flip_len`-byte corruption triggers
+/// H.264 error concealment (`decode_error_flags`) without an `AV_LOG_ERROR`
+/// syntax error, and return a path to the corrupted copy.
+fn write_concealed_b_frame_fixture(
+    files: &Fixture,
+    base: &Path,
+    flip_len: usize,
+) -> std::path::PathBuf {
+    let packet_report = ffprobe_json(
+        base,
+        &[
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pos,size,pts",
+        ],
     );
+    let frame_report = ffprobe_json(
+        base,
+        &[
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "frame=pts,pict_type",
+        ],
+    );
+    let b_pts: std::collections::HashSet<i64> = frame_report["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|frame| frame["pict_type"] == "B")
+        .filter_map(|frame| frame["pts"].as_i64())
+        .collect();
+    let whole = std::fs::read(base).unwrap();
+    let candidate = files.path("concealed_b_frame.mp4");
+    let single_thread_decode = |path: &Path, strict: bool| {
+        let mut command = Command::new("ffmpeg");
+        command.args(["-v", "error", "-nostdin", "-y"]);
+        if strict {
+            command.arg("-xerror");
+        }
+        command
+            .args(["-threads", "1", "-filter_threads", "1", "-i"])
+            .arg(path)
+            .args(["-f", "null", "-"]);
+        command.output().unwrap()
+    };
+    for packet in packet_report["packets"].as_array().unwrap().iter().rev() {
+        let Some(pts) = packet["pts"].as_i64() else {
+            continue;
+        };
+        if !b_pts.contains(&pts) {
+            continue;
+        }
+        let Some(pos_str) = packet["pos"].as_str() else {
+            continue;
+        };
+        let pos: usize = pos_str.parse().unwrap();
+        let size: usize = packet["size"].as_str().unwrap().parse().unwrap();
+        if size <= flip_len + 16 {
+            continue;
+        }
+        let mut bytes = whole.clone();
+        let start = pos + size / 2;
+        for byte in &mut bytes[start..start + flip_len] {
+            *byte ^= 0xff;
+        }
+        std::fs::write(&candidate, &bytes).unwrap();
+        let tolerant = single_thread_decode(&candidate, false);
+        let strict = single_thread_decode(&candidate, true);
+        if tolerant.status.success()
+            && tolerant.stderr.is_empty()
+            && (!strict.status.success() || !strict.stderr.is_empty())
+        {
+            return candidate;
+        }
+    }
+    panic!("expected a concealment-only damaged B-frame in normal-GOP fixture");
+}
+
+#[test]
+fn normal_gop_single_damaged_p_frame_is_accepted_and_heavy_damage_is_refused() {
+    let files = Fixture::new();
+    let base = normal_gop_fixture(&files, "normal_gop_base.mp4");
     let whole = std::fs::read(&base).unwrap();
 
-    // 1) One lightly damaged P-frame early in a 60-frame GOP must trigger
+    // 1) One lightly damaged non-keyframe early in a 60-frame GOP must trigger
     // decode errors (forcing encode fallback + strict damage check) and still
     // succeed because dependent frames remain countable as undamaged.
     let single_p = files.path("normal_gop_single_p.mp4");
@@ -777,6 +863,41 @@ fn normal_gop_single_damaged_p_frame_is_accepted_and_heavy_damage_is_refused() {
         prepare_normal_file(&heavy, 4, || Ok(())).is_err(),
         "15% damaged normal-GOP video must be refused"
     );
+}
+
+#[test]
+fn strict_copy_check_rejects_concealed_b_frame_damage() {
+    let files = Fixture::new();
+    let base = normal_gop_fixture(&files, "concealed_b_base.mp4");
+    let damaged = write_concealed_b_frame_fixture(&files, &base, 8);
+    let original = inspect(&damaged);
+    let limits = playback_limits(4);
+    let budget = bitrate_budget_for(original.duration, original.audio, OUTPUT_LIMIT).unwrap();
+    assert!(policy::can_copy_video(&original, &limits, budget));
+
+    // With frame-threaded decoding (`-threads 2`), FFmpeg's H.264 decoder can
+    // race and return a concealed B-frame without `decode_error_flags`, letting
+    // `copy_video` accept the damaged stream. Repeated checks catch that race.
+    let copy_out = files.path("copy_out.mp4");
+    File::create(&copy_out).unwrap();
+    let deadline = Instant::now() + PREPARE_TIMEOUT;
+    for attempt in 0..15 {
+        assert!(
+            copy_video(
+                &damaged,
+                &copy_out,
+                &original,
+                OUTPUT_LIMIT,
+                deadline,
+                &mut || Ok(()),
+            )
+            .is_err(),
+            "copy_video accepted concealed damaged B-frame on attempt {attempt}"
+        );
+    }
+
+    let normal = files.prepare(&damaged).unwrap();
+    assert_ne!(video_hash(&normal), video_hash(&damaged));
 }
 
 #[test]

@@ -158,7 +158,10 @@ fn ffmpeg(source: &Path, strict: bool) -> Command {
         "-use_absolute_path",
         "0",
         "-threads",
-        "2",
+        // Strict checks decode single-threaded: FFmpeg's frame-threaded H.264
+        // decoder can return a concealed frame before error resilience sets
+        // `decode_error_flags`, letting `-xerror` miss a damaged B-frame.
+        if strict { "1" } else { "2" },
         "-filter_threads",
         "1",
         "-i",

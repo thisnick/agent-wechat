@@ -9,6 +9,63 @@ pub(super) const SERVICE_NOTIFICATIONS_THREAD: &str = "notifymessage";
 pub(super) const SERVICE_NOTIFICATIONS_ALT_THREAD: &str = "notification_messages";
 pub(super) const MSG_TYPE_APP: u64 = 49;
 
+/// Structured target chat and message carried by `#1520`'s `message["reminder"]`
+/// field on a due message reminder card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ReminderCardTarget {
+    pub(super) thread_id: String,
+    pub(super) server_id: String,
+    pub(super) message_id: Option<String>,
+}
+
+fn valid_reminder_server_id(raw: &str) -> bool {
+    raw.parse::<u64>()
+        .ok()
+        .is_some_and(|n| n > 0 && n.to_string() == raw)
+}
+
+/// Extracts the original chat and message target from `#1520`'s `message["reminder"]`
+/// contract on an incoming, non-recalled due-reminder card delivered in the reminders
+/// or service-notifications chat. Returns `None` for ordinary chats, favorite reminders,
+/// recalled cards, older hubs without `reminder`, self-referencing targets, or malformed fields.
+pub(super) fn due_reminder_target(message: &Value) -> Option<ReminderCardTarget> {
+    if !is_service_notification_thread(message)
+        || !message["recall"].is_null()
+        || message["direction"] != "incoming"
+        || message["type"].as_u64() != Some(MSG_TYPE_APP)
+    {
+        return None;
+    }
+    let reminder = message.get("reminder")?.as_object()?;
+    let thread_id = reminder
+        .get("threadId")
+        .and_then(Value::as_str)
+        .filter(|raw| {
+            !raw.is_empty()
+                && raw.len() <= 256
+                && !raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        })?
+        .to_owned();
+    if is_reminder_or_service_thread(&thread_id) {
+        return None;
+    }
+    let server_id = reminder
+        .get("serverId")
+        .and_then(Value::as_str)
+        .filter(|raw| valid_reminder_server_id(raw))?
+        .to_owned();
+    let message_id = reminder
+        .get("messageId")
+        .and_then(Value::as_str)
+        .filter(|raw| !raw.is_empty() && raw.len() <= 2048 && !raw.chars().any(char::is_control))
+        .map(str::to_owned);
+    Some(ReminderCardTarget {
+        thread_id,
+        server_id,
+        message_id,
+    })
+}
+
 pub(super) fn is_reminder_or_service_thread(thread_id: &str) -> bool {
     matches!(
         thread_id,

@@ -1,10 +1,72 @@
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "./connection.ts";
-import { desktop, desktopCallActions, desktopNotifications } from "./desktop.ts";
+import { desktop, desktopCallActions, desktopNotifications, notificationRoute, type DesktopCallAction, type NotificationTarget } from "./desktop.ts";
+import { isOnReminderChatRoute } from "./message-reminders-helpers.ts";
 import { router, type Router } from "./router.ts";
 import { formatRoute, type Route } from "./routes.ts";
 
 const NOTIFICATION_OPEN_TIMEOUT_MS = 15_000;
+
+/** Pending due-reminder jump when a clicked desktop reminder notification carries no local `messageId`. */
+export type DesktopReminderJump = {
+  /** Monotonic sequence so repeated clicks for the already-open chat still trigger a jump. */
+  id: number;
+  accountId: string;
+  threadId: string;
+  serverId: string;
+};
+
+/** Desktop notification click state consumed by `Chats` / `RouteMessage` / `useReminderWorkflow`. */
+export type DesktopNotificationState = {
+  /** Monotonic click counter so clicking a notification for the already-open message still re-reveals it. */
+  attempt: number;
+  /** Route hash opened by a reminder notification with a local `messageId`, so a missing target uses reminder wording. */
+  reminderMessageHash: string | null;
+  /** Pending server-ID reminder jump when a reminder notification had no local `messageId`. */
+  pendingReminderJump: DesktopReminderJump | null;
+  /** Clears a pending reminder jump once `Chats` has started it. */
+  consumePendingReminderJump: (id: number) => void;
+};
+
+/**
+ * Classifies a clicked desktop notification target into its destination route plus any
+ * reminder fallback metadata:
+ * - Regular notifications open their route with no reminder metadata.
+ * - Due-reminder notifications with a resolved local `messageId` open the `message` route
+ *   and tag its hash so missing-message fallback uses the reminder list's wording.
+ * - Due-reminder notifications without a local `messageId` open the original `chat` route
+ *   and queue a server-ID jump via `ReminderJumpController`.
+ */
+export function classifyDesktopNotification(
+  target: NotificationTarget,
+  attempt: number,
+): {
+  route: Route;
+  reminderMessageHash: string | null;
+  pendingReminderJump: DesktopReminderJump | null;
+} {
+  const route = notificationRoute(target);
+  if (!target.reminderServerId) {
+    return { route, reminderMessageHash: null, pendingReminderJump: null };
+  }
+  if (target.messageId) {
+    return {
+      route,
+      reminderMessageHash: formatRoute(route),
+      pendingReminderJump: null,
+    };
+  }
+  return {
+    route,
+    reminderMessageHash: null,
+    pendingReminderJump: {
+      id: attempt,
+      accountId: target.accountId,
+      threadId: target.threadId,
+      serverId: target.reminderServerId,
+    },
+  };
+}
 
 /**
  * Navigates to a desktop notification's target route and acknowledges the target
@@ -65,23 +127,83 @@ export function openDesktopNotificationRoute(
   return stop;
 }
 
+type DesktopActionsRuntime = {
+  enabled?: boolean;
+  subscribeMessages?: (connection: Connection, open: (route: Route, target: NotificationTarget) => void) => () => void;
+  subscribeCalls?: (connection: Connection, onAction: (action: DesktopCallAction) => void) => () => void;
+  nav?: Pick<Router, "push" | "hash" | "subscribe">;
+};
+
 /**
- * In the desktop app, opens the chat a notification or a call action names, and answers the call
- * when the action asks to, once its offer has arrived (for at most six seconds).
+ * In the desktop app, opens the chat or message a notification or call action names,
+ * tracks due-reminder fallback/jump metadata on the same click path, and answers calls
+ * when requested once the offer arrives (for at most six seconds).
  */
-export function useDesktopActions(connection: Connection) {
+export function useDesktopActions(connection: Connection, currentRoute: Route, runtime?: DesktopActionsRuntime): DesktopNotificationState {
+  const [state, setState] = useState<{
+    attempt: number;
+    reminderMessageHash: string | null;
+    pendingReminderJump: DesktopReminderJump | null;
+  }>({
+    attempt: 0,
+    reminderMessageHash: null,
+    pendingReminderJump: null,
+  });
+  const attemptRef = useRef(0);
+  const enabled = runtime?.enabled ?? desktop;
+  const subscribeMessages = runtime?.subscribeMessages ?? desktopNotifications;
+  const subscribeCalls = runtime?.subscribeCalls ?? desktopCallActions;
+  const nav = runtime?.nav ?? router;
+
+  const connectionRef = useRef(connection);
   useEffect(() => {
-    if (!desktop) return;
+    if (connectionRef.current === connection) return;
+    connectionRef.current = connection;
+    setState((prev) => (prev.reminderMessageHash || prev.pendingReminderJump ? { ...prev, reminderMessageHash: null, pendingReminderJump: null } : prev));
+  }, [connection]);
+
+  const currentHash = formatRoute(currentRoute);
+  const routeAccount = "account" in currentRoute ? currentRoute.account : undefined;
+  const routeThread = "thread" in currentRoute ? currentRoute.thread : undefined;
+  useEffect(() => {
+    setState((prev) => {
+      const keepHash = prev.reminderMessageHash === currentHash ? prev.reminderMessageHash : null;
+      const keepJump =
+        prev.pendingReminderJump &&
+        isOnReminderChatRoute(
+          { name: currentRoute.name, account: routeAccount, thread: routeThread },
+          prev.pendingReminderJump.accountId,
+          prev.pendingReminderJump.threadId,
+        )
+          ? prev.pendingReminderJump
+          : null;
+      if (keepHash === prev.reminderMessageHash && keepJump === prev.pendingReminderJump) return prev;
+      return { ...prev, reminderMessageHash: keepHash, pendingReminderJump: keepJump };
+    });
+  }, [currentHash, currentRoute.name, routeAccount, routeThread]);
+
+  useEffect(() => {
+    if (!enabled) return;
     let cancelPendingOpen: (() => void) | null = null;
     const openRoute = (route: Route) => {
       cancelPendingOpen?.();
-      cancelPendingOpen = openDesktopNotificationRoute(connection, route);
+      cancelPendingOpen = openDesktopNotificationRoute(connection, route, nav);
     };
-    const stopMessages = desktopNotifications(connection, openRoute);
+    const stopMessages = subscribeMessages(connection, (_route, target) => {
+      const attempt = ++attemptRef.current;
+      const classified = classifyDesktopNotification(target, attempt);
+      openRoute(classified.route);
+      setState({
+        attempt,
+        reminderMessageHash: classified.reminderMessageHash,
+        pendingReminderJump: classified.pendingReminderJump,
+      });
+    });
     let cancelPendingAnswer: (() => void) | null = null;
-    const stopCalls = desktopCallActions(connection, (action) => {
+    const stopCalls = subscribeCalls(connection, (action) => {
       cancelPendingAnswer?.();
       cancelPendingAnswer = null;
+      setState((prev) => (prev.reminderMessageHash || prev.pendingReminderJump ? { ...prev, reminderMessageHash: null, pendingReminderJump: null } : prev));
       openRoute({
         name: "chat",
         server: connection.serverId,
@@ -129,5 +251,16 @@ export function useDesktopActions(connection: Connection) {
       stopMessages();
       stopCalls();
     };
-  }, [connection]);
+  }, [connection, enabled, nav, subscribeCalls, subscribeMessages]);
+
+  const consumePendingReminderJump = useCallback((id: number) => {
+    setState((prev) => (prev.pendingReminderJump?.id === id ? { ...prev, pendingReminderJump: null } : prev));
+  }, []);
+
+  return {
+    attempt: state.attempt,
+    reminderMessageHash: state.reminderMessageHash,
+    pendingReminderJump: state.pendingReminderJump,
+    consumePendingReminderJump,
+  };
 }

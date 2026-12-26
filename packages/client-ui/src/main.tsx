@@ -16,7 +16,7 @@ import { t, useLanguage } from "./i18n.ts";
 import { DesktopUpdates } from "./desktop-updates.tsx";
 import { SupportPrompt, useSupportIssueUrl, useSupportPrompt } from "./support-prompt.tsx";
 import { desktop, desktopConnect, desktopHubStatus, desktopInvoke, installDesktopLinks, type DesktopSession, type LocalHubStatus } from "./desktop.ts";
-import { useDesktopActions } from "./desktop-actions.ts";
+import { useDesktopActions, type DesktopNotificationState } from "./desktop-actions.ts";
 import { DesktopWelcome } from "./desktop-ui.tsx";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -294,7 +294,7 @@ function Client({
     const home = homeRoute(connection, state.accounts);
     fallBack(requested && requested.name !== "servers" ? t("main.linkForDifferentHub") : null, home);
   }, [own, address]);
-  useDesktopActions(connection);
+  const desktopNotification = useDesktopActions(connection, intent);
   // The list can be older than the link: check the hub before calling an account unknown.
   const unknownAccount = intent.name !== "accounts" && !account ? intent.account : null;
   useEffect(() => {
@@ -507,6 +507,7 @@ function Client({
       localHubStatus={localHubStatus}
       localHubBanner={localHubBanner}
       supportIssueUrl={supportIssueUrl}
+      desktopNotification={desktopNotification}
     />
   );
 }
@@ -530,6 +531,7 @@ function Chats({
   localHubStatus,
   localHubBanner,
   supportIssueUrl,
+  desktopNotification,
 }: {
   connection: Connection;
   route: ChatsRoute;
@@ -551,6 +553,7 @@ function Chats({
   localHubStatus: LocalHubStatus | null;
   localHubBanner: string | null;
   supportIssueUrl: string;
+  desktopNotification: DesktopNotificationState;
 }) {
   const { session, simulator } = connection,
     state = useSyncExternalStore(session.subscribe, session.snapshot);
@@ -916,10 +919,13 @@ function Chats({
     connection,
     session,
     accountId: state.account,
+    selectedThreadId: state.selected,
     connected: account?.authenticated !== false && state.connected && !state.reconnecting && !state.signInRequired,
     route,
     here,
     select: (id) => select(id, "push", false),
+    pendingDesktopJump: desktopNotification.pendingReminderJump,
+    onConsumePendingDesktopJump: desktopNotification.consumePendingReminderJump,
     onMessageNotFound: (threadId) => fallBack(t("messageReminders.messageNotFound"), chatRoute(threadId)),
     onMessageTooFarBack: (threadId) => fallBack(t("messageReminders.messageTooFarBack"), chatRoute(threadId)),
   });
@@ -1272,6 +1278,8 @@ function Chats({
             setMentionProblems={setMentionProblems}
             openContactCard={openContactCard}
             openMessageSenderCard={openMessageSenderCard}
+            desktopMessageAttempt={desktopNotification.attempt}
+            desktopReminderMessageHash={desktopNotification.reminderMessageHash}
           />
         </MomentComposerProvider>
       </ReminderProvider>

@@ -34,7 +34,7 @@ import { PhotoViewer } from "./photo-viewer.tsx";
 import { canReply } from "./reply.ts";
 import { ReplyContext } from "./reply-context.ts";
 import type { ReplyDraft } from "./selection-quote.ts";
-import { RouteMessage } from "./route-message.tsx";
+import { RouteMessage, routeMessageTarget } from "./route-message.tsx";
 import { router } from "./router.ts";
 import type { ChatsRoute, Route, ViewRoute } from "./routes.ts";
 import type { Account, HubSession, SessionState } from "./session.ts";
@@ -125,6 +125,8 @@ export type ShellWorkspaceProps = {
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
   openContactCard: (contact: ContactCardTarget) => void;
   openMessageSenderCard: (senderId: string, groupId?: string) => void;
+  desktopMessageAttempt?: number;
+  desktopReminderMessageHash?: string | null;
 };
 
 /** Main right-hand workspace dispatcher for Friends Requests, Favorites, and Chats. */
@@ -214,6 +216,8 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
     setMentionProblems,
     openContactCard,
     openMessageSenderCard,
+    desktopMessageAttempt = 0,
+    desktopReminderMessageHash = null,
   } = props;
 
   if (view.name === "me" && state.account) {
@@ -278,6 +282,8 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
       />
     );
   }
+
+  const activeRouteMessage = routeMessageTarget(route, view, state);
 
   return (
     <main className="workspace">
@@ -382,13 +388,20 @@ export function ShellWorkspace(props: ShellWorkspaceProps) {
                   missing: () => state.selected && fallBack(t("main.photoOrVideoNotAvailable"), chatRoute(state.selected)),
                 }}
               >
-                {view.name === "message" && state.account && state.selected === view.thread && (
+                {activeRouteMessage && (
                   <RouteMessage
                     session={session}
-                    account={state.account}
-                    thread={view.thread}
-                    message={view.message}
-                    missing={() => fallBack(t("main.messageNotInChat"), chatRoute(view.thread))}
+                    account={activeRouteMessage.account}
+                    thread={activeRouteMessage.thread}
+                    message={activeRouteMessage.message}
+                    attempt={desktopMessageAttempt}
+                    paused={activeRouteMessage.paused}
+                    missing={() =>
+                      fallBack(
+                        desktopReminderMessageHash === activeRouteMessage.hash ? t("messageReminders.messageNotFound") : t("main.messageNotInChat"),
+                        chatRoute(activeRouteMessage.thread),
+                      )
+                    }
                   />
                 )}
                 <div className="body-row">

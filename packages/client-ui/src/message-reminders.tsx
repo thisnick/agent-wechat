@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { Connection } from "./connection.ts";
+import type { DesktopReminderJump } from "./desktop-actions.ts";
 import { emojiText } from "./emoji-text.ts";
 import { forwardMessagePreviewText } from "./forward-helpers.ts";
 import { t } from "./i18n.ts";
@@ -25,6 +26,7 @@ import {
   formatDateInputValue,
   formatReminderWhen,
   formatTimeInputValue,
+  isOnReminderChatRoute,
   isUncertainReminderError,
   parseLocalDateTime,
   ReminderJumpController,
@@ -63,20 +65,26 @@ export function useReminderWorkflow({
   connection,
   session,
   accountId,
+  selectedThreadId = null,
   connected = true,
   route,
   here,
   select,
+  pendingDesktopJump = null,
+  onConsumePendingDesktopJump,
   onMessageNotFound,
   onMessageTooFarBack,
 }: {
   connection: Connection;
   session: HubSession;
   accountId: string | null;
+  selectedThreadId?: string | null;
   connected?: boolean;
   route: ReminderJumpRoute;
   here: { server: string; account: string };
   select: (id: string) => void;
+  pendingDesktopJump?: DesktopReminderJump | null;
+  onConsumePendingDesktopJump?: (id: number) => void;
   onMessageNotFound?: (threadId: string) => void;
   onMessageTooFarBack?: (threadId: string) => void;
 }) {
@@ -84,6 +92,7 @@ export function useReminderWorkflow({
   const [dialogMessage, setDialogMessage] = useState<NativeMessage | null>(null);
   const jumpRef = useRef<ReminderJumpController | null>(null);
   if (!jumpRef.current) jumpRef.current = new ReminderJumpController();
+  const consumedDesktopJumpIdRef = useRef<number | null>(null);
   const routeRef = useRef(route);
   routeRef.current = route;
   const scopeRef = useRef({ accountId, connection });
@@ -101,6 +110,54 @@ export function useReminderWorkflow({
   useEffect(() => {
     jumpRef.current?.syncContext(accountId, { name: route.name, account: routeAccount, thread: routeThread });
   }, [accountId, route.name, routeAccount, routeThread]);
+
+  // Run a queued desktop reminder-notification jump (when the alert had no local `messageId`)
+  // once the target account and chat are active on the chat route.
+  useEffect(() => {
+    if (!pendingDesktopJump || !accountId || !jumpRef.current) return;
+    if (consumedDesktopJumpIdRef.current === pendingDesktopJump.id) return;
+    if (accountId !== pendingDesktopJump.accountId || selectedThreadId !== pendingDesktopJump.threadId) return;
+    if (!isOnReminderChatRoute({ name: route.name, account: routeAccount, thread: routeThread }, pendingDesktopJump.accountId, pendingDesktopJump.threadId)) {
+      return;
+    }
+    consumedDesktopJumpIdRef.current = pendingDesktopJump.id;
+    onConsumePendingDesktopJump?.(pendingDesktopJump.id);
+    const server = here.server;
+    const account = here.account;
+    void jumpRef.current.start({
+      accountId,
+      reminder: {
+        id: `desktop-notification-${pendingDesktopJump.id}`,
+        threadId: pendingDesktopJump.threadId,
+        threadName: null,
+        serverId: pendingDesktopJump.serverId,
+        text: "",
+        remindAt: "",
+        createdAt: null,
+      },
+      select: () => {},
+      reveal: (serverId, signal, maxPages) => session.revealMessageByServerId(serverId, signal, maxPages),
+      getRoute: () => routeRef.current,
+      onFound: (threadId, messageId) => {
+        router.replace({ name: "message", server, account, thread: threadId, message: messageId });
+      },
+      onNotFound: onMessageNotFound,
+      onLimitReached: onMessageTooFarBack,
+    });
+  }, [
+    accountId,
+    here.account,
+    here.server,
+    onConsumePendingDesktopJump,
+    onMessageNotFound,
+    onMessageTooFarBack,
+    pendingDesktopJump,
+    route.name,
+    routeAccount,
+    routeThread,
+    selectedThreadId,
+    session,
+  ]);
 
   // Load reminders once at app start, account switch, and reconnect (never polling).
   useEffect(() => {

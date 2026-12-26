@@ -79,6 +79,15 @@ export const imports = (body) =>
 /** MDX components used, by name. */
 export const components = (body) => [...new Set([...prose(body).matchAll(/<([A-Z][A-Za-z0-9]*)[\s/>]/g)].map((match) => match[1]))].sort();
 
+/**
+ * Tag names outside code that `components` doesn't compare, such as `br`, `语言` or `API密钥`. An escaped `\<` is text,
+ * not a tag.
+ */
+export const plainTags = (body) =>
+  [...new Set([...prose(body).matchAll(/(?<!\\)<\/?([^\s<>/=!\d][^\s<>/]*)/g)].map((match) => match[1]))]
+    .filter((name) => !/^[A-Z][A-Za-z0-9]*$/.test(name))
+    .sort();
+
 /** Markdown links as `{ text, url }`, outside code blocks. */
 export const links = (body) => [...prose(body).matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)].map((match) => match[1]);
 
@@ -188,6 +197,9 @@ export function compareDocs(pages, locales) {
         report(
           `components differ from English (${[...missingComponents.map((n) => `missing <${n}>`), ...extraComponents.map((n) => `extra <${n}>`)].join(", ")})`,
         );
+      const enTags = plainTags(en);
+      for (const tag of plainTags(body).filter((name) => !enTags.includes(name)))
+        report(`tag <${tag}> is not in English; write text in angle brackets as \\<${tag}\\>`);
       for (const url of links(body)) {
         const target = resolveLink(url.replace(new RegExp(`^/(agent-wechat/)?${locale}/`), "/"), page);
         if (!target) continue;
