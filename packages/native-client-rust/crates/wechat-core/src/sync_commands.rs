@@ -219,6 +219,18 @@ impl Core {
             // fetched again.
             self.retain_control_raw(account, command, receipt)?;
             self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
+            if let (Some(sid), Some(_)) = (
+                message.server_message_id.as_deref(),
+                message.server_sequence,
+            ) {
+                self.clear_unsafe_projection_for_sync_lookup(
+                    account,
+                    receipt,
+                    &message.peer,
+                    sid,
+                    None,
+                )?;
+            }
             if self.pin_notice_already_saved(account, &message, receipt)? {
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(None);

@@ -203,6 +203,26 @@ impl Core {
         } = incoming;
         let peer = &message.peer;
         let notice_id = file.notice.to_string();
+        if let Some(notice_superseded) = self.prepare_supersede_unsafe_projection(
+            step.account,
+            step.receipt,
+            (location, keys, options),
+            peer,
+            &notice_id,
+            Some(&state.own_username),
+        )? {
+            // A non-notice unsafe local projection occupied the upload notice's
+            // server ID; clear it before checking `TARGET_NOT_NOTICE` so the
+            // real uploaded file saves cleanly.
+            self.finish_supersede_unsafe_projection(
+                step.account,
+                step.receipt,
+                step.origin,
+                &notice_superseded,
+                None,
+                message.outgoing,
+            )?;
+        }
         let notice_row =
             wechat_profile::find_projected_message(location, keys, peer, &notice_id, options)?;
         let file_row = wechat_profile::find_projected_message(location, keys, peer, sid, options)?;

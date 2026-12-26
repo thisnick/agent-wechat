@@ -190,3 +190,75 @@ async fn project_message_and_undo_require_yes_and_forward_payload_cleanly() {
     .unwrap();
     assert_eq!(undone["deleted"], true);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn content_file_and_source_file_refuse_symlinks_pre_submit() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("real.xml");
+    std::fs::write(&target, "<msg><appmsg><type>9999</type></appmsg></msg>").unwrap();
+    let link = dir.path().join("link.xml");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_post = Arc::clone(&hits);
+    let app = Router::new().route(
+        "/v1/accounts/acct_demo/unsafe/projections/messages",
+        post(move || {
+            let hits = Arc::clone(&hits_post);
+            async move {
+                hits.fetch_add(1, Ordering::SeqCst);
+                Json(json!({}))
+            }
+        }),
+    );
+    let addr = spawn_mock_daemon(app).await;
+    let r = remote(addr);
+
+    let err_content = run_project(
+        &r,
+        UnsafeProjectCommand::Message(Box::new(ProjectMessageArgs {
+            thread_id: "wxid_peer".into(),
+            direction: CliProjectionDirection::Outgoing,
+            sender: None,
+            message_type: 49,
+            server_id: "900124".into(),
+            create_time: 1_700_000_000,
+            content_file: Some(link.clone()),
+            content: None,
+            summary: "[Card]".into(),
+            source_file: None,
+            source: None,
+            source_push: None,
+            yes: true,
+        })),
+        Output::new(true),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(crate::outcome::describe(&err_content).exit, 2);
+
+    let err_source = run_project(
+        &r,
+        UnsafeProjectCommand::Message(Box::new(ProjectMessageArgs {
+            thread_id: "wxid_peer".into(),
+            direction: CliProjectionDirection::Outgoing,
+            sender: None,
+            message_type: 49,
+            server_id: "900125".into(),
+            create_time: 1_700_000_000,
+            content_file: None,
+            content: Some("<msg><appmsg><type>9999</type></appmsg></msg>".into()),
+            summary: "[Card]".into(),
+            source_file: Some(link),
+            source: None,
+            source_push: None,
+            yes: true,
+        })),
+        Output::new(true),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(crate::outcome::describe(&err_source).exit, 2);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}

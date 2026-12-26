@@ -78,6 +78,8 @@ struct UnsafeProjectionSuperseded {
     payload_hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_push_id: Option<String>,
+    #[serde(default)]
+    undone: bool,
     superseded_at: i64,
 }
 
@@ -540,27 +542,13 @@ impl Core {
         let id_key = projection_id_key(projection_id);
         let Some(index) = self.load_sealed_runtime::<UnsafeProjectionIdIndex>(account, &id_key)?
         else {
-            if self
-                .store
-                .runtime(account, &superseded_key(projection_id))?
-                .is_some()
-            {
-                bail!(codes::UNSAFE_PROJECTION_SUPERSEDED);
-            }
-            bail!(codes::UNSAFE_PROJECTION_NOT_FOUND);
+            return Err(self.missing_projection_error(account, projection_id)?);
         };
         let Some(record) =
             self.load_sealed_runtime::<UnsafeProjectionRecord>(account, &index.peer_key)?
         else {
             let _ = self.store.clear_runtime(account, &id_key);
-            if self
-                .store
-                .runtime(account, &superseded_key(projection_id))?
-                .is_some()
-            {
-                bail!(codes::UNSAFE_PROJECTION_SUPERSEDED);
-            }
-            bail!(codes::UNSAFE_PROJECTION_NOT_FOUND);
+            return Err(self.missing_projection_error(account, projection_id)?);
         };
         ensure!(
             record.id == projection_id,
@@ -625,14 +613,41 @@ impl Core {
                 ..crate::ThreadUpdatedEvent::of(&record.thread_id)
             },
         )?;
-        // Clear all provenance keys in ONE SQLite transaction so a crash cannot leave
-        // `unsafe-proj:*` stranded without its `unsafe-proj-id:*` index.
-        let push_key = record.source_push_id.as_deref().map(push_link_key);
-        let mut to_clear: Vec<&str> = vec![id_key.as_str(), index.peer_key.as_str()];
-        if let Some(pk) = push_key.as_deref() {
-            to_clear.push(pk);
+        if !message_id.is_empty() {
+            // Notify open UI chats to refetch/drop the deleted row while OpenClaw
+            // ignores both `message.updated` and `origin: "unsafe_local"`.
+            self.store.append_event_once(
+                account,
+                &format!("unsafe-proj-undo-msg:{projection_id}"),
+                &crate::MessageUpdatedEvent {
+                    change: None,
+                    direction: record.direction,
+                    message_id: message_id.clone(),
+                    origin: UNSAFE_LOCAL_ORIGIN.to_owned(),
+                    thread_id: record.thread_id.clone(),
+                },
+            )?;
         }
-        self.store.clear_runtime_keys(account, &to_clear)?;
+        // Record an undone tombstone and keep `unsafe-push-proj:*` so a replayed
+        // handler call with the same `sourcePushId` receives 409 instead of
+        // resurrecting the undone row. Clear active provenance keys atomically.
+        let tombstone = UnsafeProjectionSuperseded {
+            id: record.id.clone(),
+            thread_id: record.thread_id.clone(),
+            server_id: record.server_id.clone(),
+            direction: record.direction,
+            message_type: record.message_type,
+            local_type: record.local_type,
+            create_time: record.create_time,
+            real_message_id: None,
+            payload_hash: record.payload_hash.clone(),
+            source_push_id: record.source_push_id.clone(),
+            undone: true,
+            superseded_at: chrono::Utc::now().timestamp(),
+        };
+        self.save_sealed_runtime(account, &superseded_key(&record.id), &tombstone)?;
+        self.store
+            .clear_runtime_keys(account, &[id_key.as_str(), index.peer_key.as_str()])?;
 
         Ok(UnsafeMessageProjectionUndoResponse {
             projection_id: record.id,
@@ -641,6 +656,51 @@ impl Core {
             deleted,
             origin: UNSAFE_LOCAL_ORIGIN.to_owned(),
         })
+    }
+
+    fn missing_projection_error(
+        &self,
+        account: &str,
+        projection_id: &str,
+    ) -> Result<anyhow::Error> {
+        if let Some(sup) = self.load_sealed_runtime::<UnsafeProjectionSuperseded>(
+            account,
+            &superseded_key(projection_id),
+        )? {
+            if !sup.undone {
+                return Ok(anyhow::anyhow!(codes::UNSAFE_PROJECTION_SUPERSEDED));
+            }
+        }
+        Ok(anyhow::anyhow!(codes::UNSAFE_PROJECTION_NOT_FOUND))
+    }
+
+    /// Remove any active unsafe projection at `(peer, server_id)` before a
+    /// pre-write sync lookup (`pin_notice_already_saved`, `apply_payment_control`)
+    /// so the real sync command runs its normal write and supersedes cleanly.
+    pub(crate) fn clear_unsafe_projection_for_sync_lookup(
+        &self,
+        account: &str,
+        receipt: &str,
+        peer: &str,
+        server_id: &str,
+        own: Option<&str>,
+    ) -> Result<()> {
+        let (location, keys) = self.profile_location_keys(account)?;
+        let options = self.write_options(account, receipt)?;
+        let owned = if own.is_none() {
+            self.profile_username(account)?
+        } else {
+            None
+        };
+        let _ = self.prepare_supersede_unsafe_projection(
+            account,
+            receipt,
+            (&location, &keys, &options),
+            peer,
+            server_id,
+            own.or(owned.as_deref()),
+        )?;
+        Ok(())
     }
 
     /// Before real sync plans sort order or compares an existing row for `(peer, server_id)`,
@@ -724,6 +784,7 @@ impl Core {
             real_message_id: real_message_id.map(str::to_owned),
             payload_hash: record.payload_hash.clone(),
             source_push_id: record.source_push_id.clone(),
+            undone: false,
             superseded_at: chrono::Utc::now().timestamp(),
         };
         self.save_sealed_runtime(account, &superseded_key(&record.id), &tombstone)?;

@@ -964,3 +964,225 @@ async fn real_call_record_and_pat_supersede_unsafe_projection() {
             .unwrap_err()
     ));
 }
+
+#[tokio::test]
+async fn undo_records_tombstone_blocks_push_replay_resurrection_and_emits_message_updated() {
+    let (_dir, core) = fixture();
+    let req = UnsafeMessageProjectionRequest {
+        thread_id: "peer".into(),
+        direction: crate::MessageDirection::Incoming,
+        sender_id: Some("peer".into()),
+        message_type: 1,
+        server_id: "5201".into(),
+        create_time: 1_700_000_500,
+        content: "Projected from push".into(),
+        summary: "Projected from push".into(),
+        source: None,
+        source_push_id: Some("push_00000000000000000042".into()),
+    };
+    let proj = core.project_unsafe_message("one", &req).await.unwrap();
+    assert!(proj.created);
+
+    let undone = core
+        .undo_unsafe_projection("one", &proj.projection_id)
+        .await
+        .unwrap();
+    assert!(undone.deleted);
+    assert_eq!(undone.message_id, proj.message_id);
+
+    // Undo must emit BOTH thread.updated and message.updated (origin: unsafe_local)
+    // so open UI chats drop the removed message immediately.
+    let events = core.store.events("one", 0, 50).unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "thread.updated" && e.data["origin"] == "unsafe_local"));
+    assert!(events.iter().any(|e| e.kind == "message.updated"
+        && e.data["origin"] == "unsafe_local"
+        && e.data["messageId"] == proj.message_id));
+
+    // Second undo returns NOT_FOUND.
+    let err_undo2 = core
+        .undo_unsafe_projection("one", &proj.projection_id)
+        .await
+        .unwrap_err();
+    assert!(codes::UNSAFE_PROJECTION_NOT_FOUND.is_in(&err_undo2));
+
+    // Replaying the same sourcePushId after undo must return 409 SUPERSEDED and never resurrect the row.
+    let err_replay = core.project_unsafe_message("one", &req).await.unwrap_err();
+    assert!(
+        codes::UNSAFE_PROJECTION_SUPERSEDED.is_in(&err_replay),
+        "expected UNSAFE_PROJECTION_SUPERSEDED, got {err_replay:?}"
+    );
+    let msgs = core.messages("one", "peer", Some(20), None).unwrap();
+    assert!(msgs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["serverId"] != "5201"));
+}
+
+#[tokio::test]
+async fn group_pin_notice_transfer_notice_and_uploaded_file_supersede_unsafe_projections() {
+    let (_dir, core) = fixture();
+
+    // 1. Group pin notice (10002 mmchatroomtopmsg) supersedes an unsafe projection with the same serverId.
+    let p_pin = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: "room@chatroom".into(),
+                direction: crate::MessageDirection::Incoming,
+                sender_id: Some("ada".into()),
+                message_type: 1,
+                server_id: "5301".into(),
+                create_time: 1_700_000_600,
+                content: "Fake pin placeholder".into(),
+                summary: "Fake pin placeholder".into(),
+                source: None,
+                source_push_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let pin_xml = b"<sysmsg type=\"mmchatroomtopmsg\"><mmchatroomtopmsg><op>1</op>\
+                    <nickname><![CDATA[Ada]]></nickname><username>ada</username>\
+                    </mmchatroomtopmsg></sysmsg>";
+    apply_real_commands(
+        &core,
+        "real-pin-5301",
+        vec![add(
+            10002,
+            "room@chatroom",
+            "synthetic_self",
+            pin_xml,
+            5301,
+            1_700_000_605,
+        )],
+    );
+    let room_msgs = core
+        .messages("one", "room@chatroom", Some(20), None)
+        .unwrap();
+    let pin_row = room_msgs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["serverId"] == "5301")
+        .expect("real group pin notice must be saved");
+    assert_eq!(pin_row["type"], 10000);
+    assert!(codes::UNSAFE_PROJECTION_SUPERSEDED.is_in(
+        &core
+            .undo_unsafe_projection("one", &p_pin.projection_id)
+            .await
+            .unwrap_err()
+    ));
+
+    // 2. Transfer notice (10002 paymsg PayMsgType=45) supersedes an unsafe projection with the same serverId.
+    let p_pay = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: "peer".into(),
+                direction: crate::MessageDirection::Incoming,
+                sender_id: Some("peer".into()),
+                message_type: 1,
+                server_id: "5302".into(),
+                create_time: 1_700_000_610,
+                content: "Fake payment placeholder".into(),
+                summary: "Fake payment placeholder".into(),
+                source: None,
+                source_push_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let pay_xml = b"<sysmsg type=\"paymsg\"><paymsg><PayMsgType>45</PayMsgType>\
+                    <transferid>tx_5302</transferid><transfer_msg_type>1</transfer_msg_type>\
+                    <fromusername>peer</fromusername><tousername>synthetic_self</tousername>\
+                    <content><![CDATA[Transfer received]]></content></paymsg></sysmsg>";
+    apply_real_commands(
+        &core,
+        "real-pay-5302",
+        vec![add(
+            10002,
+            "peer",
+            "synthetic_self",
+            pay_xml,
+            5302,
+            1_700_000_615,
+        )],
+    );
+    let peer_msgs = core.messages("one", "peer", Some(20), None).unwrap();
+    let pay_row = peer_msgs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["serverId"] == "5302")
+        .expect("real transfer notice must be saved");
+    assert_eq!(pay_row["type"], 10000);
+    assert!(codes::UNSAFE_PROJECTION_SUPERSEDED.is_in(
+        &core
+            .undo_unsafe_projection("one", &p_pay.projection_id)
+            .await
+            .unwrap_err()
+    ));
+}
+
+#[tokio::test]
+async fn uploaded_file_supersedes_non_notice_unsafe_projection_at_notice_id() {
+    let (_dir, core) = fixture();
+
+    // Uploaded file (49/6 naming overwrite_newmsgid=5303) supersedes a non-notice
+    // unsafe projection holding serverId 5303 and saves the real file (serverId 5304).
+    let p_notice = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: "peer".into(),
+                direction: crate::MessageDirection::Incoming,
+                sender_id: Some("peer".into()),
+                message_type: 1,
+                server_id: "5303".into(),
+                create_time: 1_700_000_620,
+                content: "Non-notice placeholder at notice serverId".into(),
+                summary: "Non-notice placeholder at notice serverId".into(),
+                source: None,
+                source_push_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let file_xml = b"<msg><appmsg><title>spec.pdf</title><type>6</type>\
+                     <appattach><totallen>2048</totallen><attachid>att_5304</attachid>\
+                     <fileext>pdf</fileext><overwrite_newmsgid>5303</overwrite_newmsgid>\
+                     </appattach></appmsg></msg>";
+    apply_real_commands(
+        &core,
+        "real-file-5304",
+        vec![add(
+            49,
+            "peer",
+            "synthetic_self",
+            file_xml,
+            5304,
+            1_700_000_625,
+        )],
+    );
+    let peer_msgs2 = core.messages("one", "peer", Some(20), None).unwrap();
+    let items2 = peer_msgs2["items"].as_array().unwrap();
+    assert!(
+        items2.iter().all(|m| m["serverId"] != "5303"),
+        "projected placeholder at notice serverId must be removed"
+    );
+    let file_row = items2
+        .iter()
+        .find(|m| m["serverId"] == "5304")
+        .expect("real uploaded file must be saved rather than dropped as TARGET_NOT_NOTICE");
+    assert_eq!(file_row["type"], 49);
+    assert_eq!(file_row["appMessageType"], 6);
+    assert!(codes::UNSAFE_PROJECTION_SUPERSEDED.is_in(
+        &core
+            .undo_unsafe_projection("one", &p_notice.projection_id)
+            .await
+            .unwrap_err()
+    ));
+}
