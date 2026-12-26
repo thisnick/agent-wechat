@@ -138,6 +138,10 @@ impl Core {
                         !self.store.media_job(account, id)?.cancel_requested,
                         codes::MEDIA_CANCELLED
                     );
+                    ensure!(
+                        !self.stopping.load(Ordering::Acquire),
+                        codes::MEDIA_WORKER_STOPPING
+                    );
                     Ok(())
                 },
             )

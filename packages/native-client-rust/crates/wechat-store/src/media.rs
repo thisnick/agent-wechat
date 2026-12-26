@@ -14,7 +14,7 @@ mod batch;
 #[path = "media_projection.rs"]
 mod projection;
 pub(crate) use projection::cancel_queued_media_for_logout;
-pub use projection::{JobKind, JobPhase, MediaJobProjection};
+pub use projection::{JobKind, JobPhase, MediaJobProjection, PauseOnStop};
 
 /// A file uploaded to the daemon, ready to be sent.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]

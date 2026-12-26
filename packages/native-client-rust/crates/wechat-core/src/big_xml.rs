@@ -86,9 +86,7 @@ fn is_session_superseded(error: &anyhow::Error) -> bool {
         || codes::SESSION_SUPERSEDED.is_in(error)
         || codes::PUSH_SESSION_SUPERSEDED.is_in(error)
         || codes::AUTHORIZATION_GENERATION_CHANGED.is_in(error)
-        || error
-            .chain()
-            .any(|cause| cause.to_string() == "account runtime stopped")
+        || codes::ACCOUNT_RUNTIME_STOPPED.is_in(error)
 }
 
 fn strip_xml_prolog(text: &str) -> Result<&str> {

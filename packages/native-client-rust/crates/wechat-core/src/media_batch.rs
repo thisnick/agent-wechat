@@ -440,11 +440,14 @@ impl Core {
     /// Send the batch's pending items, then record how it ended. Returns early, leaving the job
     /// to resume, when the daemon stops or the account's network is suspended.
     pub(super) async fn run_media_batch(self: Arc<Self>, account: &str, id: &str) -> Result<()> {
-        if self.is_media_network_suspended(account).await? {
+        if self.stopping.load(Ordering::Acquire) {
             return Ok(());
         }
         let (core, owned, job) = (self.clone(), account.to_owned(), id.to_owned());
         let Some((plan, mut result, mut auto_retries_suppressed)) = blocking(move || {
+            if core.stopping.load(Ordering::Acquire) || core.media_network_suspended(&owned)? {
+                return Ok(None);
+            }
             if !core.store.claim_media_job(&owned, &job)? {
                 return Ok(None);
             }
@@ -652,6 +655,7 @@ impl Core {
             apply_item_job(&mut result.items[index], &done);
             if result.items[index].state == Item::Sending {
                 // The daemon is stopping; the item's job resumes on its own.
+                self.pause_batch_on_stop(account, id, plan).await;
                 return Ok(BatchRun::Paused);
             }
             if result.items[index].state == Item::Accepted {

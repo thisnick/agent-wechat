@@ -91,6 +91,8 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
         )
         .unwrap();
     let _ = store.retry_media_job("a", "job-proj").unwrap();
+    assert!(store.claim_media_job("a", "job-proj").unwrap());
+    let _ = store.pause_media_job_on_stop("a", "job-proj").unwrap();
     let _ = store.media_assets("a", "msg-1").unwrap();
     let _ = store.pending_recall_projections("a").unwrap();
     let _ = store.pending_recall_markers("a").unwrap();

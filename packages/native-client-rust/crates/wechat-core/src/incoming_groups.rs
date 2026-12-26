@@ -90,9 +90,7 @@ fn is_session_ended(error: &anyhow::Error) -> bool {
     wechat_protocol::AccountInterrupted::find(error).is_some()
         || codes::SESSION_SUPERSEDED.is_in(error)
         || codes::PUSH_SESSION_SUPERSEDED.is_in(error)
-        || error
-            .chain()
-            .any(|cause| cause.to_string() == "account runtime stopped")
+        || codes::ACCOUNT_RUNTIME_STOPPED.is_in(error)
 }
 fn key(receipt: &str) -> String {
     format!(

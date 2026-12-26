@@ -526,6 +526,8 @@ impl Core {
                     }
                     Err(error) => {
                         let fatal = is_media_auth_rejected(&error)
+                            || (self.stopping.load(Ordering::Acquire)
+                                && is_stop_interruption(&error))
                             || [
                                 codes::MEDIA_CANCELLED,
                                 codes::MEDIA_WORKER_STOPPING,
@@ -681,6 +683,7 @@ impl Core {
                 }
                 Err(error) => {
                     let already_classified = service_diagnostic(&error).is_some()
+                        || (self.stopping.load(Ordering::Acquire) && is_stop_interruption(&error))
                         || [
                             codes::MEDIA_CANCELLED,
                             codes::MEDIA_WORKER_STOPPING,

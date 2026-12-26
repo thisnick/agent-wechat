@@ -21,10 +21,13 @@ struct PersistAccount {
 
 impl AccountPersistence for PersistAccount {
     fn persist(&self, previous: &AccountState, accepted: &AccountState) -> Result<()> {
-        let shared = self.shared.upgrade().context("account runtime stopped")?;
+        let shared = self
+            .shared
+            .upgrade()
+            .context(codes::ACCOUNT_RUNTIME_STOPPED)?;
         anyhow::ensure!(
             !shared.stopping.load(Ordering::Acquire),
-            "account runtime stopped"
+            codes::ACCOUNT_RUNTIME_STOPPED
         );
         // This view never reads/reenters the native account registry or owner.
         let core = Core {
@@ -74,18 +77,20 @@ impl Core {
             self.upstream.uses_account_owner(),
             codes::UNSUPPORTED_SIMULATOR_OPERATION
         );
+        #[cfg(test)]
+        self.media_projection_hooks.fire_before_native_account();
         let mut owners = self
             .native_accounts
             .lock()
             .map_err(|_| anyhow::anyhow!("account manager unavailable"))?;
         anyhow::ensure!(
             !self.stopping.load(Ordering::Acquire),
-            "account runtime stopped"
+            codes::ACCOUNT_RUNTIME_STOPPED
         );
         if let Some(owner) = owners.get(account) {
             return owner
                 .as_ref()
-                .context("account runtime stopped")?
+                .context(codes::ACCOUNT_RUNTIME_STOPPED)?
                 .with_request_options(options);
         }
         anyhow::ensure!(
@@ -121,8 +126,11 @@ impl Core {
         if !self.upstream.uses_account_owner() {
             return Ok(self.upstream.clone());
         }
+        let client = self.native_account(account, NativeOptions::default())?;
+        #[cfg(test)]
+        self.media_projection_hooks.fire_after_native_account();
         Ok(Arc::new(BoundUpstream {
-            client: self.native_account(account, NativeOptions::default())?,
+            client,
             transport: self
                 .upstream
                 .protocol_transport()
@@ -173,7 +181,7 @@ impl Core {
             .map_err(|_| anyhow::anyhow!("account manager unavailable"))?;
         match owners.get(account) {
             Some(Some(client)) => Ok(Some(client.account_lease()?)),
-            Some(None) => bail!("account runtime stopped"),
+            Some(None) => bail!(codes::ACCOUNT_RUNTIME_STOPPED),
             None => Ok(None),
         }
     }
@@ -259,11 +267,10 @@ impl Core {
         snapshot: &mut AccountState,
         operation: impl AsyncFnOnce(&mut AsyncAccountRequest) -> Result<T>,
     ) -> Result<T> {
-        mirror(
-            &self.native_account(account, NativeOptions::default())?,
-            snapshot,
-            operation,
-        )
+        let client = self.native_account(account, NativeOptions::default())?;
+        #[cfg(test)]
+        self.media_projection_hooks.fire_after_native_account();
+        mirror(&client, snapshot, operation)
     }
 }
 

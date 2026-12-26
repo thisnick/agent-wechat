@@ -871,6 +871,12 @@ async fn separate_forward_preserves_original_image_across_restart() {
     // and a fresh Upstream, confirming no upload happened before restart.
     assert!(upstream.image_uploads.lock().unwrap().is_empty());
     core.shutdown_gracefully().await;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        core.media_projection_hooks.wait_workers_idle(&child_job.id),
+    )
+    .await
+    .expect("pre-restart child media worker did not exit");
     core.leases.lock().unwrap().clear();
     let store2 = core.store.clone();
     drop(core);
@@ -1265,6 +1271,12 @@ async fn separate_forward_upgraded_from_cached_standard_preserves_original_acros
     assert!(upstream.image_uploads.lock().unwrap().is_empty());
 
     core.shutdown_gracefully().await;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        core.media_projection_hooks.wait_workers_idle(&child_job.id),
+    )
+    .await
+    .expect("pre-restart child media worker did not exit");
     core.leases.lock().unwrap().clear();
     let store2 = core.store.clone();
     drop(core);
