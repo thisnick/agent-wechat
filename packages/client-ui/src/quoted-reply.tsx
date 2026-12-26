@@ -14,15 +14,15 @@ export function QuotedReply({ message, connection, name }: { message: NativeMess
   const quote = embeddedQuotePreview(message, local);
   const navigation = useConversationNavigation();
   const [jumping, setJumping] = useState(false);
-  const [jumpFailed, setJumpFailed] = useState(false);
+  const [jumpProblem, setJumpProblem] = useState<"not_found" | "failed" | null>(null);
   const canJump = !!message.quote && !!navigation;
   async function jump() {
     if (!navigation || jumping) return;
     setJumping(true);
-    setJumpFailed(false);
-    const found = await navigation.jumpQuote(message);
+    setJumpProblem(null);
+    const outcome = await navigation.jumpQuote(message);
     setJumping(false);
-    setJumpFailed(!found);
+    setJumpProblem(outcome.status === "not_found" || outcome.status === "failed" ? outcome.status : null);
   }
   return (
     <blockquote
@@ -50,7 +50,11 @@ export function QuotedReply({ message, connection, name }: { message: NativeMess
       ) : quote.text ? (
         <p>{emojiText(quote.text)}</p>
       ) : null}
-      {(jumping || jumpFailed) && <small role="status">{jumping ? t("quotedReply.findingMessage") : t("quotedReply.messageIsnTChatS")}</small>}
+      {(jumping || jumpProblem) && (
+        <small role="status">
+          {jumping ? t("quotedReply.findingMessage") : jumpProblem === "failed" ? t("quotedReply.couldntLoadHistory") : t("quotedReply.messageIsnTChatS")}
+        </small>
+      )}
     </blockquote>
   );
 }
