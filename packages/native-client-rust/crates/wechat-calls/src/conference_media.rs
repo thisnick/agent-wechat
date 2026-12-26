@@ -297,7 +297,10 @@ impl ConferenceReceiver {
                             self.video.ingest_rsm(stream_id, raw, elapsed_ms)
                         };
                         out.need_keyframe = batch.assembly_dropped;
-                        queue_video(&mut self.ready_video, batch.frames);
+                        queue_video(
+                            &mut self.ready_video,
+                            batch.frames.into_iter().map(|item| item.frame).collect(),
+                        );
                         out.video = self.ready_video.pop_front();
                     }
                 }

@@ -3,7 +3,7 @@
 use super::*;
 use wechat_protocol::calls::{
     audio_packet::OpenedPayload,
-    video_packet::{ReassembledVideoFrame, RsmPacketHeader},
+    video_packet::{ReassembledVideoFrame, RsmPacketHeader, VideoWireCodec},
 };
 
 /// Counters behind the opt-in `WX_CALL_VIDEO_TRACE=1` lines of a direct call.
@@ -98,7 +98,12 @@ impl DirectVideoTrace {
         }
     }
 
-    pub(super) fn frame(&mut self, video_trace: bool, frame: &ReassembledVideoFrame) {
+    pub(super) fn frame(
+        &mut self,
+        video_trace: bool,
+        frame: &ReassembledVideoFrame,
+        wire_codec: VideoWireCodec,
+    ) {
         self.frames_ok += 1;
         if frame.fec_recovered {
             self.fec_ok += 1;
@@ -123,10 +128,9 @@ impl DirectVideoTrace {
                 self.drop_logged = self.drop_logged.saturating_add(1);
             }
             eprintln!(
-                "[wechat-call-video] rx frame #{} fidx={} codec={:?} stream={} kf={} cfg={} fec={} drop={} orient={} bytes={}",
+                "[wechat-call-video] rx frame #{} fidx={} codec={wire_codec:?} stream={} kf={} cfg={} fec={} drop={} orient={} bytes={}",
                 self.frames_ok,
                 frame.frame_index,
-                frame.codec,
                 frame.stream_id,
                 frame.is_keyframe,
                 frame.has_codec_config,

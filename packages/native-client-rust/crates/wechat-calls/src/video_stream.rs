@@ -36,12 +36,19 @@ pub(crate) fn startup_codec_support(peer_enc_mask: u32) -> u32 {
     }
 }
 
+/// Reassembled video frame paired with its original wire codec before any
+/// Vcodec1-to-H.264 rewrapping.
+pub(crate) struct NormalizedVideoFrame {
+    pub(crate) frame: ReassembledVideoFrame,
+    pub(crate) wire_codec: VideoWireCodec,
+}
+
 /// Result of feeding one authenticated inbound RSM video packet into [`VideoStreamReceiver`].
 pub(crate) struct VideoIngestBatch {
     /// Parsed RSM header, or `None` when the raw packet failed header validation.
     pub(crate) header: Option<RsmPacketHeader>,
     /// In-order reassembled frames completed or unblocked by this packet.
-    pub(crate) frames: Vec<ReassembledVideoFrame>,
+    pub(crate) frames: Vec<NormalizedVideoFrame>,
     /// True when a frame assembly dropped or errored and needs keyframe recovery.
     pub(crate) assembly_dropped: bool,
     /// Parse or reassembly error, if any (captured for diagnostics).
@@ -278,6 +285,7 @@ impl VideoStreamReceiver {
         // standard H.264 so keyframe tracking, decoding and passthrough treat it as H.264.
         let mut normalized = Vec::with_capacity(frames.len());
         for mut frame in frames {
+            let wire_codec = frame.codec;
             if frame.codec == VideoWireCodec::Vcodec1 {
                 match self.vcodec1.convert_frame(&frame.payload) {
                     Ok(converted) => {
@@ -294,10 +302,11 @@ impl VideoStreamReceiver {
                     }
                 }
             }
-            normalized.push(frame);
+            normalized.push(NormalizedVideoFrame { frame, wire_codec });
         }
         let mut frames = normalized;
-        frames.retain_mut(|frame| {
+        frames.retain_mut(|item| {
+            let frame = &mut item.frame;
             self.withheld &= !frame.is_keyframe;
             // While it waits for a keyframe, each frame counts as a drop, which asks again.
             frame.prior_frames_dropped |= self.withheld;
@@ -677,6 +686,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .flat_map(|packet| rx.ingest_rsm(1, packet, at).frames)
+                .map(|item| item.frame)
                 .collect::<Vec<_>>()
         };
         assert_eq!(feed(&mut rx, &idr, 0).len(), 1);
@@ -850,7 +860,8 @@ mod tests {
         assert!(rx.ingest_rsm(2, &pkts[2], 25).frames.is_empty());
         let recovered = rx.ingest_rsm_arq_response(2, &pkts[1], 80);
         assert_eq!(recovered.frames.len(), 1);
-        assert!(!recovered.frames[0].prior_frames_dropped);
+        assert!(!recovered.frames[0].frame.prior_frames_dropped);
+        assert_eq!(recovered.frames[0].wire_codec, VideoWireCodec::H264);
 
         // A duplicate of the same retransmission no longer matches a gap and is ignored.
         assert!(rx
@@ -997,6 +1008,38 @@ mod tests {
         let recovery = rx.snapshot_p2s(7, 1, startup_codec_support(0x3fdd), 3_000);
         assert_eq!(recovery.codec_support_mask, P2S_CODEC_SUPPORT_VCODEC1);
         assert_eq!(recovery.max_size_format, P2S_MAX_SIZE_FORMAT_480);
+    }
+
+    #[test]
+    fn vcodec1_conversion_preserves_wire_codec_alongside_h264_output() {
+        let mut rx = VideoStreamReceiver::new(0);
+        let mut tx = RsmVideoPacketizer::new(7, 1);
+        let mut pkt = tx
+            .packetize(
+                VideoWireCodec::H264,
+                &[0, 0, 0, 1, 0x65, 0x88],
+                100,
+                15,
+                300,
+            )
+            .unwrap()
+            .remove(0);
+        let payload_offset = parse_rsm_packet_header(&pkt).unwrap().payload_offset;
+        pkt[0] = VideoWireCodec::Vcodec1.wire();
+        pkt.truncate(payload_offset);
+        // Synthetic Vcodec1 320x176 CABAC parameter header + intra slice with 4-byte frame length.
+        const VCODEC1_KEYFRAME: &[u8] = &[
+            0x00, 0x14, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0xc2, 0x81, 0x40, 0xa0, 0xbc, 0x02,
+            0xda, 0x10, 0x00, 0x01, 0x00, 0x01, 0xc4, 0xa0, 0x1e, 0x80,
+        ];
+        pkt.extend_from_slice(VCODEC1_KEYFRAME);
+
+        let batch = rx.ingest_rsm(1, &pkt, 100);
+        assert_eq!(batch.frames.len(), 1);
+        assert_eq!(batch.frames[0].wire_codec, VideoWireCodec::Vcodec1);
+        assert_eq!(batch.frames[0].frame.codec, VideoWireCodec::H264);
+        assert!(batch.frames[0].frame.is_keyframe);
+        assert!(batch.frames[0].frame.has_codec_config);
     }
 }
 

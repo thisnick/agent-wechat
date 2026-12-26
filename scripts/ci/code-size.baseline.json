@@ -32,7 +32,7 @@
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session.rs": {
-    "lines": 3310,
+    "lines": 3238,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-calls/src/session/conference.rs": {

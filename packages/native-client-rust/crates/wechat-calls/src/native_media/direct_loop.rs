@@ -338,12 +338,13 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
         } else if batch.assembly_dropped && batch.frames.is_empty() {
             self.trace.drops += 1;
         }
-        for frame in batch.frames {
+        for item in batch.frames {
             if !self.host.current() {
                 return Ok(());
             }
-            self.trace.frame(self.video_trace, &frame);
-            if frame.is_keyframe {
+            self.trace
+                .frame(self.video_trace, &item.frame, item.wire_codec);
+            if item.frame.is_keyframe {
                 // A recovery IDR (self-contained or bare, with
                 // cached parameter sets prepended in media.rs)
                 // satisfied any pending keyframe request from
@@ -352,7 +353,7 @@ impl<H: DirectMediaHost> DirectLoop<'_, H> {
                 // fresh local request after receive_video.
                 let _ = self.host.take_local_keyframe_request();
             }
-            self.host.receive_video(frame)?;
+            self.host.receive_video(item.frame)?;
         }
         if self.video_trace && self.trace.last.elapsed() >= Duration::from_secs(2) {
             eprintln!(
