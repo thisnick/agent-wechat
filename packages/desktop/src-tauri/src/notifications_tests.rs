@@ -40,6 +40,7 @@ fn unknown_mute_and_focused_chat_are_suppressed_but_hidden_chat_is_not() {
         account_id: "one".into(),
         thread_id: "room".into(),
         message_id: None,
+        reminder_server_id: None,
     };
     let focus = Focus {
         connection_id: "hub".into(),
@@ -47,16 +48,18 @@ fn unknown_mute_and_focused_chat_are_suppressed_but_hidden_chat_is_not() {
         thread_id: Some("room".into()),
     };
     for thread in [json!({}), json!({"muted":null}), json!({"muted":true})] {
-        assert!(muted_or_read(&thread, None, &target, false));
+        assert!(muted_or_read(&thread, "room", None, &target, false));
     }
     assert!(muted_or_read(
         &json!({"muted":false}),
+        "room",
         Some(&focus),
         &target,
         true
     ));
     assert!(!muted_or_read(
         &json!({"muted":false}),
+        "room",
         Some(&focus),
         &target,
         false
@@ -261,6 +264,7 @@ fn quoted(server_id: Option<&str>, message_id: Option<&str>) -> Payload {
             account_id: "me".into(),
             thread_id: "team@chatroom".into(),
             message_id: message_id.map(Into::into),
+            reminder_server_id: None,
         },
         server_id: server_id.map(Into::into),
     }
@@ -319,6 +323,42 @@ fn alerts_group_by_chat_and_are_identified_by_message() {
     let back: Payload = serde_json::from_str(&json).unwrap();
     assert_eq!(back.server_id.as_deref(), Some("73"));
     assert_eq!(back.target.request_id(), "hub|me|m-1");
+}
+
+#[test]
+fn due_reminder_alerts_group_by_delivery_thread_and_use_reminder_request_id() {
+    for delivery_thread in ["gh_245d55d57927", "notifymessage", "notification_messages"] {
+        let target = Target {
+            connection_id: "hub".into(),
+            server_id: "server".into(),
+            account_id: "me".into(),
+            thread_id: "wxid_alice".into(),
+            message_id: Some("msg-orig-42".into()),
+            reminder_server_id: Some("9007199254740993".into()),
+        };
+        assert_eq!(
+            target.request_id(),
+            "hub|me|reminder|wxid_alice|9007199254740993"
+        );
+        // Reminder alerts group under the delivery thread so opening Alice's chat or
+        // marking another Alice alert as read never clears a waiting reminder, while
+        // opening the reminders/service chat clears it as before.
+        assert_eq!(
+            target.alert_thread_key(delivery_thread),
+            thread_key("hub", "me", delivery_thread)
+        );
+        assert_ne!(
+            target.alert_thread_key(delivery_thread),
+            thread_key("hub", "me", "wxid_alice")
+        );
+    }
+
+    // Ordinary chat alerts continue grouping under their own chat.
+    let regular = notification_target("hub", "server", "me", "wxid_alice", "msg-1");
+    assert_eq!(
+        regular.alert_thread_key("wxid_alice"),
+        thread_key("hub", "me", "wxid_alice")
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -594,6 +634,7 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
     for muted in [json!(false), json!(null)] {
         assert!(!muted_or_read(
             &json!({"id": "gh_245d55d57927", "muted": muted}),
+            "gh_245d55d57927",
             None,
             &target,
             false
@@ -601,6 +642,7 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
     }
     assert!(!muted_or_read(
         &json!({"id": "gh_245d55d57927", "muted": null}),
+        "gh_245d55d57927",
         Some(&focus_same),
         &target,
         false
@@ -608,12 +650,14 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
     // Active focus or explicit muted: true still suppresses reminder notifications.
     assert!(muted_or_read(
         &json!({"id": "gh_245d55d57927", "muted": null}),
+        "gh_245d55d57927",
         Some(&focus_same),
         &target,
         true
     ));
     assert!(muted_or_read(
         &json!({"id": "gh_245d55d57927", "muted": true}),
+        "gh_245d55d57927",
         None,
         &target,
         false
@@ -624,12 +668,14 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
         notification_target("hub", "server-1", "acct-1", "notifymessage", "msg-rem-2");
     assert!(!muted_or_read(
         &json!({"id": "notifymessage", "muted": null}),
+        "notifymessage",
         None,
         &notify_target,
         false
     ));
     assert!(muted_or_read(
         &json!({"id": "notifymessage", "muted": true}),
+        "notifymessage",
         None,
         &notify_target,
         false
@@ -640,18 +686,21 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
         let other_target = notification_target("hub", "server-1", "acct-1", other_id, "msg-other");
         assert!(muted_or_read(
             &json!({"id": other_id, "muted": null}),
+            other_id,
             None,
             &other_target,
             false
         ));
         assert!(muted_or_read(
             &json!({"id": other_id, "muted": true}),
+            other_id,
             None,
             &other_target,
             false
         ));
         assert!(!muted_or_read(
             &json!({"id": other_id, "muted": false}),
+            other_id,
             None,
             &other_target,
             false
@@ -679,4 +728,209 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
         .unwrap()
         .claim(&path, "msg-rem-live-1", "12")
         .unwrap());
+}
+
+#[test]
+fn due_reminder_cards_target_original_chat_and_message_and_keep_delivery_mute_and_focus_rules() {
+    // 1. Due reminder with resolved local messageId targets the original chat and message.
+    for delivery_thread in ["gh_245d55d57927", "notifymessage", "notification_messages"] {
+        let card = json!({
+            "id": "card-1",
+            "threadId": delivery_thread,
+            "direction": "incoming",
+            "type": 49,
+            "appMessageType": 5,
+            "summary": {
+                "kind": "template_notification",
+                "title": "WeChat Reminders",
+                "fields": [{ "label": "", "value": "Pick up keys" }, { "label": "", "value": "Alice" }]
+            },
+            "reminder": {
+                "threadId": "wxid_alice",
+                "serverId": "9007199254740993",
+                "messageId": "msg-orig-42",
+                "threadName": "Alice",
+                "text": "Pick up keys"
+            }
+        });
+        let target = notification_target_for_message(
+            "hub",
+            "server-1",
+            "acct-1",
+            delivery_thread,
+            "card-1",
+            &card,
+        );
+        assert_eq!(target.thread_id, "wxid_alice");
+        assert_eq!(target.message_id.as_deref(), Some("msg-orig-42"));
+        assert_eq!(
+            target.reminder_server_id.as_deref(),
+            Some("9007199254740993")
+        );
+
+        // Mute and active-focus checks still apply to the delivery thread:
+        // - delivery thread with muted: null is NOT suppressed even though target is wxid_alice;
+        // - having wxid_alice open and focused does NOT suppress the due reminder notification;
+        // - having the delivery thread itself open and focused DOES suppress it.
+        let delivery_row = json!({ "id": delivery_thread, "muted": null });
+        let focus_original = Focus {
+            connection_id: "hub".into(),
+            account_id: Some("acct-1".into()),
+            thread_id: Some("wxid_alice".into()),
+        };
+        let focus_delivery = Focus {
+            connection_id: "hub".into(),
+            account_id: Some("acct-1".into()),
+            thread_id: Some(delivery_thread.into()),
+        };
+        assert!(!muted_or_read(
+            &delivery_row,
+            delivery_thread,
+            Some(&focus_original),
+            &target,
+            true
+        ));
+        assert!(muted_or_read(
+            &delivery_row,
+            delivery_thread,
+            Some(&focus_delivery),
+            &target,
+            true
+        ));
+        assert!(muted_or_read(
+            &json!({ "id": delivery_thread, "muted": true }),
+            delivery_thread,
+            None,
+            &target,
+            false
+        ));
+    }
+
+    // 2. Due reminder without local messageId still targets original chat + reminderServerId.
+    let without_local_id = json!({
+        "id": "card-2",
+        "threadId": "gh_245d55d57927",
+        "direction": "incoming",
+        "type": 49,
+        "appMessageType": 5,
+        "reminder": {
+            "threadId": "123456@chatroom",
+            "serverId": "18446744073709551615"
+        }
+    });
+    let target_no_msg = notification_target_for_message(
+        "hub",
+        "server-1",
+        "acct-1",
+        "gh_245d55d57927",
+        "card-2",
+        &without_local_id,
+    );
+    assert_eq!(target_no_msg.thread_id, "123456@chatroom");
+    assert_eq!(target_no_msg.message_id, None);
+    assert_eq!(
+        target_no_msg.reminder_server_id.as_deref(),
+        Some("18446744073709551615")
+    );
+}
+
+#[test]
+fn invalid_or_non_message_reminder_cards_fall_back_and_target_json_stays_compatible() {
+    // 1. Favorite reminder (no `reminder`), recalled card, spoofed ordinary chat, self-reference,
+    //    and malformed reminder payloads all fall back safely to the delivery thread/message.
+    for (delivery_thread, card) in [
+        (
+            "gh_245d55d57927",
+            json!({
+                "id": "fav-card",
+                "threadId": "gh_245d55d57927",
+                "direction": "incoming",
+                "type": 49,
+                "appMessageType": 5
+            }),
+        ),
+        (
+            "gh_245d55d57927",
+            json!({
+                "id": "recalled-card",
+                "threadId": "gh_245d55d57927",
+                "direction": "incoming",
+                "type": 49,
+                "recall": {},
+                "reminder": { "threadId": "wxid_alice", "serverId": "42", "messageId": "m-1" }
+            }),
+        ),
+        (
+            "wxid_spoof",
+            json!({
+                "id": "spoof-card",
+                "threadId": "wxid_spoof",
+                "direction": "incoming",
+                "type": 49,
+                "reminder": { "threadId": "wxid_victim", "serverId": "42", "messageId": "m-1" }
+            }),
+        ),
+        (
+            "gh_245d55d57927",
+            json!({
+                "id": "self-ref",
+                "threadId": "gh_245d55d57927",
+                "direction": "incoming",
+                "type": 49,
+                "reminder": { "threadId": "gh_245d55d57927", "serverId": "42" }
+            }),
+        ),
+        (
+            "gh_245d55d57927",
+            json!({
+                "id": "bad-svrid",
+                "threadId": "gh_245d55d57927",
+                "direction": "incoming",
+                "type": 49,
+                "reminder": { "threadId": "wxid_alice", "serverId": "00123" }
+            }),
+        ),
+    ] {
+        let fallback = notification_target_for_message(
+            "hub",
+            "server-1",
+            "acct-1",
+            delivery_thread,
+            card["id"].as_str().unwrap(),
+            &card,
+        );
+        assert_eq!(fallback.thread_id, delivery_thread);
+        assert_eq!(fallback.message_id.as_deref(), card["id"].as_str());
+        assert_eq!(fallback.reminder_server_id, None);
+    }
+
+    // 2. Target serialization stays backwards-compatible with legacy payloads without reminderServerId.
+    let target_no_msg = Target {
+        connection_id: "hub".into(),
+        server_id: "server-1".into(),
+        account_id: "acct-1".into(),
+        thread_id: "123456@chatroom".into(),
+        message_id: None,
+        reminder_server_id: Some("18446744073709551615".into()),
+    };
+    let serialized_reminder = serde_json::to_value(&target_no_msg).unwrap();
+    assert_eq!(
+        serialized_reminder["reminderServerId"],
+        json!("18446744073709551615")
+    );
+    assert!(serialized_reminder.get("messageId").is_none());
+    let regular = notification_target("hub", "server-1", "acct-1", "wxid_alice", "m-9");
+    assert!(serde_json::to_value(&regular)
+        .unwrap()
+        .get("reminderServerId")
+        .is_none());
+    let legacy: Target = serde_json::from_value(json!({
+        "connectionId": "hub",
+        "serverId": "server-1",
+        "accountId": "acct-1",
+        "threadId": "wxid_alice",
+        "messageId": "m-9"
+    }))
+    .unwrap();
+    assert_eq!(legacy.reminder_server_id, None);
 }

@@ -535,7 +535,8 @@ export class HubSession {
     this.reconcileFlight = (async () => {
       if (this.value.connected) {
         const selected = this.value.selected;
-        if (selected && !this.fresh(this.histories.get(account, selected))) await this.select(selected, true, { preserveMarkedUnread: true });
+        if (selected && !this.revealAbort && !this.fresh(this.histories.get(account, selected)))
+          await this.select(selected, true, { preserveMarkedUnread: true });
         return;
       }
       await this.accounts();
@@ -543,7 +544,7 @@ export class HubSession {
       const boundary = await this.refresh(account, generation, false);
       if (!this.current(account, generation)) return;
       if (BigInt(this.cursor) > BigInt(boundary)) await this.recover(account, generation);
-      else if (this.value.selected) await this.select(this.value.selected, true, { preserveMarkedUnread: true });
+      else if (this.value.selected && !this.revealAbort) await this.select(this.value.selected, true, { preserveMarkedUnread: true });
     })()
       .catch(() => {})
       .finally(() => {

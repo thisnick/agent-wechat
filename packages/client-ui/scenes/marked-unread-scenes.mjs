@@ -88,7 +88,10 @@ export const markedUnreadScenes = [
       await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
       await expect(page.getByRole("menuitem", { name: "Mark as read", exact: true })).toBeVisible();
       await page.getByRole("menuitem", { name: "Mark as read", exact: true }).click();
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await page.mouse.move(0, 0);
       await expect(row(page, "Mei Chen").locator(".count")).toHaveCount(0);
+      await expect(page.locator(".thread-info-card")).toHaveCount(0);
     },
   },
   {
@@ -118,9 +121,15 @@ export const markedUnreadScenes = [
       await meiItem.hover();
       await meiItem.getByRole("button", { name: "More actions", exact: true }).click();
       await page.getByRole("menuitem", { name: "Mark as unread", exact: true }).click();
+      // Closing the menu leaves the pointer over Mei Chen's row, starting the 450 ms hover-card
+      // timer. Move the pointer off the row and ensure the card is absent before capture; focus
+      // stays on the More button so the row actions remain visible.
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await page.mouse.move(0, 0);
       await expect(row(page, "Mei Chen").locator(".count")).toHaveText("1");
       await expect(meiItem.getByRole("alert")).toContainText("Marked unread here, but could not notify other devices.");
       await expect(meiItem.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+      await expect(page.locator(".thread-info-card")).toHaveCount(0);
     },
   },
 ];
