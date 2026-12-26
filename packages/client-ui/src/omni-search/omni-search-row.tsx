@@ -1,3 +1,4 @@
+import { isClawBotChat } from "@agent-wechat/shared";
 import { Command } from "cmdk";
 import { BadgeCheck, BookOpen, MessageSquare, Newspaper, Users } from "lucide-react";
 import { HubAvatar } from "../avatars.tsx";
@@ -154,22 +155,24 @@ export function OmniLocalResultRow({
               {t("contactsUi.message")}
             </button>
           )}
-          <button
-            type="button"
-            className="omni-action is-icon-only"
-            disabled={disabled}
-            tabIndex={disabled ? -1 : undefined}
-            aria-label={t("contactsUi.detailsFor", { name: hit.name })}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              onDetails(hit);
-            }}
-          >
-            <Icon name="panel" />
-          </button>
+          {!isClawBotChat(hit.id) && (
+            <button
+              type="button"
+              className="omni-action is-icon-only"
+              disabled={disabled}
+              tabIndex={disabled ? -1 : undefined}
+              aria-label={t("contactsUi.detailsFor", { name: hit.name })}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+              }}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDetails(hit);
+              }}
+            >
+              <Icon name="panel" />
+            </button>
+          )}
         </span>
       ) : hit.kind === "officialAccounts" ? (
         <span className="omni-result-actions">

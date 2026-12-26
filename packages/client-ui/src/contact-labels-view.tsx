@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, RefreshCw, Tag } from "lucide-react";
-import type { NativeContact, NativeContactLabel } from "@agent-wechat/shared";
+import { isClawBotChat, type NativeContact, type NativeContactLabel } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import type { ContactCardTarget } from "./contact-requests.tsx";
 import type { ContactLabelsState } from "./contact-labels-queries.ts";
@@ -44,7 +44,7 @@ export function ContactLabelsView({
   }, [createOpen]);
 
   const friends = useMemo(() => contacts.filter((c) => c.relation === "friend"), [contacts]);
-  const ordinaryFriends = useMemo(() => friends.filter((c) => !isWeComContact(c)), [friends]);
+  const ordinaryFriends = useMemo(() => friends.filter((c) => !isWeComContact(c) && !isClawBotChat(c.id)), [friends]);
 
   const membersByLabel = useMemo(() => {
     const map = new Map<number, NativeContact[]>();

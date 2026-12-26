@@ -251,6 +251,17 @@ async fn messages_are_live_only_once_the_stream_was_read_to_its_end() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_restart_reads_what_it_missed_as_catch_up() {
+    let f = fixture(OWN, vec![page(1, false, vec![question()])]);
+    f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
+    assert!(f.store.runtime("one", CAUGHT_UP).unwrap().is_some());
+    // Without a wish to connect, the workers ask WeChat for nothing.
+    f.store.clear_runtime("one", "desired").unwrap();
+    f.core.start_workers().unwrap();
+    assert!(f.store.runtime("one", CAUGHT_UP).unwrap().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_item_that_is_no_message_is_kept_and_holds_nothing_up() {
     let mut first = page(1, false, vec![question()]).unwrap();
     first.skipped = vec![p::uint(2, 2), vec![0xff]];
@@ -434,9 +445,7 @@ async fn forward(f: &Fixture, key: &str, mode: &str, ids: &[&str]) -> Result<Ope
 async fn a_text_is_forwarded_to_a_clawbot_chat() {
     let f = fixture(OWN, vec![page(1, false, vec![question()])]);
     f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
-    let first = forward(&f, "key", "separate", &["11"]).await.unwrap();
-    let again = forward(&f, "key", "separate", &["11"]).await.unwrap();
-    assert_eq!(first.id, again.id);
+    forward(&f, "key", "separate", &["11"]).await.unwrap();
     for _ in 0..200 {
         if !f.bot.texts.lock().unwrap().is_empty() {
             break;
@@ -444,6 +453,28 @@ async fn a_text_is_forwarded_to_a_clawbot_chat() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(*f.bot.texts.lock().unwrap(), ["hello"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_forward_is_the_first_one_even_after_a_recall() {
+    let text = message(1, BOT, OWN, "hi", 12, 1_700_000_005);
+    let recall = "<sysmsg type='revokemsg'><revokemsg><session>bot@weclaw</session>\
+        <msgid>12</msgid><newmsgid>12</newmsgid><replacemsg>Recalled</replacemsg></revokemsg></sysmsg>";
+    let recall = message(10002, BOT, OWN, recall, 13, 1_700_000_006);
+    let pages = vec![page(1, false, vec![text]), page(2, false, vec![recall])];
+    let f = fixture(OWN, pages);
+    f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
+    let id = texts(&f.core)[0]["id"].clone();
+    let request = json!({"destination": BOT, "messageIds": [id], "mode": "separate"});
+    let request: crate::MessageForwardRequest = serde_json::from_value(request).unwrap();
+    let forwards = f.core.forwards("one");
+    let first = forwards.forward("key", request.clone(), true);
+    let first = first.await.unwrap();
+    f.core.run_clawbot_sync("one", &f.fence).await.unwrap();
+    let again = forwards.forward("key", request.clone(), true);
+    assert_eq!(again.await.unwrap().id, first.id);
+    let other = forwards.forward("other", request, true).await.unwrap_err();
+    assert!(codes::MESSAGE_RECALLED.is_in(&other), "{other:#}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -265,6 +265,10 @@ use self::service_notifications::{
     MSG_TYPE_APP,
 };
 
+/// The subtype of a text sent as an app message, as ClawBot sends its replies:
+/// `WECHAT_APP_SUBTYPE.TEXT` in `packages/shared`.
+const APP_SUBTYPE_TEXT: u64 = 1;
+
 fn preview_in(message: &Value, language: &str) -> Option<String> {
     let label = |key| crate::i18n::text_in(language, key);
     if !message["recall"].is_null() || message["direction"] != "incoming" {
@@ -291,8 +295,7 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
             label("previewServiceNotification")
         }
         MSG_TYPE_APP => match message["appMessageType"].as_u64() {
-            // A text without a type of its own, as ClawBot sends its replies.
-            Some(1) => message["body"]
+            Some(APP_SUBTYPE_TEXT) => message["body"]
                 .as_str()
                 .filter(|body| !body.trim().is_empty())
                 .map_or_else(|| label("previewAttachment"), str::to_owned),

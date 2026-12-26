@@ -36,6 +36,7 @@ test("recall is limited to unrecalled own messages with an exact server identity
   assert.equal(canRecall(message), true);
   for (const override of [
     { direction: "incoming" },
+    { threadId: "bot@weclaw" },
     { recall: {} },
     { serverId: null },
     { serverId: "0" },

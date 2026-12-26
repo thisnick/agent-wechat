@@ -108,7 +108,7 @@ export function ChatComposer({
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
-  // The ClawBot send service takes text and media, not stickers, contact cards or sets.
+  // The ClawBot send service takes text and media, not stickers, contact cards, locations or sets.
   const clawBot = isClawBotChat(state.selected);
   const replyQuote = reply ? buildQuoteSendReference(reply) : undefined;
   const replyPlan = planComposerReply({
@@ -330,7 +330,7 @@ export function ChatComposer({
                   }}
                 />
               )}
-              {state.account && state.selected && state.capabilities.locationSend === true && (
+              {state.account && state.selected && !clawBot && state.capabilities.locationSend === true && (
                 <LocationPinStarter
                   key={`location-pin:${JSON.stringify([state.account, state.selected])}`}
                   connection={connection}

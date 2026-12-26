@@ -1,4 +1,4 @@
-import { isPatMessage, type NativeMessage } from "@agent-wechat/shared";
+import { isClawBotChat, isPatMessage, type NativeMessage } from "@agent-wechat/shared";
 import { messageDate } from "./message-time.ts";
 
 /** How long the official client offers Recall on your own pat. */
@@ -19,9 +19,11 @@ export function patRecallClosed(message: NativeMessage, now = Date.now()): boole
 /**
  * Who "Pat" on this message's avatar pats: its sender, this account for our own message, or
  * the peer of a direct chat when no sender is stored. Empty in a group (`@chatroom` or
- * `@im.chatroom`) without a known sender, so the group itself is never offered.
+ * `@im.chatroom`) without a known sender, so the group itself is never offered, and in a
+ * ClawBot chat, which takes no pats.
  */
 export function patTargetOf(message: Pick<NativeMessage, "senderId" | "direction" | "threadId">, ownUsername: string | null | undefined): string {
+  if (isClawBotChat(message.threadId)) return "";
   const sender = message.senderId?.trim();
   if (sender) return sender;
   if (message.direction === "outgoing") return ownUsername ?? "";
