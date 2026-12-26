@@ -91,147 +91,173 @@ function stickerPlaceholdersInView(page) {
 }
 
 /**
- * Shared browser-side video lifecycle helper so `settle()`, `freezeVideos()` and
- * `activeVideosInView()` agree on a single definition of which `<video>` elements count,
- * their required `readyState`, and how in-view filtering via `IntersectionObserver` works.
+ * Shared browser-side media lifecycle helper for `<video>` and `<audio>` so `settle()`,
+ * `freezeVideos()`, `freezeAudios()`, `activeVideosInView()`, and `activeAudiosInView()`
+ * agree on which media elements count, their required `readyState`, pending
+ * `relayoutNativeControls` nudges, and in-view filtering via `IntersectionObserver`.
  *
- * - `"pending"`: returns count of in-view videos below their required `readyState`.
- * - `"active"`: returns labels of in-view videos still playing, ended, seeking or unready.
- * - `"freeze"`: pauses/disarms autoplay, clears shadow-DOM focus, resets native controls
- *   before seeking so Blink's `RenderBarSegments()` has a non-zero `TrackWidth()`, rewinds
- *   seekable videos to `seekable.start(0)`, and waits two animation frames.
+ * - `"pending"`: returns count of in-view elements below required `readyState`, seeking,
+ *   or mid-`relayoutNativeControls` nudge (`data-controls-relayout="pending"`).
+ * - `"active"`: returns labels of in-view elements still playing, ended, seeking,
+ *   mid-relayout nudge, or below required `readyState`.
+ * - `"freeze"`: waits for in-view elements to reach required `readyState` and finish any
+ *   `relayoutNativeControls` nudge, pauses/disarms autoplay, clears shadow-DOM focus,
+ *   rebuilds native `controls` (for videos when moved/focused/playing; for every loaded
+ *   audio element so Chromium's `MediaControlsImpl::ComputeWhichControlsFit()` always
+ *   computes its responsive control bar against loaded metadata instead of racing
+ *   `loadedmetadata` against initial layout), rewinds moved seekable elements to
+ *   `seekable.start(0)`, and waits two animation frames.
  */
-function runVideoAction(page, mode) {
-  return page.evaluate(async (mode) => {
-    const isTrackableVideo = (video) => {
-      if ((!video.currentSrc && !video.src && !video.srcObject) || video.error) return false;
-      if (!video.srcObject && video.preload === "none" && video.paused && !video.autoplay && video.readyState === 0) return false;
-      return true;
-    };
-    const requiredReadyState = (video) =>
-      !video.srcObject && video.paused && !video.autoplay && video.poster && video.preload === "metadata"
-        ? HTMLMediaElement.HAVE_METADATA
-        : HTMLMediaElement.HAVE_CURRENT_DATA;
-    const filterInView = (elements) => {
-      if (!elements.length) return Promise.resolve([]);
-      return new Promise((resolve) => {
-        let settled = false;
-        const finish = (targets) => {
-          if (settled) return;
-          settled = true;
-          observer.disconnect();
-          resolve(targets);
-        };
-        const observer = new IntersectionObserver((entries) => {
-          finish(
-            entries
-              .filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0)
-              .map((entry) => entry.target),
+function runMediaAction(page, kind, mode) {
+  return page.evaluate(
+    async ({ kind, mode }) => {
+      const isAudio = kind === "audio";
+      const isTrackable = (el) => {
+        if ((!el.currentSrc && !el.src && !el.srcObject) || el.error) return false;
+        if (!el.srcObject && el.preload === "none" && el.paused && !el.autoplay && el.readyState === 0) return false;
+        return true;
+      };
+      const requiredReadyState = (el) => {
+        if (isAudio) return HTMLMediaElement.HAVE_METADATA;
+        return !el.srcObject && el.paused && !el.autoplay && el.poster && el.preload === "metadata"
+          ? HTMLMediaElement.HAVE_METADATA
+          : HTMLMediaElement.HAVE_CURRENT_DATA;
+      };
+      const isRelayoutPending = (el) => isAudio && el.dataset.controlsRelayout === "pending";
+      const filterInView = (elements) => {
+        if (!elements.length) return Promise.resolve([]);
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = (targets) => {
+            if (settled) return;
+            settled = true;
+            observer.disconnect();
+            resolve(targets);
+          };
+          const observer = new IntersectionObserver((entries) => {
+            finish(
+              entries
+                .filter((entry) => entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0)
+                .map((entry) => entry.target),
+            );
+          });
+          for (const element of elements) observer.observe(element);
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (!elements.some((element) => element.isConnected)) finish([]);
+            }),
           );
         });
-        for (const element of elements) observer.observe(element);
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            if (!elements.some((element) => element.isConnected)) finish([]);
-          }),
-        );
-      });
-    };
+      };
 
-    const videos = [...document.querySelectorAll("video")].filter(isTrackableVideo);
-    if (mode === "pending") {
-      const pending = videos.filter((video) => video.readyState < requiredReadyState(video));
-      return (await filterInView(pending)).length;
-    }
-    if (mode === "active") {
-      const active = videos.filter((video) => !video.paused || video.ended || video.seeking || video.readyState < requiredReadyState(video));
-      const inView = await filterInView(active);
-      return inView.map((video) => video.getAttribute("aria-label") || video.className || video.currentSrc || video.src || "video");
-    }
-    if (!videos.length) return;
-    const unready = videos.filter((video) => video.readyState < requiredReadyState(video));
-    const inViewUnready = unready.length ? new Set(await filterInView(unready)) : null;
-    await Promise.all(
-      videos.map(async (video) => {
-        const minReady = requiredReadyState(video);
-        if (video.readyState < minReady) {
-          if (!inViewUnready?.has(video)) return;
-          await new Promise((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              video.removeEventListener("loadedmetadata", done);
-              video.removeEventListener("loadeddata", done);
-              video.removeEventListener("canplay", done);
-              video.removeEventListener("error", done);
-              resolve();
-            };
-            const timer = setTimeout(done, 5000);
-            if (minReady <= HTMLMediaElement.HAVE_METADATA) video.addEventListener("loadedmetadata", done, { once: true });
-            video.addEventListener("loadeddata", done, { once: true });
-            video.addEventListener("canplay", done, { once: true });
-            video.addEventListener("error", done, { once: true });
-          });
-        }
-        const wasPlaying = !video.paused;
-        if (wasPlaying) {
-          await new Promise((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              video.removeEventListener("pause", done);
-              resolve();
-            };
-            const timer = setTimeout(done, 1000);
-            video.addEventListener("pause", done, { once: true });
-            video.pause();
-          });
-        } else if (video.autoplay && video.networkState !== HTMLMediaElement.NETWORK_EMPTY) {
-          // Disarm HTMLMediaElement's internal autoplaying flag so the element cannot
-          // start playing if HAVE_ENOUGH_DATA arrives later during screenshot capture.
-          video.pause();
-        }
-        // Clear focus left inside the `<video>`'s UA shadow DOM (such as the native
-        // overflow button after fullscreen menu tests) without disturbing focus elsewhere.
-        const wasFocused = document.activeElement === video;
-        if (wasFocused) video.blur();
-        const canSeek = !video.srcObject && Number.isFinite(video.duration) && video.seekable.length > 0;
-        const start = canSeek ? video.seekable.start(0) : 0;
-        // Rewind any video that auto-played, played, ended or moved past `start`; keep
-        // unplayed poster/preload-metadata videos at `start` untouched so posters stay.
-        const needsSeek = canSeek && (video.autoplay || video.ended || video.played.length > 0 || Math.abs(video.currentTime - start) > 1e-4);
-        // Chromium fades native `<video controls>` inside a closed UA shadow DOM using
-        // 0.25s–1s opacity transitions that page CSS and Playwright's `animations: "disabled"`
-        // do not pierce. Resetting `controls` synchronously while paused restores full
-        // opacity and lays out the timeline track BEFORE seeking, so `RenderBarSegments()`
-        // always computes the thumb-adjusted segment width with a non-zero `TrackWidth()`.
-        if (video.controls && (wasPlaying || wasFocused || needsSeek)) {
-          video.controls = false;
-          void video.offsetHeight;
-          video.controls = true;
-          void video.offsetHeight;
-        }
-        if (needsSeek) {
-          await new Promise((resolve) => {
-            const done = () => {
-              clearTimeout(timer);
-              video.removeEventListener("seeked", done);
-              video.removeEventListener("error", done);
-              resolve();
-            };
-            const timer = setTimeout(done, 2000);
-            video.addEventListener("seeked", done, { once: true });
-            video.addEventListener("error", done, { once: true });
-            video.currentTime = start;
-            if (!video.seeking) done();
-          });
-        }
-      }),
-    );
-    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-  }, mode);
+      const elements = [...document.querySelectorAll(kind)].filter(isTrackable);
+      if (mode === "pending") {
+        const pending = elements.filter((el) => el.readyState < requiredReadyState(el) || el.seeking || isRelayoutPending(el));
+        return (await filterInView(pending)).length;
+      }
+      if (mode === "active") {
+        const active = elements.filter((el) => !el.paused || el.ended || el.seeking || el.readyState < requiredReadyState(el) || isRelayoutPending(el));
+        const inView = await filterInView(active);
+        return inView.map((el) => el.getAttribute("aria-label") || el.className || el.currentSrc || el.src || kind);
+      }
+      if (!elements.length) return;
+      const unready = elements.filter((el) => el.readyState < requiredReadyState(el));
+      const inViewUnready = unready.length ? new Set(await filterInView(unready)) : null;
+      await Promise.all(
+        elements.map(async (el) => {
+          const minReady = requiredReadyState(el);
+          if (el.readyState < minReady) {
+            if (!inViewUnready?.has(el)) return;
+            await new Promise((resolve) => {
+              const done = () => {
+                clearTimeout(timer);
+                el.removeEventListener("loadedmetadata", done);
+                el.removeEventListener("loadeddata", done);
+                el.removeEventListener("canplay", done);
+                el.removeEventListener("error", done);
+                resolve();
+              };
+              const timer = setTimeout(done, 5000);
+              if (minReady <= HTMLMediaElement.HAVE_METADATA) el.addEventListener("loadedmetadata", done, { once: true });
+              el.addEventListener("loadeddata", done, { once: true });
+              el.addEventListener("canplay", done, { once: true });
+              el.addEventListener("error", done, { once: true });
+            });
+          }
+          if (isRelayoutPending(el)) {
+            const deadline = performance.now() + 1000;
+            while (isRelayoutPending(el) && performance.now() < deadline) {
+              await new Promise((resolve) => requestAnimationFrame(resolve));
+            }
+          }
+          const wasPlaying = !el.paused;
+          if (wasPlaying) {
+            await new Promise((resolve) => {
+              const done = () => {
+                clearTimeout(timer);
+                el.removeEventListener("pause", done);
+                resolve();
+              };
+              const timer = setTimeout(done, 1000);
+              el.addEventListener("pause", done, { once: true });
+              el.pause();
+            });
+          } else if (el.autoplay && el.networkState !== HTMLMediaElement.NETWORK_EMPTY) {
+            // Disarm HTMLMediaElement's internal autoplaying flag so the element cannot
+            // start playing if HAVE_ENOUGH_DATA arrives later during screenshot capture.
+            el.pause();
+          }
+          // Clear focus left inside the media element's UA shadow DOM without disturbing
+          // focus elsewhere on the page.
+          const wasFocused = document.activeElement === el;
+          if (wasFocused) el.blur();
+          const canSeek = !el.srcObject && Number.isFinite(el.duration) && el.seekable.length > 0;
+          const start = canSeek ? el.seekable.start(0) : 0;
+          // Rewind any element that auto-played, played, ended or moved past `start`; keep
+          // unplayed poster/preload-metadata videos at `start` untouched so posters stay.
+          const needsSeek = canSeek && (el.autoplay || el.ended || el.played.length > 0 || Math.abs(el.currentTime - start) > 1e-4);
+          // For videos, resetting `controls` synchronously while paused clears Chromium's
+          // closed shadow-DOM fade transitions and lays out the timeline track before seeking.
+          // For loaded audio elements, always rebuilding `controls` once metadata is loaded
+          // makes Chromium run `ComputeWhichControlsFit()` deterministically against the
+          // final duration and width.
+          const shouldResetControls =
+            el.controls && (isAudio ? !el.error && el.readyState >= HTMLMediaElement.HAVE_METADATA : wasPlaying || wasFocused || needsSeek);
+          if (shouldResetControls) {
+            el.controls = false;
+            void el.offsetHeight;
+            el.controls = true;
+            void el.offsetHeight;
+          }
+          if (needsSeek) {
+            await new Promise((resolve) => {
+              const done = () => {
+                clearTimeout(timer);
+                el.removeEventListener("seeked", done);
+                el.removeEventListener("error", done);
+                resolve();
+              };
+              const timer = setTimeout(done, 2000);
+              el.addEventListener("seeked", done, { once: true });
+              el.addEventListener("error", done, { once: true });
+              el.currentTime = start;
+              if (!el.seeking) done();
+            });
+          }
+        }),
+      );
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    },
+    { kind, mode },
+  );
 }
 
 function videosPendingInView(page) {
-  return runVideoAction(page, "pending");
+  return runMediaAction(page, "video", "pending");
+}
+
+function audiosPendingInView(page) {
+  return runMediaAction(page, "audio", "pending");
 }
 
 /**
@@ -240,7 +266,7 @@ function videosPendingInView(page) {
  * and residual control focus cannot drift between runs or translated captures.
  */
 export function freezeVideos(page) {
-  return runVideoAction(page, "freeze");
+  return runMediaAction(page, "video", "freeze");
 }
 
 /**
@@ -248,7 +274,24 @@ export function freezeVideos(page) {
  * or below their required `readyState` after capture.
  */
 export function activeVideosInView(page) {
-  return runVideoAction(page, "active");
+  return runMediaAction(page, "video", "active");
+}
+
+/**
+ * Freezes every loaded `<audio>` with settled native controls right before screenshot
+ * capture so Chromium computes its responsive control bar deterministically against
+ * loaded metadata instead of racing `loadedmetadata` against initial layout.
+ */
+export function freezeAudios(page) {
+  return runMediaAction(page, "audio", "freeze");
+}
+
+/**
+ * Returns labels of `<audio>` elements in view that are still playing, ended, seeking,
+ * mid-relayout nudge, or missing metadata (`HAVE_METADATA`) after capture.
+ */
+export function activeAudiosInView(page) {
+  return runMediaAction(page, "audio", "active");
 }
 
 /**
@@ -298,23 +341,33 @@ export function restoreImageSizes(page) {
 const SETTLE_PASSES = 5;
 
 /**
- * The page has stopped changing: warmed avatars, photos, stickers and videos shown,
- * fonts loaded, images decoded, no hub requests pending, two frames painted.
+ * The page has stopped changing: warmed avatars, photos, stickers, videos and audio
+ * players shown with metadata loaded, fonts loaded, images decoded, no hub requests
+ * pending, two frames painted.
  *
  * Initials of a contact whose avatar the hub has cached, a group picture without an
- * image, any photo or sticker placeholder, or a video still decoding its first frame
- * mean "not yet": every photo, sticker and video the scenes show is available. The UI
- * only fetches what is on screen (an IntersectionObserver), so what a collapsed pane
- * hides, or what scrolled out of view, is not waited for.
+ * image, any photo or sticker placeholder, a video still decoding its first frame, or
+ * an audio player whose metadata/duration has not loaded yet mean "not yet": every photo,
+ * sticker, video and audio clip the scenes show is available. The UI only fetches what is
+ * on screen (an IntersectionObserver), so what a collapsed pane hides, or what scrolled
+ * out of view, is not waited for.
  *
  * A placeholder can first appear during the final frames, when a response that was in
  * flight (a sticker pack list) is shown, and its own request starts a frame or more
- * later. So the checks run again until those frames show no placeholder.
+ * later. Similarly, `relayoutNativeControls` nudges `<audio>` inline `style.width` two
+ * frames after `loadedmetadata` and restores it two frames later. So the checks run again
+ * until those frames show no pending media or placeholders.
  */
 export async function settle(page, requests, avatarInitials) {
   for (let pass = 1; ; pass++) {
     await settleOnce(page, requests, avatarInitials);
-    if (!(await picturesPendingInView(page, avatarInitials)) && !(await stickerPlaceholdersInView(page)) && !(await videosPendingInView(page))) return;
+    if (
+      !(await picturesPendingInView(page, avatarInitials)) &&
+      !(await stickerPlaceholdersInView(page)) &&
+      !(await videosPendingInView(page)) &&
+      !(await audiosPendingInView(page))
+    )
+      return;
     if (pass === SETTLE_PASSES) throw new Error(`The page still showed new placeholders after settling ${SETTLE_PASSES} times`);
   }
 }
@@ -323,6 +376,7 @@ async function settleOnce(page, requests, avatarInitials) {
   await expect.poll(() => picturesPendingInView(page, avatarInitials), { message: "pictures or placeholders in view still loading" }).toBe(0);
   await expect.poll(() => stickerPlaceholdersInView(page), { message: "stickers in view still loading; a scene shows only stickers that load" }).toBe(0);
   await expect.poll(() => videosPendingInView(page), { message: "videos in view still decoding first frame" }).toBe(0);
+  await expect.poll(() => audiosPendingInView(page), { message: "audio players in view still loading metadata" }).toBe(0);
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate(() => Promise.all([...document.images].map((image) => image.decode().catch(() => {}))));
   await requests.idle();

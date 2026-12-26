@@ -617,15 +617,22 @@ function relayoutNativeControls(media: HTMLAudioElement | null) {
   const after = (frames: number, run: () => void) => {
     frame = requestAnimationFrame(() => (frames > 1 ? after(frames - 1, run) : run()));
   };
+  const clear = () => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    media.style.width = "";
+    delete media.dataset.controlsRelayout;
+  };
   const nudge = () => {
+    clear();
     // A hidden page runs no frames; the visibility listener nudges later.
     if (document.hidden) return;
-    cancelAnimationFrame(frame);
-    media.style.width = "";
+    media.dataset.controlsRelayout = "pending";
     after(2, () => {
       media.style.width = `${media.getBoundingClientRect().width - 1}px`;
       after(2, () => {
         media.style.width = "";
+        delete media.dataset.controlsRelayout;
       });
     });
   };
@@ -634,8 +641,7 @@ function relayoutNativeControls(media: HTMLAudioElement | null) {
   return () => {
     media.removeEventListener("loadedmetadata", nudge);
     document.removeEventListener("visibilitychange", nudge);
-    cancelAnimationFrame(frame);
-    media.style.width = "";
+    clear();
   };
 }
 
