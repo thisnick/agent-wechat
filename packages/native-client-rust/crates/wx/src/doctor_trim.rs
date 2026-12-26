@@ -520,3 +520,6 @@ pub(super) fn render_store_trims(out: &mut String, trims: &[AccountTrimEntry]) {
 #[cfg(test)]
 #[path = "doctor_trim_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "doctor_unsafe_tests.rs"]
+mod unsafe_tests;
