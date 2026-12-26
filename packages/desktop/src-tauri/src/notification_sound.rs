@@ -248,7 +248,9 @@ pub async fn show(
             target: target.clone(),
             server_id,
         };
-        let category = if payload.quotable() {
+        let category = if target.is_reminder() {
+            crate::macos_notifications::AlertCategory::Reminder
+        } else if payload.quotable() {
             crate::macos_notifications::AlertCategory::MessageReply
         } else {
             crate::macos_notifications::AlertCategory::Message

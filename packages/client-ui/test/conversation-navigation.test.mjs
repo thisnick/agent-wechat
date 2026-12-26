@@ -32,7 +32,7 @@ registerHooks({
 
 const { ConversationNavigation, useConversationNavigation } = await import("../src/conversation-navigation.tsx");
 const { QuotedReply } = await import("../src/quoted-reply.tsx");
-const { RouteMessage } = await import("../src/route-message.tsx");
+const { RouteMessage, routeMessageTarget } = await import("../src/route-message.tsx");
 const { HubSession } = await import("../src/session.ts");
 
 function page(items, nextCursor = null, sourceGeneration = "1") {
@@ -205,6 +205,7 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
   let olderAborted = false;
   let failOlder = false;
   let holdOlder = false;
+  let routeSourceGen = 1;
   const olderThreadsQueried = [];
 
   const hub = new HubSession({
@@ -228,7 +229,7 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
       return msg(id, "500", "chat-a", "2026-12-25T08:00:00Z", { accountId: account });
     },
     messages: async (_account, thread, query = {}, signal) => {
-      if (!query.cursor) return page([msg(`m-top-${thread}`, "1", thread, "2026-12-25T10:00:00Z")], "c-older");
+      if (!query.cursor) return page([msg(`m-top-${thread}`, "1", thread, "2026-12-25T10:00:00Z")], "c-older", String(routeSourceGen));
       olderThreadsQueried.push(thread);
       if (failOlder) throw new Error("Offline");
       if (holdOlder) {
@@ -316,6 +317,174 @@ test("RouteMessage aborts on unmount, never reveals on wrong chat after switch, 
       await new Promise((r) => setImmediate(r));
     });
     assert.equal(missingCalls, 1);
+
+    // 5) Clicking a desktop notification when already open on the same message route bumps attempt and re-reveals.
+    messageCheckResult = "ok";
+    const renderRouteWithAttempt = (message, attempt) =>
+      createElement(
+        ConversationNavigation,
+        { key: "alex:chat-a", session: hub, closeSearch: () => {} },
+        createElement(TargetProbe, { onTarget: (val) => (latestTarget = val) }),
+        createElement(RouteMessage, {
+          session: hub,
+          account: "alex",
+          thread: "chat-a",
+          message,
+          attempt,
+          missing: () => {
+            missingCalls += 1;
+          },
+        }),
+      );
+    await act(async () => {
+      root.render(renderRouteWithAttempt("m-top-chat-a", 1));
+      await new Promise((r) => setImmediate(r));
+    });
+    const firstTarget = latestTarget;
+    assert.equal(firstTarget?.id, "m-top-chat-a");
+    await act(async () => {
+      root.render(renderRouteWithAttempt("m-top-chat-a", 2));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(latestTarget?.id, "m-top-chat-a");
+    assert.notEqual(latestTarget, firstTarget, "incrementing attempt must emit a fresh navigation target to re-scroll");
+
+    // 6) Deleted local message (404 from messageAvailable) calls missing() immediately.
+    messageCheckResult = "404";
+    await act(async () => {
+      root.render(renderRouteWithAttempt("m-deleted", 3));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(missingCalls, 2);
+
+    // 7) routeMessageTarget guards cross-account switches and unmounts RouteMessage when Settings or New Chat opens.
+    const msgRoute = { name: "message", server: "srv", account: "alex", thread: "chat-a", message: "m-slow" };
+    assert.equal(routeMessageTarget(msgRoute, { account: "ben", selected: "chat-a" }), null);
+    assert.equal(routeMessageTarget({ name: "settings", server: "srv", account: "alex" }, { account: "alex", selected: "chat-a" }), null);
+    assert.equal(routeMessageTarget({ name: "new-chat", server: "srv", account: "alex" }, { account: "alex", selected: "chat-a" }), null);
+    assert.deepEqual(routeMessageTarget(msgRoute, { account: "alex", selected: "chat-a" }), {
+      account: "alex",
+      thread: "chat-a",
+      message: "m-slow",
+      hash: "#/srv/alex/chats/chat-a/message/m-slow",
+    });
+
+    // Opening Settings while RouteMessage is paging aborts the reveal and never fires missing().
+    routeSourceGen += 1;
+    await hub.select("chat-a", true);
+    assert.equal(hub.snapshot().nextMessages, "c-older");
+    const missingBeforeSettings = missingCalls;
+    messageCheckResult = "ok";
+    holdOlder = true;
+    olderAborted = false;
+    const renderByRoute = (route) => {
+      const target = routeMessageTarget(route, { account: "alex", selected: "chat-a" });
+      return createElement(
+        ConversationNavigation,
+        { key: "alex:chat-a", session: hub, closeSearch: () => {} },
+        createElement(TargetProbe, { onTarget: (val) => (latestTarget = val) }),
+        target
+          ? createElement(RouteMessage, {
+              session: hub,
+              account: target.account,
+              thread: target.thread,
+              message: target.message,
+              missing: () => {
+                missingCalls += 1;
+              },
+            })
+          : null,
+      );
+    };
+    await act(async () => {
+      root.render(renderByRoute(msgRoute));
+      await new Promise((r) => setImmediate(r));
+    });
+    await act(async () => {
+      root.render(renderByRoute({ name: "settings", server: "srv", account: "alex" }));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(olderAborted, true, "opening Settings must abort an in-flight RouteMessage reveal");
+    assert.equal(missingCalls, missingBeforeSettings);
+  } finally {
+    await act(async () => root.unmount());
+    container.parentNode?.removeChild(container);
+  }
+});
+
+test("RouteMessage reveal survives HubSession.reconcile on a stale (>5 min) chat after window focus", async (t) => {
+  const doc = ensureFakeDom();
+  if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+
+  let clock = 1_700_000_000_000;
+  let releaseOlder = null;
+  let missingCalls = 0;
+  let latestTarget = null;
+  const hub = new HubSession(
+    {
+      threads: async () =>
+        page([{ id: "chat-a", accountId: "alex", peerId: "chat-a", kind: "direct", displayName: "A", unreadCount: 0, readStateVersion: "1", history: {} }]),
+      thread: async (_a, id) => ({ id, accountId: "alex", peerId: id, kind: "direct", displayName: id, unreadCount: 0, readStateVersion: "1", history: {} }),
+      markRead: async () => ({}),
+      contacts: async () => page([]),
+      capabilities: async () => ({ mediaKinds: [] }),
+      accounts: async () => ({ items: [{ id: "alex", authenticated: true }] }),
+      message: async (account, id) => msg(id, "100", "chat-a", "2026-12-25T08:00:00Z", { accountId: account }),
+      messages: async (_account, thread, query = {}, signal) => {
+        if (!query.cursor) return page([msg("m-top", "200", thread, "2026-12-25T10:00:00Z")], "c-older");
+        return new Promise((resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          releaseOlder = () => resolve(page([msg("m-reminded", "100", thread, "2026-12-25T08:00:00Z")], null));
+        });
+      },
+      async *watch(_a, _c, signal, options) {
+        options?.onActivity?.();
+        await new Promise((done) => signal.addEventListener("abort", done, { once: true }));
+      },
+    },
+    undefined,
+    undefined,
+    () => clock,
+  );
+  t.after(() => hub.close());
+  await hub.activate("alex");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hub.snapshot().connected, true);
+
+  clock += 6 * 60 * 1000;
+  try {
+    await act(async () => {
+      root.render(
+        createElement(
+          ConversationNavigation,
+          { key: "alex:chat-a", session: hub, closeSearch: () => {} },
+          createElement(TargetProbe, { onTarget: (val) => (latestTarget = val) }),
+          createElement(RouteMessage, {
+            session: hub,
+            account: "alex",
+            thread: "chat-a",
+            message: "m-reminded",
+            attempt: 1,
+            missing: () => {
+              missingCalls += 1;
+            },
+          }),
+        ),
+      );
+      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.ok(releaseOlder, "expected RouteMessage reveal to be paging older history");
+    await hub.reconcile();
+    await act(async () => {
+      releaseOlder();
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(latestTarget?.id, "m-reminded");
+    assert.equal(missingCalls, 0);
   } finally {
     await act(async () => root.unmount());
     container.parentNode?.removeChild(container);
