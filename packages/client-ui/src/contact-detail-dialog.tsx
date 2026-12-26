@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import type { NativeOperation } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import type { ShareCardTarget } from "./contact-card-helpers.ts";
@@ -12,6 +13,7 @@ export function ContactDetailDialog({
   selection,
   close,
   changed,
+  onSendOperation,
   open,
   remove,
   review,
@@ -22,6 +24,7 @@ export function ContactDetailDialog({
   selection: RequestSelection;
   close: () => void;
   changed: () => void;
+  onSendOperation?: (operation: Pick<NativeOperation, "id" | "state">) => void;
   open?: (id: string) => void;
   remove?: (contact: { id: string; displayName: string }) => void;
   review: (selection: RequestSelection) => void;
@@ -46,6 +49,7 @@ export function ContactDetailDialog({
         selection={selection}
         close={close}
         changed={changed}
+        onSendOperation={onSendOperation}
         open={open}
         remove={remove}
         review={review}

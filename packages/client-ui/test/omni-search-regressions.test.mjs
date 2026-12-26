@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import { act, createElement, useCallback, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { NativeApiError } from "@agent-wechat/shared";
 import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
+import { ContactQueries } from "../src/contact-queries.ts";
 import { OfficialAccountActionError } from "../src/official-accounts/official-account-error.ts";
 import { OmniWechatCache, WECHAT_MIN_LOOKUP_INTERVAL_MS } from "../src/omni-search/omni-search-types.ts";
 
@@ -37,6 +39,7 @@ const { useOmniCommandSelection } = await import("../src/omni-search/use-omni-co
 const { useOmniPersonSync } = await import("../src/omni-search/omni-wechat-sync.ts");
 const { OmniSearchHost } = await import("../src/omni-search.tsx");
 const { useOfficialAccountFollow } = await import("../src/official-accounts/official-account-dialogs.tsx");
+const { useContactCardState } = await import("../src/contact-card-state.ts");
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -54,7 +57,7 @@ function PersonSyncHarness({
   contacts,
   personTargetVisible,
   suspended = false,
-  contactChangeVersion = 0,
+  contactSendEvent,
   localValues = [],
   onState,
 }) {
@@ -84,13 +87,15 @@ function PersonSyncHarness({
     }
   }, [selection.trackWechatLookup]);
   useOmniPersonSync({
+    connection,
+    account,
     requests,
     contacts,
     foundPerson,
     lookupKey,
     personTargetVisible,
     suspended,
-    contactChangeVersion,
+    contactSendEvent,
     pendingPersonRefreshQueryRef,
     cardOpenedForQueryRef,
     onRefreshStart,
@@ -105,6 +110,11 @@ function PersonSyncHarness({
       cardOpenedForQueryRef.current = lookupKey;
     },
   });
+  return null;
+}
+
+function ContactCardStateHarness({ connection, account, selection, changed, onSendOperation, onState }) {
+  onState(useContactCardState({ connection, account, selection, changed, onSendOperation, review: () => {} }));
   return null;
 }
 
@@ -840,39 +850,73 @@ test("useOmniCommandSelection clears stale holds and userSelectedKey across quer
   }
 });
 
-test("closing a stranger contact card without sending clears pending refresh so later unrelated friends/requests never query WeChat", async () => {
+test("closing a stranger card without sending clears pending refresh, while closing during a queued send keeps refresh armed until the outgoing request arrives", async () => {
   const doc = ensureFakeDom();
   let searchCalls = 0;
+  let changedCalls = 0;
+  const sendStates = [];
+  const savedStates = new Map();
+  const discovery = {
+    displayName: "avery.example",
+    recipientRef: "ref-1",
+    expiresAt: Math.floor(Date.now() / 1000) + 600,
+    source: "wechat",
+    request: null,
+    contactId: null,
+  };
+  const snapshot = { account: "acct1", accounts: [], threads: [], contacts: [], capabilities: {} };
+  const fakeClient = {
+    searchContacts: async () => {
+      searchCalls += 1;
+      return discovery;
+    },
+    searchOfficialAccounts: async () => {
+      throw new Error("unexpected OA lookup");
+    },
+    sendContactRequest: async () => ({
+      id: "op_send_1",
+      accountId: "acct1",
+      kind: "contact_mutation",
+      state: "queued",
+      result: { action: "send_request" },
+    }),
+  };
+  const contactQueries = new ContactQueries(fakeClient);
+  const eventListeners = new Set();
   const fakeConnection = {
-    session: {
-      client: {
-        searchContacts: async () => {
-          searchCalls += 1;
-          return {
-            displayName: "avery.example",
-            recipientRef: "ref-1",
-            expiresAt: Math.floor(Date.now() / 1000) + 600,
-            source: "wechat",
-            request: null,
-            contactId: null,
-          };
-        },
-        searchOfficialAccounts: async () => {
-          throw new Error("unexpected OA lookup");
-        },
+    cache: {
+      readState: (_account, key) => savedStates.get(key),
+      writeState: (_account, key, value) => {
+        if (value == null) savedStates.delete(key);
+        else savedStates.set(key, value);
       },
+      flush: async () => {},
+    },
+    session: {
+      subscribe: () => () => {},
+      snapshot: () => snapshot,
+      onEvent: (fn) => {
+        eventListeners.add(fn);
+        return () => eventListeners.delete(fn);
+      },
+      contactQueries,
+      client: fakeClient,
     },
   };
 
   const cache = new OmniWechatCache();
   const container = doc.createElement("div");
+  const cardContainer = doc.createElement("div");
   doc.body.appendChild(container);
+  doc.body.appendChild(cardContainer);
   const root = createRoot(container);
+  let cardRoot = createRoot(cardContainer);
   let state;
+  let cardState;
   const onState = (next) => {
     state = next;
   };
-  const renderSync = async ({ requests = [], contacts = [], suspended = false, contactChangeVersion = 0 } = {}) => {
+  const renderSync = async ({ requests = [], contacts = [], suspended = false, contactSendEvent } = {}) => {
     await act(async () => {
       root.render(
         createElement(PersonSyncHarness, {
@@ -884,7 +928,7 @@ test("closing a stranger contact card without sending clears pending refresh so 
           contacts,
           personTargetVisible: true,
           suspended,
-          contactChangeVersion,
+          contactSendEvent,
           onState,
         }),
       );
@@ -900,7 +944,7 @@ test("closing a stranger contact card without sending clears pending refresh so 
     assert.equal(searchCalls, 1);
     assert.equal(state.wechat.entries.person.status, "found");
 
-    // Open the stranger's contact card (suspended=true), then close it WITHOUT sending anything.
+    // 1. Open the stranger's contact card (suspended=true), then close it WITHOUT sending anything.
     state.markPendingDialog();
     await renderSync({ suspended: true });
     await renderSync({ suspended: false });
@@ -916,37 +960,106 @@ test("closing a stranger contact card without sending clears pending refresh so 
     });
     assert.equal(searchCalls, 1);
 
-    // By contrast, when a send DID report changed() before closing and requests.refresh() finishes after close,
-    // the person refreshes once and then clears the flag so subsequent unrelated friends never re-query.
+    // 2. Open the card, submit a send that returns HTTP 202 `queued`, and close the card BEFORE the 800 ms poll finishes:
+    // `useContactCardState` must report `onSendOperation("queued")` even though `changed()` did not run yet,
+    // and closing the card while `queued` must keep the refresh armed across unrelated incoming reloads until
+    // the new outgoing request arrives via `friend_request.updated`.
     state.markPendingDialog();
     await renderSync({ suspended: true, contacts: unrelatedContacts, requests: unrelatedRequests });
-    await renderSync({ suspended: true, contactChangeVersion: 1, contacts: unrelatedContacts, requests: unrelatedRequests });
-    await renderSync({ suspended: false, contactChangeVersion: 1, contacts: unrelatedContacts, requests: unrelatedRequests });
-    const sentRequests = [
+    await act(async () => {
+      cardRoot.render(
+        createElement(
+          QueryClientProvider,
+          { client: contactQueries.client },
+          createElement(ContactCardStateHarness, {
+            connection: fakeConnection,
+            account: "acct1",
+            selection: { discovery },
+            changed: () => {
+              changedCalls += 1;
+            },
+            onSendOperation: (op) => {
+              sendStates.push({ id: op.id, state: op.state });
+            },
+            onState: (next) => {
+              cardState = next;
+            },
+          }),
+        ),
+      );
+    });
+    await act(async () => {
+      await cardState.change("send");
+    });
+    assert.deepEqual(sendStates, [{ id: "op_send_1", state: "queued" }]);
+    assert.equal(changedCalls, 0);
+
+    // Unmount (close) the contact card while the operation is still `queued` (cancelling the 800 ms poll).
+    const acceptedEvent = { version: 1, account: "acct1", operationId: "op_send_1", outcome: "accepted" };
+    await renderSync({ suspended: true, contactSendEvent: acceptedEvent, contacts: unrelatedContacts, requests: unrelatedRequests });
+    await act(async () => {
+      cardRoot?.unmount();
+      cardRoot = null;
+    });
+    await renderSync({ suspended: false, contactSendEvent: acceptedEvent, contacts: unrelatedContacts, requests: unrelatedRequests });
+
+    // An unrelated incoming friend request arriving while the queued send is still in flight must NOT drop the flag or query WeChat.
+    const withUnrelatedIncoming = [
       ...unrelatedRequests,
+      makeRequest({ id: "fr_bob", peerId: "wxid_bob", displayName: "Bob", direction: "incoming", actionable: true }),
+    ];
+    await renderSync({ suspended: false, contactSendEvent: acceptedEvent, contacts: unrelatedContacts, requests: withUnrelatedIncoming });
+    assert.equal(searchCalls, 1);
+
+    // Once the queued send completes and `friend_request.updated` adds the outgoing request, the row refreshes once.
+    const sentRequests = [
+      ...withUnrelatedIncoming,
       makeRequest({ id: "fr_avery_sent", peerId: "v3_avery@stranger", displayName: "v3_avery@stranger", direction: "outgoing" }),
     ];
-    await renderSync({ suspended: false, contactChangeVersion: 1, contacts: unrelatedContacts, requests: sentRequests });
+    await renderSync({ suspended: false, contactSendEvent: acceptedEvent, contacts: unrelatedContacts, requests: sentRequests });
     await settle();
     assert.equal(searchCalls, 2);
 
-    // And if a send failed (changed() fired, then requests.refresh() returned unchanged items after close),
-    // the pending flag clears once that reload settles so later unrelated friends do not query WeChat.
+    // 3. A terminal `failed` send (after an accepted send) clears the pending flag immediately so later unrelated friends do not query WeChat.
     state.markPendingDialog();
-    await renderSync({ suspended: true, contactChangeVersion: 1, contacts: unrelatedContacts, requests: sentRequests });
-    await renderSync({ suspended: true, contactChangeVersion: 2, contacts: unrelatedContacts, requests: sentRequests });
-    await renderSync({ suspended: false, contactChangeVersion: 2, contacts: unrelatedContacts, requests: sentRequests });
-    await renderSync({ suspended: false, contactChangeVersion: 2, contacts: unrelatedContacts, requests: [...sentRequests] });
+    const secondAcceptedEvent = { version: 2, account: "acct1", operationId: "op_send_2", outcome: "accepted" };
+    await renderSync({ suspended: true, contactSendEvent: secondAcceptedEvent, contacts: unrelatedContacts, requests: sentRequests });
+    const rejectedEvent = { version: 3, account: "acct1", operationId: "op_send_2", outcome: "rejected" };
+    await renderSync({ suspended: true, contactSendEvent: rejectedEvent, contacts: unrelatedContacts, requests: sentRequests });
+    await renderSync({ suspended: false, contactSendEvent: rejectedEvent, contacts: unrelatedContacts, requests: sentRequests });
+    const withThirdFriend = [...unrelatedContacts, { id: "wxid_third", displayName: "Third Person", relation: "friend" }];
     await renderSync({
       suspended: false,
-      contactChangeVersion: 2,
-      contacts: [...unrelatedContacts, { id: "wxid_third", displayName: "Third Person", relation: "friend" }],
-      requests: [...sentRequests],
+      contactSendEvent: rejectedEvent,
+      contacts: withThirdFriend,
+      requests: sentRequests,
+    });
+    assert.equal(searchCalls, 2);
+
+    // 4. A queued send that later fails on the server after the card closed disarms via SSE `operation.updated`.
+    state.markPendingDialog();
+    const thirdAcceptedEvent = { version: 4, account: "acct1", operationId: "op_send_3", outcome: "accepted" };
+    await renderSync({ suspended: true, contactSendEvent: thirdAcceptedEvent, contacts: withThirdFriend, requests: sentRequests });
+    await renderSync({ suspended: false, contactSendEvent: thirdAcceptedEvent, contacts: withThirdFriend, requests: sentRequests });
+    await act(async () => {
+      for (const listener of eventListeners) {
+        listener({ kind: "operation.updated", data: { id: "op_send_3", kind: "contact_mutation", state: "failed" } }, "acct1");
+      }
+    });
+    await renderSync({
+      suspended: false,
+      contactSendEvent: thirdAcceptedEvent,
+      contacts: [...withThirdFriend, { id: "wxid_fourth", displayName: "Fourth Person", relation: "friend" }],
+      requests: sentRequests,
     });
     assert.equal(searchCalls, 2);
   } finally {
+    if (cardRoot) {
+      await act(async () => cardRoot.unmount());
+    }
     await act(async () => root.unmount());
     doc.body.removeChild(container);
+    doc.body.removeChild(cardContainer);
   }
 });
 
@@ -986,7 +1099,7 @@ test("automatic refreshFound keeps keyboard selection on wechat:person:found whe
   const onState = (next) => {
     state = next;
   };
-  const renderSync = async ({ requests = [], suspended = false, contactChangeVersion = 0 } = {}) => {
+  const renderSync = async ({ requests = [], suspended = false, contactSendEvent } = {}) => {
     await act(async () => {
       root.render(
         createElement(PersonSyncHarness, {
@@ -998,7 +1111,7 @@ test("automatic refreshFound keeps keyboard selection on wechat:person:found whe
           contacts: [],
           personTargetVisible: true,
           suspended,
-          contactChangeVersion,
+          contactSendEvent,
           localValues: ["contacts:sim_alex"],
           onState,
         }),
@@ -1034,7 +1147,8 @@ test("automatic refreshFound keeps keyboard selection on wechat:person:found whe
       request: sentReq,
       contactId: null,
     };
-    await renderSync({ suspended: true, contactChangeVersion: 1, requests: [sentReq] });
+    const acceptedEvent = { version: 1, outcome: "accepted" };
+    await renderSync({ suspended: true, contactSendEvent: acceptedEvent, requests: [sentReq] });
     assert.equal(searchCalls, 2);
     assert.equal(state.wechat.entries.person.status, "loading");
     // While automatic refreshFound is loading, selection MUST hold off `contacts:sim_alex`.
@@ -1049,7 +1163,7 @@ test("automatic refreshFound keeps keyboard selection on wechat:person:found whe
       resolveSearch();
     });
     await settle();
-    await renderSync({ suspended: false, contactChangeVersion: 1, requests: [sentReq] });
+    await renderSync({ suspended: false, contactSendEvent: acceptedEvent, requests: [sentReq] });
     assert.equal(state.wechat.entries.person.status, "found");
     assert.equal(state.selection.value, "wechat:person:found");
   } finally {

@@ -7,7 +7,14 @@ import { router } from "./router.ts";
 import { OmniOfficialAccountPreviewDialog } from "./omni-search/omni-oa-preview-dialog.tsx";
 import { OmniSearchDialog } from "./omni-search/omni-search-dialog.tsx";
 import { OmniWechatCache, type OmniArticleSelection } from "./omni-search/omni-search-types.ts";
-import { contactsMembershipSignature, officialAccountsMembershipSignature, requestsListSignature } from "./omni-search/omni-wechat-sync.ts";
+import {
+  contactsMembershipSignature,
+  nextOmniContactSendEvent,
+  officialAccountsMembershipSignature,
+  requestsListSignature,
+  type OmniContactSendEvent,
+} from "./omni-search/omni-wechat-sync.ts";
+export { nextOmniContactSendEvent, type OmniContactSendEvent };
 
 /**
  * Account-scoped host mounting OmniSearch alongside its in-place Saved Article
@@ -27,7 +34,7 @@ export function OmniSearchHost({
   contacts = [],
   officialAccounts = [],
   officialAccountsVersion = 0,
-  contactChangeVersion = 0,
+  contactSendEvent,
   suspended,
   wechatCache,
   onFollowOfficialAccount,
@@ -43,7 +50,7 @@ export function OmniSearchHost({
   contacts?: NativeContact[];
   officialAccounts?: OfficialAccount[];
   officialAccountsVersion?: number;
-  contactChangeVersion?: number;
+  contactSendEvent?: OmniContactSendEvent;
   suspended: boolean;
   /** Optional injected cache instance for tests; defaults to a host-owned session cache. */
   wechatCache?: OmniWechatCache;
@@ -130,7 +137,7 @@ export function OmniSearchHost({
           requests={requests}
           contacts={contacts}
           suspended={suspended}
-          contactChangeVersion={contactChangeVersion}
+          contactSendEvent={contactSendEvent}
           wechatCache={cache}
           close={close}
           open={open}

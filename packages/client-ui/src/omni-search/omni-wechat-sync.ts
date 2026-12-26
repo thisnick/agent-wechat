@@ -1,5 +1,13 @@
 import { type MutableRefObject, useEffect, useRef } from "react";
-import type { NativeContact, NativeContactRequest, NativeContactSearch, OfficialAccount } from "@agent-wechat/shared";
+import {
+  isEventKind,
+  type NativeContact,
+  type NativeContactRequest,
+  type NativeContactSearch,
+  type NativeOperation,
+  type OfficialAccount,
+} from "@agent-wechat/shared";
+import type { Connection } from "../connection.ts";
 import type { WechatLookupTarget } from "./omni-search-types.ts";
 
 /** Stable structural fingerprint of one friend request's visible/actionable state. */
@@ -135,36 +143,65 @@ export function hasFoundPersonStateChanged({
   return false;
 }
 
+/** Monotonic signal emitted when `ContactDetailDialog` receives a friend-request send operation. */
+export type OmniContactSendEvent = {
+  version: number;
+  account?: string;
+  operationId?: string;
+  outcome: "accepted" | "rejected";
+};
+
+/** Build the next monotonic `OmniContactSendEvent` from a contact-card send operation. */
+export function nextOmniContactSendEvent(
+  current: OmniContactSendEvent | undefined,
+  account: string,
+  operation: Pick<NativeOperation, "id" | "state">,
+): OmniContactSendEvent {
+  return {
+    version: (current?.version ?? 0) + 1,
+    account,
+    operationId: operation.id,
+    outcome: operation.state === "failed" || operation.state === "cancelled" ? "rejected" : "accepted",
+  };
+}
+
 /**
  * Reconciles a displayed On WeChat person lookup against live `requests` and
  * `contacts` updates without aborting in-flight lookups or wiping results on
  * no-op reloads or unrelated friend requests.
  *
  * Clears the pending stranger-card flag as soon as the contact card closes
- * without reporting a submitted change so no later unrelated friend or request
- * can trigger an unasked-for WeChat lookup.
+ * without an accepted send operation so no later unrelated friend or request
+ * can trigger an unasked-for WeChat lookup. When a send operation is accepted
+ * (even while still `queued`), keeps the flag armed across card close until
+ * the next outgoing request change arrives — or disarms immediately if the
+ * queued operation later fails or cancels via `operation.updated`.
  */
 export function useOmniPersonSync({
+  connection,
+  account,
   requests,
   contacts,
   foundPerson,
   lookupKey,
   personTargetVisible,
   suspended = false,
-  contactChangeVersion = 0,
+  contactSendEvent,
   pendingPersonRefreshQueryRef,
   cardOpenedForQueryRef,
   onRefreshStart,
   refreshFound,
   invalidateTarget,
 }: {
+  connection?: Connection;
+  account?: string;
   requests: readonly NativeContactRequest[];
   contacts: readonly NativeContact[];
   foundPerson: NativeContactSearch | null;
   lookupKey: string;
   personTargetVisible: boolean;
   suspended?: boolean;
-  contactChangeVersion?: number;
+  contactSendEvent?: OmniContactSendEvent;
   pendingPersonRefreshQueryRef: MutableRefObject<string | null>;
   cardOpenedForQueryRef?: MutableRefObject<string | null>;
   onRefreshStart?: () => void;
@@ -174,47 +211,78 @@ export function useOmniPersonSync({
   const prevRequestsRef = useRef(requests);
   const prevContactsRef = useRef(contacts);
   const wasSuspendedRef = useRef(suspended);
-  const prevContactChangeVersionRef = useRef(contactChangeVersion);
-  const changeObservedRef = useRef(false);
-  const reloadSeenAfterChangeRef = useRef(false);
+  const prevSendVersionRef = useRef(contactSendEvent?.version ?? 0);
+  const sendAcceptedRef = useRef(false);
+  const acceptedOperationIdRef = useRef<string | null>(null);
+  const terminalFailedOpIdsRef = useRef<Set<string>>(new Set());
+
+  // Disarm a queued send that fails or cancels on the server after (or right before) the card receives HTTP 202.
+  useEffect(() => {
+    if (!connection || !account) return;
+    terminalFailedOpIdsRef.current.clear();
+    return connection.session.onEvent?.((event, eventAccount) => {
+      if (eventAccount !== account || !isEventKind(event, "operation.updated")) return;
+      if (event.data.state !== "failed" && event.data.state !== "cancelled") return;
+      const failedIds = terminalFailedOpIdsRef.current;
+      failedIds.add(event.data.id);
+      if (failedIds.size > 32) {
+        const oldest = failedIds.values().next().value;
+        if (oldest !== undefined) failedIds.delete(oldest);
+      }
+      if (!acceptedOperationIdRef.current || event.data.id !== acceptedOperationIdRef.current) return;
+      pendingPersonRefreshQueryRef.current = null;
+      if (cardOpenedForQueryRef) cardOpenedForQueryRef.current = null;
+      sendAcceptedRef.current = false;
+      acceptedOperationIdRef.current = null;
+    });
+  }, [connection, account, pendingPersonRefreshQueryRef, cardOpenedForQueryRef]);
 
   useEffect(() => {
     const prevRequests = prevRequestsRef.current;
     const prevContacts = prevContactsRef.current;
     const wasSuspended = wasSuspendedRef.current;
-    const prevChangeVersion = prevContactChangeVersionRef.current;
+    const prevSendVersion = prevSendVersionRef.current;
+    const sendVersion = contactSendEvent?.version ?? 0;
     prevRequestsRef.current = requests;
     prevContactsRef.current = contacts;
     wasSuspendedRef.current = suspended;
-    prevContactChangeVersionRef.current = contactChangeVersion;
+    prevSendVersionRef.current = sendVersion;
 
     if (cardOpenedForQueryRef && cardOpenedForQueryRef.current !== lookupKey) {
       cardOpenedForQueryRef.current = null;
     }
     if (pendingPersonRefreshQueryRef.current !== lookupKey) {
-      changeObservedRef.current = false;
-      reloadSeenAfterChangeRef.current = false;
+      pendingPersonRefreshQueryRef.current = null;
+      sendAcceptedRef.current = false;
+      acceptedOperationIdRef.current = null;
     }
 
-    const changeReported = contactChangeVersion !== prevChangeVersion;
-    if (changeReported) {
-      if (pendingPersonRefreshQueryRef.current === lookupKey) {
-        changeObservedRef.current = true;
-        reloadSeenAfterChangeRef.current = false;
-      } else if (cardOpenedForQueryRef?.current === lookupKey) {
-        // An in-flight send submitted just before the card closed finished and called changed().
-        pendingPersonRefreshQueryRef.current = lookupKey;
-        changeObservedRef.current = true;
-        reloadSeenAfterChangeRef.current = false;
+    const sendMatchesAccount = !contactSendEvent?.account || !account || contactSendEvent.account === account;
+    if (sendVersion !== prevSendVersion && contactSendEvent && sendMatchesAccount) {
+      const alreadyFailed = Boolean(contactSendEvent.operationId && terminalFailedOpIdsRef.current.has(contactSendEvent.operationId));
+      if (contactSendEvent.outcome === "accepted" && !alreadyFailed) {
+        if (pendingPersonRefreshQueryRef.current === lookupKey || cardOpenedForQueryRef?.current === lookupKey) {
+          pendingPersonRefreshQueryRef.current = lookupKey;
+          sendAcceptedRef.current = true;
+          acceptedOperationIdRef.current = contactSendEvent.operationId ?? null;
+        }
+      } else {
+        if (pendingPersonRefreshQueryRef.current === lookupKey) {
+          pendingPersonRefreshQueryRef.current = null;
+        }
+        if (cardOpenedForQueryRef?.current === lookupKey) {
+          cardOpenedForQueryRef.current = null;
+        }
+        sendAcceptedRef.current = false;
+        acceptedOperationIdRef.current = null;
       }
     }
 
-    // Closing the contact card without a pending post-send reload clears the flag immediately
+    // Closing the contact card without an accepted send clears the pending flag immediately
     // so later unrelated friend or request updates never trigger an unasked-for lookup.
-    if (wasSuspended && !suspended && pendingPersonRefreshQueryRef.current === lookupKey && (!changeObservedRef.current || reloadSeenAfterChangeRef.current)) {
+    if (wasSuspended && !suspended && pendingPersonRefreshQueryRef.current === lookupKey && !sendAcceptedRef.current) {
       pendingPersonRefreshQueryRef.current = null;
-      changeObservedRef.current = false;
-      reloadSeenAfterChangeRef.current = false;
+      acceptedOperationIdRef.current = null;
     }
 
     const awaitingDialogOutcome = pendingPersonRefreshQueryRef.current === lookupKey;
@@ -230,22 +298,13 @@ export function useOmniPersonSync({
         awaitingDialogOutcome,
       })
     ) {
-      if (!changeReported && awaitingDialogOutcome && changeObservedRef.current && requests !== prevRequests) {
-        reloadSeenAfterChangeRef.current = true;
-        if (!suspended) {
-          pendingPersonRefreshQueryRef.current = null;
-          if (cardOpenedForQueryRef) cardOpenedForQueryRef.current = null;
-          changeObservedRef.current = false;
-          reloadSeenAfterChangeRef.current = false;
-        }
-      }
       return;
     }
 
     pendingPersonRefreshQueryRef.current = null;
     if (cardOpenedForQueryRef) cardOpenedForQueryRef.current = null;
-    changeObservedRef.current = false;
-    reloadSeenAfterChangeRef.current = false;
+    sendAcceptedRef.current = false;
+    acceptedOperationIdRef.current = null;
     if (personTargetVisible) {
       onRefreshStart?.();
       refreshFound("person");
@@ -253,13 +312,14 @@ export function useOmniPersonSync({
       invalidateTarget("person");
     }
   }, [
+    account,
     requests,
     contacts,
     foundPerson,
     lookupKey,
     personTargetVisible,
     suspended,
-    contactChangeVersion,
+    contactSendEvent,
     pendingPersonRefreshQueryRef,
     cardOpenedForQueryRef,
     onRefreshStart,

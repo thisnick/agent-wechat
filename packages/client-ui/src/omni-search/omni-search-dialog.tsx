@@ -28,7 +28,7 @@ import {
   type WechatLookupTarget,
 } from "./omni-search-types.ts";
 import { OmniWechatSection } from "./omni-wechat-section.tsx";
-import { useOmniPersonSync } from "./omni-wechat-sync.ts";
+import { useOmniPersonSync, type OmniContactSendEvent } from "./omni-wechat-sync.ts";
 import { useOmniCommandSelection } from "./use-omni-command-selection.ts";
 import { useOmniLocalSearch } from "./use-omni-local-search.ts";
 import { useOmniWechatLookup } from "./use-omni-wechat-lookup.ts";
@@ -77,7 +77,7 @@ export function OmniSearchDialog({
   requests,
   contacts = [],
   suspended,
-  contactChangeVersion = 0,
+  contactSendEvent,
   wechatCache,
   close,
   open,
@@ -92,7 +92,7 @@ export function OmniSearchDialog({
   requests: NativeContactRequest[];
   contacts?: NativeContact[];
   suspended: boolean;
-  contactChangeVersion?: number;
+  contactSendEvent?: OmniContactSendEvent;
   wechatCache: OmniWechatCache;
   close: () => void;
   open: (thread: string, message?: string) => void;
@@ -331,13 +331,15 @@ export function OmniSearchDialog({
   }, [selection.trackWechatLookup]);
 
   useOmniPersonSync({
+    connection,
+    account,
     requests,
     contacts,
     foundPerson,
     lookupKey,
     personTargetVisible,
     suspended,
-    contactChangeVersion,
+    contactSendEvent,
     pendingPersonRefreshQueryRef,
     cardOpenedForQueryRef,
     onRefreshStart: trackPersonRefreshSelection,
