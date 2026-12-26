@@ -74,6 +74,26 @@ async function messageTranslationWorld(sim) {
   };
 }
 
+// Keep the translated message and voice note both in view at the bottom of the group
+// chat, with the right-aligned language menu clear of the incoming voice prompt.
+async function messageTranslationMenuWorld(sim) {
+  const world = await standardWorld(sim);
+  await sim.advance(30);
+  await sim.inbound(world.group, "I booked the place near the station", { self: true });
+  await sim.advance(30);
+  await sim.media(world.group, "voice", { sender: world.mei });
+  const all = await sim.settled(world.group, 6);
+  const translated = all.find((m) => m.body === "I booked the place near the station");
+  const voice = all.find((m) => m.type === WECHAT_MESSAGE_TYPE.VOICE);
+  if (!translated || !voice) throw new Error("Expected translation menu seed messages");
+  await sim.client.translateMessage(ACCOUNT.id, translated.id, "zh_CN");
+  return {
+    ...world,
+    translatedMsg: translated.id,
+    voiceMsg: voice.id,
+  };
+}
+
 export const messageReadingScenes = [
   {
     name: "voice-transcript",
@@ -149,10 +169,10 @@ export const messageReadingScenes = [
     description:
       "Inline translation language picker menu open on a translated message alongside an untranscribed voice note showing the Transcribe & translate prompt.",
     viewports: ["desktop"],
-    setup: messageTranslationWorld,
+    setup: messageTranslationMenuWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.group }),
     ready: async ({ page, expect, world }) => {
-      await expect(page.locator(`article[data-message-id="${world.zhMsg}"]`).getByText("The updated contact card")).toBeVisible();
+      await expect(page.locator(`article[data-message-id="${world.translatedMsg}"]`).getByText("我订好了车站旁边那家店")).toBeVisible();
       await expect(page.locator(`article[data-message-id="${world.voiceMsg}"]`)).toBeVisible();
     },
     actions: async ({ page, expect, world }) => {
@@ -160,9 +180,40 @@ export const messageReadingScenes = [
       await voiceArticle.hover();
       await voiceArticle.getByRole("button", { name: "Translate" }).click();
       await expect(voiceArticle.getByRole("button", { name: "Transcribe & translate" })).toBeVisible();
-      const zhArticle = page.locator(`article[data-message-id="${world.zhMsg}"]`);
-      await zhArticle.getByRole("button", { name: /Translation language:/ }).click();
+      // Wait for MessageScroller to follow the expanded voice note to the bottom before
+      // clicking the picker trigger so it is already stationary inside `.messages` and
+      // clicking causes no scroll.
+      await expect(page.locator(".jump-to-latest")).toHaveAttribute("data-active", "false");
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const el = document.querySelector(".messages");
+            if (!el) return Number.POSITIVE_INFINITY;
+            return el.scrollHeight - el.scrollTop - el.clientHeight;
+          }),
+        )
+        .toBeLessThanOrEqual(2);
+      const translatedArticle = page.locator(`article[data-message-id="${world.translatedMsg}"]`);
+      const langButton = translatedArticle.getByRole("button", { name: /Translation language:/ });
+      await expect(langButton).toBeInViewport();
+      await langButton.click();
       await expect(page.getByRole("menu", { name: "Translation languages" })).toBeVisible();
+      await expect(voiceArticle.getByRole("button", { name: "Transcribe & translate" })).toBeInViewport();
+      await expect(page.locator(".jump-to-latest")).toHaveAttribute("data-active", "false");
+      await expect
+        .poll(() =>
+          page.evaluate((msgId) => {
+            const btn = document.querySelector(`article[data-message-id="${msgId}"] .translation-lang-btn`);
+            const menu = document.querySelector('[role="menu"]');
+            const scroller = document.querySelector(".messages");
+            if (!btn || !menu || !scroller) return false;
+            const br = btn.getBoundingClientRect();
+            const mr = menu.getBoundingClientRect();
+            const sr = scroller.getBoundingClientRect();
+            return br.top >= sr.top && br.bottom <= sr.bottom && Math.abs(mr.top - (br.bottom + 5)) <= 2;
+          }, world.translatedMsg),
+        )
+        .toBe(true);
     },
   },
 ];
