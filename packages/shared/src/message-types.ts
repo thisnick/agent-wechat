@@ -253,4 +253,6 @@ export const NATIVE_MESSAGE_CHANGE = {
   VOICE_NOTE_FINISHED: "voice_note_finished",
   /** A forwarded chat history's full content was fetched and saved. */
   CHAT_HISTORY_EXPANDED: "chat_history_expanded",
+  /** WeChat's safety check of the message was saved or updated. */
+  SECURITY_CHECKED: "security_checked",
 } as const satisfies Record<string, MessageChange>;

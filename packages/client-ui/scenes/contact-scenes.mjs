@@ -94,6 +94,7 @@ export const contactScenes = [
         if (name === "add-contact") {
           await search.getByRole("button", { name: "Other people", exact: true }).click();
           await search.getByRole("combobox").fill("avery.example");
+          await search.locator("[cmdk-item]").filter({ hasText: "Find person “avery.example”" }).click();
           await search.locator("[cmdk-item]").filter({ hasText: "Add contact" }).click();
           const add = page.getByRole("dialog", { name: "Contact details" });
           await expect(add).toBeVisible();
@@ -124,11 +125,15 @@ export const contactScenes = [
     },
     actions: async ({ page, expect }) => {
       await page.locator(".search-trigger").focus();
-      await page.getByRole("dialog", { name: "Search everything" }).getByRole("button", { name: "Other people", exact: true }).click();
-      await page.getByRole("combobox").fill("mei.example");
-      const match = page.locator("[cmdk-item]").filter({ hasText: "mei.example" });
+      const search = page.getByRole("dialog", { name: "Search everything" });
+      await search.getByRole("button", { name: "Other people", exact: true }).click();
+      await search.getByRole("combobox").fill("mei.example");
+      await search.locator("[cmdk-item]").filter({ hasText: "Find person “mei.example”" }).click();
+      const onWechat = search.getByRole("group", { name: "On WeChat", exact: true });
+      const match = onWechat.locator("[cmdk-item]").filter({ hasText: "mei.example" });
+      await expect(match).toContainText("Person");
       await expect(match).toContainText(known ? "Message" : "View");
-      await expect(page.locator("[cmdk-item]").filter({ hasText: "Add contact" })).toHaveCount(0);
+      await expect(search.locator("[cmdk-item]").filter({ hasText: "Add contact" })).toHaveCount(0);
       if (!known) {
         await match.click();
         const dialog = page.getByRole("dialog", { name: "Contact details" });
@@ -225,9 +230,11 @@ export const contactScenes = [
     },
     actions: async ({ page, expect }) => {
       await page.locator(".search-trigger").focus();
-      await page.getByRole("dialog", { name: "Search everything" }).getByRole("button", { name: "Other people", exact: true }).click();
-      await page.getByRole("combobox").fill("avery.example");
-      await page.locator("[cmdk-item]").filter({ hasText: "Add contact" }).click();
+      const search = page.getByRole("dialog", { name: "Search everything" });
+      await search.getByRole("button", { name: "Other people", exact: true }).click();
+      await search.getByRole("combobox").fill("avery.example");
+      await search.locator("[cmdk-item]").filter({ hasText: "Find person “avery.example”" }).click();
+      await search.locator("[cmdk-item]").filter({ hasText: "Add contact" }).click();
       const dialog = page.getByRole("dialog", { name: "Contact details" });
       await dialog.getByRole("textbox", { name: "Friend request message" }).fill("Hello, we met at the book club.");
       await dialog.getByRole("switch", { name: "Hide My Posts", exact: true }).check();
@@ -239,9 +246,9 @@ export const contactScenes = [
       await expect(dialog.getByText("Request sent", { exact: true })).toBeVisible();
       await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
       await expect(page.getByRole("combobox")).toHaveValue("avery.example");
-      const sentResult = page.locator("[cmdk-item]").filter({ hasText: "Request sent" });
+      const sentResult = search.locator("[cmdk-item]").filter({ hasText: "Request sent" });
       await expect(sentResult).toContainText("View");
-      await expect(page.locator("[cmdk-item]").filter({ hasText: "Add contact" })).toHaveCount(0);
+      await expect(search.locator("[cmdk-item]").filter({ hasText: "Add contact" })).toHaveCount(0);
       await sentResult.click();
       await expect(page.getByRole("dialog", { name: "Contact details" })).toBeVisible();
     },
@@ -345,32 +352,33 @@ export const contactScenes = [
         await expect(others.locator("[cmdk-item]")).toHaveCount(2);
         await expect(messages.locator("time")).toHaveAttribute("datetime", "2023-11-14T20:03:00.000Z");
         await expect(messages.locator("time")).toHaveText(/Nov 14, 2023.*8:03 PM/);
-        // The WeChat lookup answers 600 ms after typing and adds a section at the end. A click
-        // scrolls its target into view only when it isn't visible, so clicking before that
-        // section arrives left the list at another position.
-        await expect(section("Add someone on WeChat").locator("[cmdk-item]")).toHaveCount(1);
-        await expect(search.locator("[cmdk-list]")).not.toHaveAttribute("aria-busy", "true");
-        // The list highlights whichever result appeared first; Home selects the first row.
-        await search.getByRole("combobox").press("Home");
-        await expect(friends.locator("[cmdk-item]").first()).toHaveAttribute("aria-selected", "true");
+        // On WeChat offers explicit tagged choices without firing automatically.
+        const onWechat = section("On WeChat");
+        await expect(onWechat.locator("[cmdk-item]")).toHaveCount(2);
+        await expect(onWechat).toContainText("Person");
+        await expect(onWechat).toContainText("Official account");
+        // In All scope, See all opens that single type's full paginated list.
+        await search.getByRole("button", { name: "See all Friends", exact: true }).click();
+        await expect(search.getByRole("button", { name: "Friends", exact: true })).toHaveAttribute("aria-pressed", "true");
         const otherReads = reads.filter((read) => read.resource !== "contacts").length;
         await friends.getByRole("button", { name: "Load more Friends", exact: true }).click();
         await expect(friends.locator("[cmdk-item]")).toHaveCount(2);
         await expect(friends.getByRole("button", { name: "Load more Friends", exact: true })).toHaveCount(0);
         expect(reads.filter((read) => read.resource !== "contacts").length).toBe(otherReads);
+        await search.getByRole("button", { name: "Other people", exact: true }).click();
         await others.getByRole("button", { name: "Load more Other people", exact: true }).click();
         await expect(others.locator("[cmdk-item]")).toHaveCount(3);
+        await search.getByRole("button", { name: "Groups", exact: true }).click();
         await groups.getByRole("button", { name: "Load more Groups", exact: true }).click();
         await expect(groups.getByRole("alert")).toBeVisible();
         await expect(groups.locator("[cmdk-item]")).toHaveCount(1);
-        await expect(friends.locator("[cmdk-item]")).toHaveCount(2);
         await groups.getByRole("button", { name: "Load more Groups", exact: true }).click();
         await expect(groups.locator("[cmdk-item]")).toHaveCount(2);
         await expect(groups.getByRole("alert")).toHaveCount(0);
+        await search.getByRole("button", { name: "Messages", exact: true }).click();
         await messages.getByRole("button", { name: "Load more Messages", exact: true }).click();
         await expect.poll(() => messagePages).toBe(1);
         await expect(messages.getByRole("button", { name: "Load more Messages", exact: true })).toBeDisabled();
-        await expect(friends.locator("[cmdk-item]")).toHaveCount(2);
         releaseMessages();
         await expect(messages.locator("[cmdk-item]")).toHaveCount(3);
         await expect(messages.locator("[cmdk-item]").filter({ hasText: "Second message match" }).locator("time")).toHaveAttribute(
@@ -462,16 +470,18 @@ export const contactScenes = [
       await expect(otherPeople).toBeVisible();
       await search.getByRole("button", { name: "Friends", exact: true }).click();
       await expect(otherPeople).toHaveCount(0);
-      await expect(search.getByRole("group", { name: "Add someone on WeChat", exact: true })).toHaveCount(0);
+      await expect(search.getByRole("group", { name: "On WeChat", exact: true })).toHaveCount(0);
       await search.getByRole("button", { name: "Other people", exact: true }).click();
       await expect(otherPeople).toBeVisible();
       await expect(search.getByRole("group", { name: "Friends", exact: true })).toHaveCount(0);
       if (name === "contact-search-other-people") return;
       await search.getByRole("combobox").fill("avery.example");
-      const discovery = search.getByRole("group", { name: "Add someone on WeChat", exact: true });
+      const discovery = search.getByRole("group", { name: "On WeChat", exact: true });
+      await expect(discovery.locator("[cmdk-item]")).toContainText("Find person “avery.example”");
+      await expect(discovery.locator("[cmdk-item]")).toContainText("Person");
+      await discovery.locator("[cmdk-item]").click();
       await expect(discovery.locator("[cmdk-item]")).toContainText("avery.example");
       await expect(discovery.locator("[cmdk-item]")).toContainText("Add contact");
-      await expect(search).not.toContainText("On WeChat");
       await expect(search).not.toContainText("Saved contact");
       await discovery.locator("[cmdk-item]").click();
       const card = page.getByRole("dialog", { name: "Contact details" });

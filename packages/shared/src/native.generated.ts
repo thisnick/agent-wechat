@@ -2785,6 +2785,11 @@ transcript?: MessageTranscript,
  */
 translation?: MessageTranslation,
 /**
+ * The result of WeChat's safety check of the message, such as a shared link that WeChat wants
+ * shown folded. It can arrive after the message. Omitted when WeChat sent none.
+ */
+security?: MessageSecurityCheck,
+/**
  * Recall details. Present only when the message was recalled, in which case `body` is
  * `[Message recalled]`.
  */
@@ -5085,6 +5090,26 @@ export type MessageTranslationRemoval = {
  * ID of the message.
  */
 messageId: string, };
+export type MessageSecurityCheck = {
+/**
+ * WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded.
+ * Omitted when WeChat sent none.
+ */
+foldReduce?: number,
+/**
+ * WeChat's `block-range` value. Omitted when WeChat sent none.
+ */
+blockRange?: number,
+/**
+ * WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen
+ * live; omitted when WeChat sent none.
+ */
+riskFileFlag?: number,
+/**
+ * Page with WeChat's warning about the message. Only empty values have been seen live;
+ * omitted when empty or absent.
+ */
+riskWarningUrl?: string, };
 export type TranscriptStatus = "done" | "failed";
 export type MessageTranscript = {
 /**
@@ -7307,7 +7332,7 @@ notifySwitchStatus?: number,
 items: Array<OfficialAccountNoticeTemplate>, };
 export type EventKind = "message.committed" | "message.updated" | "message.recalled" | "thread.updated" | "thread.read-state" | "group.updated" | "contact.updated" | "friend_request.updated" | "contacts.labels.updated" | "account.updated" | "account.connection" | "account.settings_updated" | "operation.updated" | "send.updated" | "job.updated" | "media.ready" | "favorites.sync" | "sticker-collections.changed" | "metadata.changed" | "moment_notice.committed" | "moment_notice.removed" | "moment_notice.read" | "moment_feed.updated" | "moment_feed.read" | "moment.published" | "account.push" | "projection.blocked" | "group.refresh_blocked";
 export type MessageDirection = "incoming" | "outgoing";
-export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded";
+export type MessageChange = "file_upload_completed" | "file_upload_removed" | "payment_status_changed" | "voice_note_finished" | "chat_history_expanded" | "security_checked";
 export type ContactChangeSource = "remote_sync" | "openim";
 export type ThreadReadEffect = {
 /**

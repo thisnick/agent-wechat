@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { BadgeCheck, Search, UserPlus } from "lucide-react";
 import type { FollowOfficialAccountRequest, OfficialAccountSearchResult } from "@agent-wechat/shared";
 import { emojiText } from "../emoji-text.ts";
@@ -10,47 +10,27 @@ import { Notice, NoticeDescription, NoticeTitle } from "../ui.tsx";
 import { shouldResetFollowAttemptKey } from "./official-account-error.ts";
 import { officialAccountKindLabel } from "./official-accounts-sidebar.tsx";
 
-/** Dialog to look up an Official Account by exact WeChat ID (or follow a direct gh_ ID). */
-export function FollowOfficialAccountDialog({
-  onSearch,
+/**
+ * Shared idempotent Official Account follow state used by both the Official
+ * Accounts follow dialog and OmniSearch's On WeChat preview dialog.
+ */
+export function useOfficialAccountFollow({
   onFollow,
   onOpenExisting,
   onClose,
 }: {
-  onSearch: (query: string) => Promise<OfficialAccountSearchResult>;
   onFollow: (input: FollowOfficialAccountRequest, idempotencyKey?: string) => Promise<string | null>;
   onOpenExisting: (id: string) => void;
   onClose: () => void;
 }) {
-  const inputRef = useRef<HTMLInputElement | null>(null);
   const followAttemptKeyRef = useRef<{ target: string; key: string } | null>(null);
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [match, setMatch] = useState<OfficialAccountSearchResult | null>(null);
   const [following, setFollowing] = useState(false);
   const [followError, setFollowError] = useState<string | null>(null);
 
-  const trimmed = query.trim();
-  const isDirectGhId = /^gh_[A-Za-z0-9_-]{3,}$/.test(trimmed);
-
-  async function handleSearch(event: FormEvent) {
-    event.preventDefault();
-    if (!trimmed || searching || following) return;
+  const resetFollowAttempt = () => {
     followAttemptKeyRef.current = null;
-    setSearching(true);
-    setSearchError(null);
     setFollowError(null);
-    setMatch(null);
-    try {
-      const found = await onSearch(trimmed);
-      setMatch(found);
-    } catch (err) {
-      setSearchError(readableError(err));
-    } finally {
-      setSearching(false);
-    }
-  }
+  };
 
   async function handleFollow(input: FollowOfficialAccountRequest) {
     if (following) return;
@@ -73,6 +53,118 @@ export function FollowOfficialAccountDialog({
       setFollowError(readableError(err));
     } finally {
       setFollowing(false);
+    }
+  }
+
+  return { following, followError, handleFollow, resetFollowAttempt };
+}
+
+/** Shared Official Account search result card rendered in both Follow and OmniSearch preview dialogs. */
+export function OfficialAccountSearchResultCard({
+  match,
+  following,
+  titleSlot,
+  onFollowTarget,
+  onOpenExisting,
+  onClose,
+}: {
+  match: OfficialAccountSearchResult;
+  following: boolean;
+  titleSlot: ReactNode;
+  onFollowTarget: (targetRef: string) => void;
+  onOpenExisting: (id: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <section className="oa-search-result" aria-label={match.displayName}>
+      <div className="oa-profile-title-row">
+        {titleSlot}
+        {match.verified && (
+          <span className="oa-pill is-verified">
+            <BadgeCheck size={12} aria-hidden="true" />
+            <span>{t("officialAccounts.verified")}</span>
+          </span>
+        )}
+        <span className="oa-pill">{officialAccountKindLabel(match.kind)}</span>
+      </div>
+      {match.alias && <p className="oa-profile-id">{t("officialAccounts.wechatIdLabel", { id: match.alias })}</p>}
+      {match.signature && <p className="oa-profile-bio">{emojiText(match.signature)}</p>}
+      {(match.verifyInfo || match.hasMenu) && (
+        <div className="oa-profile-facts">
+          {match.verifyInfo && <span className="oa-fact">{emojiText(match.verifyInfo)}</span>}
+          {match.hasMenu && <span className="oa-fact">{t("officialAccounts.menuSummary", { count: match.menuItemCount })}</span>}
+        </div>
+      )}
+      <div className="oa-dialog-actions">
+        {match.followed && match.existingAccountId ? (
+          <>
+            <span className="oa-pill">{t("officialAccounts.alreadyFollowed")}</span>
+            <button
+              type="button"
+              className="oa-primary-btn"
+              onClick={() => {
+                const targetId = match.existingAccountId;
+                onClose();
+                if (targetId) onOpenExisting(targetId);
+              }}
+            >
+              <span>{t("officialAccounts.openAccount")}</span>
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="oa-primary-btn"
+            disabled={following || !match.targetRef}
+            onClick={() => {
+              if (match.targetRef) onFollowTarget(match.targetRef);
+            }}
+          >
+            <UserPlus size={14} aria-hidden="true" />
+            <span>{following ? t("officialAccounts.following") : t("officialAccounts.followAction")}</span>
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Dialog to look up an Official Account by exact WeChat ID (or follow a direct gh_ ID). */
+export function FollowOfficialAccountDialog({
+  onSearch,
+  onFollow,
+  onOpenExisting,
+  onClose,
+}: {
+  onSearch: (query: string) => Promise<OfficialAccountSearchResult>;
+  onFollow: (input: FollowOfficialAccountRequest, idempotencyKey?: string) => Promise<string | null>;
+  onOpenExisting: (id: string) => void;
+  onClose: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [match, setMatch] = useState<OfficialAccountSearchResult | null>(null);
+  const { following, followError, handleFollow, resetFollowAttempt } = useOfficialAccountFollow({ onFollow, onOpenExisting, onClose });
+
+  const trimmed = query.trim();
+  const isDirectGhId = /^gh_[A-Za-z0-9_-]{3,}$/.test(trimmed);
+
+  async function handleSearch(event: FormEvent) {
+    event.preventDefault();
+    if (!trimmed || searching || following) return;
+    resetFollowAttempt();
+    setSearching(true);
+    setSearchError(null);
+    setMatch(null);
+    try {
+      const found = await onSearch(trimmed);
+      setMatch(found);
+    } catch (err) {
+      setSearchError(readableError(err));
+    } finally {
+      setSearching(false);
     }
   }
 
@@ -106,11 +198,10 @@ export function FollowOfficialAccountDialog({
             aria-label={t("officialAccounts.searchIdPlaceholder")}
             disabled={searching || following}
             onChange={(event) => {
-              followAttemptKeyRef.current = null;
+              resetFollowAttempt();
               setQuery(event.target.value);
               setMatch(null);
               setSearchError(null);
-              setFollowError(null);
             }}
           />
         </div>
@@ -143,54 +234,14 @@ export function FollowOfficialAccountDialog({
       )}
 
       {match && (
-        <section className="oa-search-result" aria-label={match.displayName}>
-          <div className="oa-profile-title-row">
-            <h3>{emojiText(match.displayName)}</h3>
-            {match.verified && (
-              <span className="oa-pill is-verified">
-                <BadgeCheck size={12} aria-hidden="true" />
-                <span>{t("officialAccounts.verified")}</span>
-              </span>
-            )}
-            <span className="oa-pill">{officialAccountKindLabel(match.kind)}</span>
-          </div>
-          {match.alias && <p className="oa-profile-id">{t("officialAccounts.wechatIdLabel", { id: match.alias })}</p>}
-          {match.signature && <p className="oa-profile-bio">{emojiText(match.signature)}</p>}
-          <div className="oa-profile-facts">
-            {match.verifyInfo && <span className="oa-fact">{emojiText(match.verifyInfo)}</span>}
-            {match.hasMenu && <span className="oa-fact">{t("officialAccounts.menuSummary", { count: match.menuItemCount })}</span>}
-          </div>
-          <div className="oa-dialog-actions">
-            {match.followed && match.existingAccountId ? (
-              <>
-                <span className="oa-pill">{t("officialAccounts.alreadyFollowed")}</span>
-                <button
-                  type="button"
-                  className="oa-primary-btn"
-                  onClick={() => {
-                    const targetId = match.existingAccountId;
-                    onClose();
-                    if (targetId) onOpenExisting(targetId);
-                  }}
-                >
-                  <span>{t("officialAccounts.openAccount")}</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="oa-primary-btn"
-                disabled={following || !match.targetRef}
-                onClick={() => {
-                  if (match.targetRef) void handleFollow({ targetRef: match.targetRef });
-                }}
-              >
-                <UserPlus size={14} aria-hidden="true" />
-                <span>{following ? t("officialAccounts.following") : t("officialAccounts.followAction")}</span>
-              </button>
-            )}
-          </div>
-        </section>
+        <OfficialAccountSearchResultCard
+          match={match}
+          following={following}
+          titleSlot={<h3>{emojiText(match.displayName)}</h3>}
+          onFollowTarget={(targetRef) => void handleFollow({ targetRef })}
+          onOpenExisting={onOpenExisting}
+          onClose={onClose}
+        />
       )}
     </Dialog>
   );

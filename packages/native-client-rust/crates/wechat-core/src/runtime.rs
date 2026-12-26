@@ -57,7 +57,9 @@ pub(crate) mod message_results;
 mod text_status;
 #[path = "unsafe_rpc.rs"]
 mod unsafe_rpc;
-pub use message_results::{MessageResultProvider, MessageTranscript, TranscriptStatus};
+pub use message_results::{
+    MessageResultProvider, MessageSecurityCheck, MessageTranscript, TranscriptStatus,
+};
 #[path = "message_translations.rs"]
 mod message_translations;
 #[path = "metadata.rs"]
@@ -272,6 +274,8 @@ pub struct CoreShared {
     pub(crate) message_downloads: Mutex<crate::downloads::DownloadRegistry>,
     /// What the upload-notice rule remembers, in memory only as the official client does.
     pub(crate) upload_notices: Mutex<crate::upload_notices::UploadNoticeMemory>,
+    /// Safety checks that arrived before their message, in memory only as the official client does.
+    pub(crate) waiting_message_security: Mutex<sync_projection::WaitingMessageSecurity>,
     /// Moments page hashes and session, in memory as the official client keeps the hashes.
     pub(crate) moments: Mutex<crate::moments::MomentsMemory>,
     pub(crate) channels_sources: Mutex<crate::channels_stream::ChannelsSourceCache>,
@@ -572,6 +576,7 @@ impl Core {
                 card_avatars: Mutex::new(Default::default()),
                 message_downloads: Mutex::new(Default::default()),
                 upload_notices: Mutex::new(Default::default()),
+                waiting_message_security: Mutex::new(Default::default()),
                 moments: Mutex::new(Default::default()),
                 channels_sources: Mutex::new(Default::default()),
                 favorite_runs: Mutex::new(Default::default()),

@@ -260,9 +260,17 @@ fn message_row(message: &Value) -> [String; 4] {
         Some(size) => format!("{body} ({})", format_size(size)),
         None => body,
     };
+    let badge = security_badge(message);
+    let text_width = badge.map_or(MESSAGE_WIDTH, |label| {
+        MESSAGE_WIDTH.saturating_sub(label.width() + 1)
+    });
     let body = match message["translation"]["text"].as_str() {
-        Some(text) if !text.is_empty() => translated_cell(&body, text),
+        Some(text) if !text.is_empty() => translated_cell(&body, text, text_width),
         _ => body,
+    };
+    let body = match badge {
+        Some(label) => format!("{label} {body}"),
+        None => body,
     };
     let id = message["id"]
         .as_str()
@@ -293,13 +301,13 @@ fn words(text: &str) -> String {
 
 /// A message's text and its translation. Each gets half the column, and what
 /// the other leaves free. Who translated it is left to `--json`.
-fn translated_cell(body: &str, translation: &str) -> String {
+fn translated_cell(body: &str, translation: &str, max_width: usize) -> String {
     const ARROW: &str = " → ";
     let (body, translation) = (words(body), words(translation));
-    let width = MESSAGE_WIDTH - ARROW.width();
+    let width = max_width.saturating_sub(ARROW.width());
     let for_body = (width - width / 2).max(width.saturating_sub(translation.width()));
     let body = shortened(&body, for_body);
-    let rest = shortened(&translation, width - body.width());
+    let rest = shortened(&translation, width.saturating_sub(body.width()));
     format!("{body}{ARROW}{rest}")
 }
 
@@ -343,6 +351,27 @@ fn upload_size(message: &Value) -> Option<u64> {
     match serde_json::from_value(message["summary"].clone()).ok()? {
         wechat_core::MessageSummary::FileUpload { size, .. } => size,
         _ => None,
+    }
+}
+
+/// Short label for an active WeChat safety check on a message row. Omitted when
+/// there is no check or every reported value is zero / absent.
+fn security_badge(message: &Value) -> Option<&'static str> {
+    let check: wechat_core::MessageSecurityCheck =
+        serde_json::from_value(message.get("security")?.clone()).ok()?;
+    let risk = check.risk_file_flag.is_some_and(|v| v != 0)
+        || check
+            .risk_warning_url
+            .as_deref()
+            .is_some_and(|url| !url.trim().is_empty());
+    let folded = check.fold_reduce.is_some_and(|v| v != 0);
+    let restricted = check.block_range.is_some_and(|v| v != 0);
+    match (risk, folded, restricted) {
+        (true, true, _) => Some("[Risk, folded]"),
+        (true, false, _) => Some("[Risk]"),
+        (false, true, _) => Some("[Folded]"),
+        (false, false, true) => Some("[Restricted]"),
+        (false, false, false) => None,
     }
 }
 
@@ -951,5 +980,76 @@ mod tests {
             "{min_text}"
         );
         assert!(min_text.contains("  Has Share Token: No\n"), "{min_text}");
+    }
+
+    #[test]
+    fn security_check_prints_details_and_marks_active_flags_in_list_rows() {
+        let folded = serde_json::json!({
+            "id": "msg_folded",
+            "type": 49,
+            "appMessageType": 5,
+            "body": "[Link] Shared clip",
+            "security": {
+                "foldReduce": 1,
+                "blockRange": 0,
+                "riskFileFlag": 0
+            }
+        });
+        let text = details(&folded);
+        assert!(text.contains("Security:\n"), "{text}");
+        assert!(text.contains("  Fold Reduce: 1\n"), "{text}");
+        assert!(text.contains("  Block Range: 0\n"), "{text}");
+        assert!(text.contains("  Risk File Flag: 0\n"), "{text}");
+        assert_eq!(message_row(&folded)[1], "[Folded] [Link] Shared clip");
+
+        let cleared = serde_json::json!({
+            "id": "msg_cleared",
+            "type": 49,
+            "appMessageType": 5,
+            "body": "[Link] Shared clip",
+            "security": {
+                "foldReduce": 0,
+                "blockRange": 0,
+                "riskFileFlag": 0
+            }
+        });
+        assert_eq!(message_row(&cleared)[1], "[Link] Shared clip");
+
+        let risk = serde_json::json!({
+            "id": "msg_risk",
+            "type": 49,
+            "appMessageType": 6,
+            "body": "[File] report.pdf",
+            "security": {
+                "riskFileFlag": 4,
+                "riskWarningUrl": "https://example.invalid/warning"
+            }
+        });
+        let risk_text = details(&risk);
+        assert!(
+            risk_text.contains("  Risk Warning URL: https://example.invalid/warning\n"),
+            "{risk_text}"
+        );
+        assert_eq!(message_row(&risk)[1], "[Risk] [File] report.pdf");
+
+        let blank_url = serde_json::json!({
+            "id": "msg_blank",
+            "type": 1,
+            "body": "Hello",
+            "security": { "riskWarningUrl": "   " }
+        });
+        assert_eq!(message_row(&blank_url)[1], "Hello");
+
+        let translated_folded = serde_json::json!({
+            "id": "msg_tf",
+            "type": 1,
+            "body": "Shared link with a long title to wrap cleanly",
+            "translation": { "provider": "wechat", "text": "共享链接的长标题文本", "to": "zh_CN" },
+            "security": { "foldReduce": 1 }
+        });
+        let cell = &message_row(&translated_folded)[1];
+        assert!(cell.starts_with("[Folded] "), "{cell}");
+        assert!(cell.contains(" → 共享"), "{cell}");
+        assert!(cell.width() <= MESSAGE_WIDTH, "{cell}");
     }
 }

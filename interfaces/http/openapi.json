@@ -5698,6 +5698,43 @@
         ],
         "type": "object"
       },
+      "MessageSecurityCheck": {
+        "description": "The result of WeChat's safety check of a message. The numbers are WeChat's own: 0 means no\nrestriction, and other values are passed on as they came.",
+        "properties": {
+          "blockRange": {
+            "description": "WeChat's `block-range` value. Omitted when WeChat sent none.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "foldReduce": {
+            "description": "WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded.\nOmitted when WeChat sent none.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "riskFileFlag": {
+            "description": "WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen\nlive; omitted when WeChat sent none.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "riskWarningUrl": {
+            "description": "Page with WeChat's warning about the message. Only empty values have been seen live;\nomitted when empty or absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MessageSummary": {
         "description": "Structured read-only summary for a rich message type.",
         "oneOf": [
@@ -11021,6 +11058,17 @@
               }
             ],
             "description": "Target chat and message for a due message reminder delivered on the reminders or service\nnotifications chat. Omitted for other messages and when recalled."
+          },
+          "security": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageSecurityCheck"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The result of WeChat's safety check of the message, such as a shared link that WeChat wants\nshown folded. It can arrive after the message. Omitted when WeChat sent none."
           },
           "senderId": {
             "description": "ID of the sender. Null for system notices and when the sender cannot be determined.",
@@ -29123,7 +29171,7 @@
             ]
           }
         ],
-        "summary": "UNSUPPORTED: Send raw bytes on the signed-in short-link session with no blocklist and return the raw reply. Disabled by default (allowUnsafeProtocol = true in server/config.toml), refuses the owner token and admin, requires scope unsafe-rpc and Idempotency-Key. Messages, posts, setting changes and financial requests take effect immediately; sign-in, renewal or sign-out requests can break the live daemon session. Never retried automatically; request and reply bytes are never logged or stored.",
+        "summary": "UNSUPPORTED: Send raw bytes on the signed-in short-link session with no blocklist and return the raw reply. Disabled by default (set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG), refuses the owner token and admin, requires scope unsafe-rpc and Idempotency-Key. Messages, posts, setting changes and financial requests take effect immediately; sign-in, renewal or sign-out requests can break the live daemon session. Never retried automatically; request and reply bytes are never logged or stored.",
         "tags": [
           "unsafe"
         ],

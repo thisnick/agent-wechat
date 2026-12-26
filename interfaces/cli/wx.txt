@@ -1258,7 +1258,7 @@ wx tokens revoke <ID> | position 1, required | Token ID from wx tokens list
 wx transfers | - | List transfers still waiting for their receiver
 wx transfers list | - | List transfers still waiting for their receiver, newest first, with each transfer's request message
 wx transfers list --direction | takes <DIRECTION>, values sent|received | Only transfers you sent, or only those sent to you
-wx unsafe | hidden | UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; require allowUnsafeProtocol = true in server/config.toml and dedicated unsafe-* scopes)
+wx unsafe | hidden | UNSUPPORTED: Opt-in unsafe protocol escape hatches (disabled by default; set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG, with dedicated unsafe-* scopes)
 wx unsafe rpc | - | UNSUPPORTED: Send a raw authenticated short-link request on the active session with no blocklist
 wx unsafe rpc --base-request-scene | takes <BASE_REQUEST_SCENE> | Scene number placed inside the prepended BaseRequest (requires --prepend-base-request; default 0)
 wx unsafe rpc --body-base64 | takes <BASE64> | Standard base64-encoded request payload bytes (max 512 KiB decoded)
