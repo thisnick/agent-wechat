@@ -1,18 +1,22 @@
 //! Per-track raw video recording and orientation-normalized MP4 finalization.
 //!
 //! Incoming call video frames can carry a non-zero display rotation (for example `90°` CW on a
-//! portrait phone) and can switch orientation mid-call without starting a new bitstream or IDR
-//! keyframe. Standard MP4 files have only one track-level display matrix (`tkhd`), so mid-call
-//! orientation changes cannot be represented cleanly with container rotation metadata alone.
+//! portrait phone), can change resolution mid-call, and can switch orientation mid-call without
+//! starting a new bitstream or IDR keyframe. Standard MP4 files have only one track-level display
+//! matrix (`tkhd`), so mid-call orientation changes cannot be represented with container rotation
+//! metadata alone.
 //!
-//! To keep saved MP4 recordings upright in ordinary players:
-//! - Constant `0°` H.264/H.265 streams keep fast lossless `-c:v copy`.
-//! - Constant `90°`/`180°`/`270°` streams re-encode with a single rotation filter so the MP4 has
-//!   upright dimensions and no black bars.
+//! To keep saved MP4 recordings upright in ordinary players without regressing stream copy:
+//! - Constant-orientation H.264/H.265 streams use fast lossless `-c:v copy` (`-display_rotation`
+//!   sets the standard MP4 `tkhd` display matrix for `90°`/`180°`/`270°`, preserving mid-call
+//!   resolution changes and avoiding re-encode overhead on long calls; older FFmpeg builds fall
+//!   back to a single-filter transcode, then plain stream copy).
 //! - Mixed-orientation streams decode the continuous raw bitstream once and select per-frame
-//!   rotated branches via lockstep `split` + `overlay=0:0:enable=...`, padding to a square canvas
-//!   only when portrait and landscape orientations both appear so every frame retains full native
-//!   resolution without distortion.
+//!   rotated branches via lockstep `split` + `overlay=0:0:enable=...` keyed by timestamp `t` (so
+//!   mid-call resolution changes that reset FFmpeg's filter frame counter `n` keep exact rotation
+//!   timing) onto a canvas sized for the largest rotated picture seen during the recording. If
+//!   transcoding fails (for example without `libx264`) or exceeds the finalization timeout,
+//!   H.264/H.265 recordings fall back to fast `-c:v copy` so a playable MP4 is still produced.
 
 use crate::video::{
     compressed_rx::{extract_config_and_sps, has_vcl_slice, is_idr_frame},
@@ -23,16 +27,17 @@ use std::{
     ffi::OsString,
     fmt::Write as _,
     fs::{self, File},
-    io::{BufWriter, Write},
+    io::{BufWriter, Cursor, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use wechat_call_contracts::call_types::CallVideoCodec;
+use wechat_call_contracts::{call_types::CallVideoCodec, video_sps::sequence_picture_size};
 
 /// Maximum inline `-filter_complex` string length before writing a temporary script file.
 const MAX_INLINE_FILTER_GRAPH_BYTES: usize = 16_384;
-const FFMPEG_FINISH_TIMEOUT: Duration = Duration::from_secs(30);
+const FFMPEG_TRANSCODE_TIMEOUT: Duration = Duration::from_secs(30);
+const FFMPEG_COPY_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// One received video frame handed to [`super::CallRecorder::record_rx_track_video`].
 #[derive(Clone, Copy, Debug)]
@@ -53,8 +58,8 @@ pub(super) struct RotationRun {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum VideoExportPlan {
-    Copy,
-    SimpleTranscode { vf: Option<&'static str> },
+    Copy { display_rotation_ccw: Option<i16> },
+    SimpleTranscode { vf: Option<String> },
     FilterComplex { graph: String },
 }
 
@@ -67,11 +72,13 @@ pub(super) fn normalize_rotation(degrees: u16) -> u16 {
     }
 }
 
-fn constant_rotation_filter(degrees: u16) -> Option<&'static str> {
+/// FFmpeg `-display_rotation` counter-clockwise degrees corresponding to clockwise display
+/// `degrees` (`90° CW -> -90`, `180° -> 180`, `270° CW -> 90`, `0° -> None`).
+pub(super) fn display_rotation_ccw(degrees: u16) -> Option<i16> {
     match normalize_rotation(degrees) {
-        90 => Some("transpose=1,pad=ceil(iw/2)*2:ceil(ih/2)*2"),
-        180 => Some("hflip,vflip,pad=ceil(iw/2)*2:ceil(ih/2)*2"),
-        270 => Some("transpose=2,pad=ceil(iw/2)*2:ceil(ih/2)*2"),
+        90 => Some(-90),
+        180 => Some(180),
+        270 => Some(90),
         _ => None,
     }
 }
@@ -85,7 +92,37 @@ fn branch_rotation_prefix(degrees: u16) -> &'static str {
     }
 }
 
-pub(super) fn plan_video_export(codec: CallVideoCodec, runs: &[RotationRun]) -> VideoExportPlan {
+fn branch_scale_pad(canvas: Option<(u32, u32)>, mixed_aspect: bool) -> String {
+    if let Some((cw, ch)) = canvas {
+        format!(
+            "scale=w={cw}:h={ch}:force_original_aspect_ratio=decrease:force_divisible_by=2,\
+             pad=w={cw}:h={ch}:x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+        )
+    } else if mixed_aspect {
+        "pad=w=ceil(max(iw\\,ih)/2)*2:h=ceil(max(iw\\,ih)/2)*2:x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+            .to_string()
+    } else {
+        "pad=w=ceil(iw/2)*2:h=ceil(ih/2)*2:x=0:y=0:color=black".to_string()
+    }
+}
+
+fn single_angle_vf(degrees: u16, canvas: Option<(u32, u32)>, size_varied: bool) -> Option<String> {
+    let norm = normalize_rotation(degrees);
+    if norm == 0 && !size_varied {
+        return None;
+    }
+    let prefix = branch_rotation_prefix(norm);
+    let pad = branch_scale_pad(canvas, false);
+    Some(format!("{prefix}{pad}"))
+}
+
+pub(super) fn plan_video_export(
+    codec: CallVideoCodec,
+    runs: &[RotationRun],
+    fps_centi: u64,
+    canvas: Option<(u32, u32)>,
+    size_varied: bool,
+) -> VideoExportPlan {
     let mut angles = Vec::with_capacity(4);
     for &candidate in &[0u16, 90, 180, 270] {
         if runs.iter().any(|r| r.rotation_degrees == candidate) {
@@ -94,22 +131,19 @@ pub(super) fn plan_video_export(codec: CallVideoCodec, runs: &[RotationRun]) -> 
     }
     if angles.len() <= 1 {
         let degrees = angles.first().copied().unwrap_or(0);
-        if let Some(vf) = constant_rotation_filter(degrees) {
-            return VideoExportPlan::SimpleTranscode { vf: Some(vf) };
-        }
         return match codec {
-            CallVideoCodec::Jpeg => VideoExportPlan::SimpleTranscode { vf: None },
-            CallVideoCodec::H265 | CallVideoCodec::H264 => VideoExportPlan::Copy,
+            CallVideoCodec::H265 | CallVideoCodec::H264 => VideoExportPlan::Copy {
+                display_rotation_ccw: display_rotation_ccw(degrees),
+            },
+            CallVideoCodec::Jpeg => VideoExportPlan::SimpleTranscode {
+                vf: single_angle_vf(degrees, canvas, size_varied),
+            },
         };
     }
 
     let has_even = angles.iter().any(|&a| a == 0 || a == 180);
     let has_odd = angles.iter().any(|&a| a == 90 || a == 270);
-    let pad = if has_even && has_odd {
-        "pad=w=ceil(max(iw\\,ih)/2)*2:h=ceil(max(iw\\,ih)/2)*2:x=(ow-iw)/2:y=(oh-ih)/2:color=black"
-    } else {
-        "pad=w=ceil(iw/2)*2:h=ceil(ih/2)*2:x=0:y=0:color=black"
-    };
+    let pad = branch_scale_pad(canvas, has_even && has_odd);
 
     // Place the angle with the most runs on the base layer so it needs no enable expression.
     let base_angle = *angles
@@ -133,6 +167,7 @@ pub(super) fn plan_video_export(codec: CallVideoCodec, runs: &[RotationRun]) -> 
         let _ = writeln!(graph, "[b{angle}]{prefix}{pad}[p{angle}];");
     }
 
+    let fps = (fps_centi.max(100) as f64) / 100.0;
     let overlays: Vec<u16> = angles
         .iter()
         .copied()
@@ -145,10 +180,12 @@ pub(super) fn plan_video_export(codec: CallVideoCodec, runs: &[RotationRun]) -> 
             if !expr.is_empty() {
                 expr.push('+');
             }
-            if run.start_frame == run.end_frame {
-                let _ = write!(expr, "eq(n,{})", run.start_frame);
+            let t_end = (run.end_frame as f64 + 0.5) / fps;
+            if run.start_frame == 0 {
+                let _ = write!(expr, "lte(t,{t_end:.6})");
             } else {
-                let _ = write!(expr, "between(n,{},{})", run.start_frame, run.end_frame);
+                let t_start = (run.start_frame as f64 - 0.5) / fps;
+                let _ = write!(expr, "between(t,{t_start:.6},{t_end:.6})");
             }
         }
         let next = if idx + 1 == overlays.len() {
@@ -169,9 +206,13 @@ pub(super) fn plan_video_export(codec: CallVideoCodec, runs: &[RotationRun]) -> 
 pub(super) struct RawVideoWriter {
     pub(super) codec: CallVideoCodec,
     pub(super) raw_path: PathBuf,
-    file: BufWriter<File>,
+    file: Option<BufWriter<File>>,
     frames: u64,
     cached_config: Option<Vec<u8>>,
+    current_size: Option<(u32, u32)>,
+    first_size: Option<(u32, u32)>,
+    size_varied: bool,
+    max_upright_size: Option<(u32, u32)>,
     rotation_runs: Vec<RotationRun>,
     started_at: Instant,
     last_at: Instant,
@@ -190,24 +231,38 @@ impl RawVideoWriter {
         Ok(Self {
             codec,
             raw_path,
-            file,
+            file: Some(file),
             frames: 0,
             cached_config: None,
+            current_size: None,
+            first_size: None,
+            size_varied: false,
+            max_upright_size: None,
             rotation_runs: Vec::new(),
             started_at: now,
             last_at: now,
         })
     }
 
+    pub(super) fn has_frames(&self) -> bool {
+        self.frames > 0
+    }
+
     pub(super) fn write_frame(&mut self, frame: RecordedVideoFrame<'_>) -> Result<bool> {
         if frame.bytes.is_empty() {
             return Ok(false);
         }
+        let Some(file) = self.file.as_mut() else {
+            return Ok(false);
+        };
         if matches!(self.codec, CallVideoCodec::H264 | CallVideoCodec::H265) {
             let (inline_cfg, _) = extract_config_and_sps(self.codec, frame.bytes);
             let has_inline_cfg = inline_cfg.is_some();
             if let Some(cfg) = inline_cfg {
                 self.cached_config = Some(cfg);
+            }
+            if let Some(size) = sequence_picture_size(self.codec, frame.bytes) {
+                self.current_size = Some(size);
             }
             let has_slice = has_vcl_slice(self.codec, frame.bytes);
             if self.frames == 0 {
@@ -218,26 +273,57 @@ impl RawVideoWriter {
                     let Some(cfg) = self.cached_config.as_deref().or(frame.codec_config) else {
                         return Ok(false);
                     };
-                    self.file.write_all(cfg)?;
+                    if self.current_size.is_none() {
+                        self.current_size = sequence_picture_size(self.codec, cfg);
+                    }
+                    file.write_all(cfg)?;
                 }
                 self.started_at = Instant::now();
             }
-            self.file.write_all(frame.bytes)?;
+            file.write_all(frame.bytes)?;
             if !has_slice {
                 return Ok(false);
             }
         } else {
+            if let Ok(size) =
+                image::ImageReader::with_format(Cursor::new(frame.bytes), image::ImageFormat::Jpeg)
+                    .into_dimensions()
+            {
+                self.current_size = Some(size);
+            }
             if self.frames == 0 {
                 self.started_at = Instant::now();
             }
-            self.file.write_all(frame.bytes)?;
+            file.write_all(frame.bytes)?;
         }
 
+        let rot = normalize_rotation(frame.rotation_degrees);
+        self.record_size_for_frame(rot);
         let frame_idx = self.frames;
         self.frames += 1;
         self.last_at = Instant::now();
-        self.push_rotation(frame_idx, normalize_rotation(frame.rotation_degrees));
+        self.push_rotation(frame_idx, rot);
         Ok(true)
+    }
+
+    fn record_size_for_frame(&mut self, rot: u16) {
+        let Some((w, h)) = self.current_size else {
+            return;
+        };
+        match self.first_size {
+            None => self.first_size = Some((w, h)),
+            Some(first) if first != (w, h) => self.size_varied = true,
+            _ => {}
+        }
+        let (uw, uh) = if matches!(rot, 90 | 270) {
+            (h, w)
+        } else {
+            (w, h)
+        };
+        self.max_upright_size = Some(match self.max_upright_size {
+            Some((mw, mh)) => (mw.max(uw), mh.max(uh)),
+            None => (uw, uh),
+        });
     }
 
     fn push_rotation(&mut self, frame_idx: u64, rotation_degrees: u16) {
@@ -254,16 +340,27 @@ impl RawVideoWriter {
         });
     }
 
-    pub(super) fn finish(mut self) -> Result<PathBuf> {
-        self.file.flush()?;
-        drop(self.file);
+    fn canvas_size(&self) -> Option<(u32, u32)> {
+        self.max_upright_size
+            .map(|(w, h)| (w.max(2).div_ceil(2) * 2, h.max(2).div_ceil(2) * 2))
+    }
+
+    fn close_raw_file(&mut self) -> Result<()> {
+        if let Some(mut file) = self.file.take() {
+            file.flush()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(mut self) -> Result<Option<PathBuf>> {
+        self.close_raw_file()?;
         if self.frames == 0 {
-            return Ok(self.raw_path);
+            let _ = fs::remove_file(&self.raw_path);
+            return Ok(None);
         }
         let Some(ffmpeg) = find_ffmpeg(None) else {
-            return Ok(self.raw_path);
+            return Ok(Some(self.raw_path));
         };
-
         let span = self
             .last_at
             .saturating_duration_since(self.started_at)
@@ -273,6 +370,32 @@ impl RawVideoWriter {
         } else {
             10.0
         };
+        let fps_centi = (fps * 100.0).round().clamp(100.0, 3000.0) as u64;
+        let canvas = self.canvas_size();
+        let plan = plan_video_export(
+            self.codec,
+            &self.rotation_runs,
+            fps_centi,
+            canvas,
+            self.size_varied,
+        );
+        Ok(Some(self.export_with_plan(
+            &ffmpeg,
+            fps_centi,
+            canvas,
+            &plan,
+            FFMPEG_TRANSCODE_TIMEOUT,
+        )))
+    }
+
+    fn export_with_plan(
+        &self,
+        ffmpeg: &Path,
+        fps_centi: u64,
+        canvas: Option<(u32, u32)>,
+        plan: &VideoExportPlan,
+        transcode_timeout: Duration,
+    ) -> PathBuf {
         let abs_raw = fs::canonicalize(&self.raw_path).unwrap_or_else(|_| self.raw_path.clone());
         let mp4_path = self.raw_path.with_extension("mp4");
         let abs_mp4 = abs_raw.with_extension("mp4");
@@ -285,101 +408,175 @@ impl RawVideoWriter {
             CallVideoCodec::H265 => "hevc",
             CallVideoCodec::H264 => "h264",
         };
-
-        let plan = plan_video_export(self.codec, &self.rotation_runs);
-        let mut script_path: Option<PathBuf> = None;
-        let mut cmd = Command::new(ffmpeg);
-        cmd.args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-r",
-            &format!("{fps:.2}"),
-            "-f",
+        let fps_arg = format!("{fps_centi}/100");
+        let io = FfmpegIo {
+            ffmpeg,
             input_fmt,
-            "-i",
-        ])
-        .arg(&input_arg);
+            fps_arg: &fps_arg,
+            input_arg: &input_arg,
+            output_arg: &output_arg,
+            abs_raw: &abs_raw,
+            mp4_path: &mp4_path,
+        };
 
-        match &plan {
-            VideoExportPlan::Copy => {
-                cmd.args(["-c:v", "copy", "-movflags", "+faststart", "-y"]);
-            }
-            VideoExportPlan::SimpleTranscode { vf } => {
-                if let Some(filter) = vf {
-                    cmd.args(["-vf", filter]);
-                }
-                cmd.args([
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-movflags",
-                    "+faststart",
-                    "-y",
-                ]);
-            }
-            VideoExportPlan::FilterComplex { graph } => {
-                if graph.len() <= MAX_INLINE_FILTER_GRAPH_BYTES {
-                    cmd.args(["-filter_complex", graph, "-map", "[out]"]);
+        let converted = match plan {
+            VideoExportPlan::Copy {
+                display_rotation_ccw: None,
+            } => export_copy(&io, None, FFMPEG_COPY_TIMEOUT),
+            VideoExportPlan::Copy {
+                display_rotation_ccw: Some(ccw),
+            } => {
+                if export_copy(&io, Some(*ccw), FFMPEG_COPY_TIMEOUT) {
+                    true
                 } else {
-                    let path = abs_raw.with_extension("ffgraph");
-                    if fs::write(&path, graph).is_err() {
-                        return Ok(self.raw_path);
-                    }
-                    let script_arg = if path.is_absolute() {
-                        path.clone()
-                    } else {
-                        Path::new(".").join(&path)
+                    let degrees = self.rotation_runs.first().map_or(0, |r| r.rotation_degrees);
+                    let fallback_transcode = VideoExportPlan::SimpleTranscode {
+                        vf: single_angle_vf(degrees, canvas, self.size_varied),
                     };
-                    cmd.arg("-filter_complex_script")
-                        .arg(&script_arg)
-                        .args(["-map", "[out]"]);
-                    script_path = Some(path);
+                    export_transcode(&io, &fallback_transcode, transcode_timeout)
+                        || export_copy(&io, None, FFMPEG_COPY_TIMEOUT)
                 }
-                cmd.args([
-                    "-c:v",
-                    "libx264",
-                    "-preset",
-                    "ultrafast",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-movflags",
-                    "+faststart",
-                    "-y",
-                ]);
             }
-        }
+            VideoExportPlan::SimpleTranscode { .. } | VideoExportPlan::FilterComplex { .. } => {
+                if export_transcode(&io, plan, transcode_timeout) {
+                    true
+                } else if matches!(self.codec, CallVideoCodec::H264 | CallVideoCodec::H265) {
+                    // Never regress H.264/H.265 to a raw bitstream if libx264 is absent or a long
+                    // mixed-orientation transcode exceeds the finalization deadline.
+                    export_copy(&io, None, FFMPEG_COPY_TIMEOUT)
+                } else {
+                    false
+                }
+            }
+        };
 
-        cmd.arg(&output_arg)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-
-        let converted = run_ffmpeg_to_mp4(cmd, &mp4_path);
-        if let Some(path) = script_path {
-            let _ = fs::remove_file(path);
-        }
         if converted {
-            Ok(mp4_path)
+            mp4_path
         } else {
-            Ok(self.raw_path)
+            self.raw_path.clone()
         }
     }
 }
 
-fn run_ffmpeg_to_mp4(mut cmd: Command, mp4_path: &Path) -> bool {
+struct FfmpegIo<'a> {
+    ffmpeg: &'a Path,
+    input_fmt: &'a str,
+    fps_arg: &'a str,
+    input_arg: &'a OsString,
+    output_arg: &'a OsString,
+    abs_raw: &'a Path,
+    mp4_path: &'a Path,
+}
+
+fn export_copy(io: &FfmpegIo<'_>, display_rotation_ccw: Option<i16>, timeout: Duration) -> bool {
+    let mut cmd = Command::new(io.ffmpeg);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-r",
+        io.fps_arg,
+        "-f",
+        io.input_fmt,
+    ]);
+    if let Some(ccw) = display_rotation_ccw {
+        cmd.args(["-display_rotation:v:0", &ccw.to_string()]);
+    }
+    cmd.arg("-i")
+        .arg(io.input_arg)
+        .args(["-c:v", "copy", "-movflags", "+faststart", "-y"])
+        .arg(io.output_arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    configure_hidden_window(&mut cmd);
+    run_ffmpeg_to_mp4(cmd, io.mp4_path, timeout)
+}
+
+fn export_transcode(io: &FfmpegIo<'_>, plan: &VideoExportPlan, timeout: Duration) -> bool {
+    let mut script_path: Option<PathBuf> = None;
+    let mut cmd = Command::new(io.ffmpeg);
+    cmd.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-r",
+        io.fps_arg,
+        "-f",
+        io.input_fmt,
+        "-i",
+    ])
+    .arg(io.input_arg);
+
+    match plan {
+        VideoExportPlan::SimpleTranscode { vf } => {
+            if let Some(filter) = vf {
+                cmd.args(["-vf", filter]);
+            }
+        }
+        VideoExportPlan::FilterComplex { graph } => {
+            if graph.len() <= MAX_INLINE_FILTER_GRAPH_BYTES {
+                cmd.args(["-filter_complex", graph, "-map", "[out]"]);
+            } else {
+                let path = io.abs_raw.with_extension("ffgraph");
+                if fs::write(&path, graph).is_err() {
+                    return false;
+                }
+                let script_arg = if path.is_absolute() {
+                    path.clone()
+                } else {
+                    Path::new(".").join(&path)
+                };
+                cmd.arg("-filter_complex_script")
+                    .arg(&script_arg)
+                    .args(["-map", "[out]"]);
+                script_path = Some(path);
+            }
+        }
+        VideoExportPlan::Copy { .. } => return false,
+    }
+
+    cmd.args([
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "-y",
+    ])
+    .arg(io.output_arg)
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    configure_hidden_window(&mut cmd);
+
+    let ok = run_ffmpeg_to_mp4(cmd, io.mp4_path, timeout);
+    if let Some(path) = script_path {
+        let _ = fs::remove_file(path);
+    }
+    ok
+}
+
+fn configure_hidden_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
+fn run_ffmpeg_to_mp4(mut cmd: Command, mp4_path: &Path, timeout: Duration) -> bool {
     let Ok(mut child) = cmd.spawn() else {
         return false;
     };
-    let deadline = Instant::now() + FFMPEG_FINISH_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {

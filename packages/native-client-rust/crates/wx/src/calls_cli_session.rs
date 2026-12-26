@@ -1956,7 +1956,7 @@ async fn handle_engine_command(
         "video" => commands::set_video_source(ctx, request, reply, before_seq).await,
         "keyframe" => commands::request_keyframes(ctx, request, reply, before_seq).await,
         "snapshot" => commands::take_snapshots(ctx, request, reply, before_seq),
-        "record.start" => commands::start_recording(ctx, request, reply, before_seq),
+        "record.start" => commands::start_recording(ctx, request, reply, before_seq).await,
         "record.stop" => commands::stop_recording(ctx, reply, before_seq),
         other => {
             let _ = reply.send(Err(failure(

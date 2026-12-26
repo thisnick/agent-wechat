@@ -24,7 +24,7 @@ fn temp_dir(prefix: &str) -> PathBuf {
 }
 
 #[test]
-fn normalize_rotation_clamps_to_quarter_turns() {
+fn normalize_rotation_and_display_rotation_cover_quarter_turns() {
     assert_eq!(normalize_rotation(0), 0);
     assert_eq!(normalize_rotation(90), 90);
     assert_eq!(normalize_rotation(180), 180);
@@ -32,60 +32,97 @@ fn normalize_rotation_clamps_to_quarter_turns() {
     assert_eq!(normalize_rotation(360), 0);
     assert_eq!(normalize_rotation(450), 90);
     assert_eq!(normalize_rotation(45), 0);
+
+    assert_eq!(display_rotation_ccw(0), None);
+    assert_eq!(display_rotation_ccw(90), Some(-90));
+    assert_eq!(display_rotation_ccw(180), Some(180));
+    assert_eq!(display_rotation_ccw(270), Some(90));
 }
 
 #[test]
-fn plan_video_export_keeps_copy_for_constant_zero_and_avoids_square_pad_for_same_aspect() {
+fn plan_video_export_uses_copy_for_constant_h264_and_timestamp_overlay_for_mixed() {
     assert_eq!(
-        plan_video_export(CallVideoCodec::H264, &[run(0, 29, 0)]),
-        VideoExportPlan::Copy
+        plan_video_export(CallVideoCodec::H264, &[run(0, 29, 0)], 1000, None, false),
+        VideoExportPlan::Copy {
+            display_rotation_ccw: None,
+        }
     );
     assert_eq!(
-        plan_video_export(CallVideoCodec::H265, &[run(0, 29, 0)]),
-        VideoExportPlan::Copy
+        plan_video_export(CallVideoCodec::H265, &[run(0, 29, 90)], 1000, None, false),
+        VideoExportPlan::Copy {
+            display_rotation_ccw: Some(-90),
+        }
     );
     assert_eq!(
-        plan_video_export(CallVideoCodec::Jpeg, &[run(0, 29, 0)]),
+        plan_video_export(CallVideoCodec::Jpeg, &[run(0, 29, 0)], 1000, None, false),
         VideoExportPlan::SimpleTranscode { vf: None }
     );
     assert_eq!(
-        plan_video_export(CallVideoCodec::H264, &[run(0, 29, 90)]),
+        plan_video_export(
+            CallVideoCodec::Jpeg,
+            &[run(0, 29, 90)],
+            1000,
+            Some((96, 160)),
+            false
+        ),
         VideoExportPlan::SimpleTranscode {
-            vf: Some("transpose=1,pad=ceil(iw/2)*2:ceil(ih/2)*2"),
+            vf: Some(
+                "transpose=1,scale=w=96:h=160:force_original_aspect_ratio=decrease:\
+                 force_divisible_by=2,pad=w=96:h=160:x=(ow-iw)/2:y=(oh-ih)/2:color=black"
+                    .to_string(),
+            ),
         }
     );
 
-    let same_aspect = plan_video_export(CallVideoCodec::H264, &[run(0, 9, 0), run(10, 10, 180)]);
+    let same_aspect = plan_video_export(
+        CallVideoCodec::H264,
+        &[run(0, 9, 0), run(10, 10, 180)],
+        1000,
+        Some((320, 192)),
+        false,
+    );
     let VideoExportPlan::FilterComplex { graph } = same_aspect else {
         panic!("expected FilterComplex for 0/180 mix");
     };
-    assert!(!graph.contains("max(iw"), "unexpected square pad: {graph}");
-    assert!(graph.contains("enable='eq(n,10)'"), "graph: {graph}");
+    assert!(graph.contains("w=320:h=192"), "graph: {graph}");
+    assert!(
+        graph.contains("enable='between(t,0.950000,1.050000)'"),
+        "graph: {graph}"
+    );
+    assert!(
+        !graph.contains("between(n,"),
+        "must key by timestamp t, not n: {graph}"
+    );
 
     let mixed_aspect = plan_video_export(
         CallVideoCodec::H264,
         &[run(0, 9, 90), run(10, 19, 0), run(20, 29, 90)],
+        1000,
+        None,
+        false,
     );
     let VideoExportPlan::FilterComplex { graph } = mixed_aspect else {
         panic!("expected FilterComplex for 90/0 mix");
     };
     assert!(
         graph.contains("ceil(max(iw\\,ih)/2)*2"),
-        "expected square pad: {graph}"
+        "expected square fallback pad when canvas unknown: {graph}"
     );
     // 90° has two runs and 0° has one, so 90° should be the base layer.
     assert!(
-        graph.contains("[p90][p0]overlay=0:0:enable='between(n,10,19)'[out]"),
+        graph.contains("[p90][p0]overlay=0:0:enable='between(t,0.950000,1.950000)'[out]"),
         "graph: {graph}"
     );
 }
 
 #[test]
-fn has_vcl_slice_distinguishes_parameter_sets_from_video_slices() {
+fn has_vcl_slice_handles_oob_config_and_zero_frame_finish_removes_empty_file() {
     let h264_sps_pps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0, 0, 0, 1, 0x68, 0xce];
     assert!(!has_vcl_slice(CallVideoCodec::H264, &h264_sps_pps));
     let h264_idr = [0, 0, 0, 1, 0x65, 0x88, 0x84];
     assert!(has_vcl_slice(CallVideoCodec::H264, &h264_idr));
+    let h264_pframe = [0, 0, 0, 1, 0x41, 0x9a, 0x22];
+    assert!(has_vcl_slice(CallVideoCodec::H264, &h264_pframe));
 
     let hevc_vps_sps = [0, 0, 0, 1, 0x40, 0x01, 0, 0, 0, 1, 0x42, 0x01];
     assert!(!has_vcl_slice(CallVideoCodec::H265, &hevc_vps_sps));
@@ -104,6 +141,7 @@ fn has_vcl_slice_distinguishes_parameter_sets_from_video_slices() {
             codec_config: None,
         })
         .unwrap());
+    assert!(!writer.has_frames());
     assert!(writer
         .write_frame(RecordedVideoFrame {
             codec: CallVideoCodec::H264,
@@ -113,12 +151,27 @@ fn has_vcl_slice_distinguishes_parameter_sets_from_video_slices() {
             codec_config: None,
         })
         .unwrap());
+    assert!(writer.has_frames());
     assert_eq!(writer.frames, 1);
     assert_eq!(writer.rotation_runs, vec![run(0, 0, 90)]);
     drop(writer);
     let mut expected = h264_sps_pps.to_vec();
     expected.extend_from_slice(&h264_idr);
     assert_eq!(fs::read(dir.join("oob.h264")).unwrap(), expected);
+
+    // If only P-frames arrive before finish(), the empty raw file is removed and omitted.
+    let mut empty = RawVideoWriter::create(&dir, "no-idr", CallVideoCodec::H264).unwrap();
+    assert!(!empty
+        .write_frame(RecordedVideoFrame {
+            codec: CallVideoCodec::H264,
+            bytes: &h264_pframe,
+            flags: 0,
+            rotation_degrees: 90,
+            codec_config: Some(&h264_sps_pps),
+        })
+        .unwrap());
+    assert_eq!(empty.finish().unwrap(), None);
+    assert!(!dir.join("no-idr.h264").exists());
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -216,23 +269,14 @@ fn pixel_rgb(frame: &[u8], width: u32, x: u32, y: u32) -> (u8, u8, u8) {
     (frame[off], frame[off + 1], frame[off + 2])
 }
 
-#[test]
-fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
-    let Some(ffmpeg) = find_ffmpeg(None) else {
-        return;
-    };
-    if !probe_ffmpeg_capabilities(Some(&ffmpeg)).h264_encode {
-        return;
-    }
-    let dir = temp_dir("wx-rec-rot");
-
-    // Build one single-GOP 160x96 H.264 Annex-B clip with 4 segments of 6 frames each:
-    //  0..6:  90° CCW raw (red bar on LEFT edge -> TOP after 90° CW)
-    //  6..12: 0° upright  (green bar on TOP edge)
-    // 12..18: 180° raw    (blue bar on BOTTOM edge -> TOP after 180°)
-    // 18..24: 270° CW raw (yellow bar on RIGHT edge -> TOP after 270° CW)
+/// Build one single-GOP 160x96 H.264 Annex-B clip with 4 segments of 6 frames each:
+///  0..6:  90° CCW raw (red bar on LEFT edge -> TOP after 90° CW)
+///  6..12: 0° upright  (green bar on TOP edge)
+/// 12..18: 180° raw    (blue bar on BOTTOM edge -> TOP after 180°)
+/// 18..24: 270° CW raw (yellow bar on RIGHT edge -> TOP after 270° CW)
+fn make_four_rotation_h264_units(ffmpeg: &Path, dir: &Path) -> Vec<Vec<u8>> {
     let raw_h264 = dir.join("source.h264");
-    let status = Command::new(&ffmpeg)
+    let status = Command::new(ffmpeg)
         .args([
             "-hide_banner",
             "-loglevel",
@@ -272,9 +316,21 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
         .status()
         .unwrap();
     assert!(status.success());
-
     let units = split_h264_access_units(&fs::read(&raw_h264).unwrap());
     assert_eq!(units.len(), 24);
+    units
+}
+
+#[test]
+fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
+    let Some(ffmpeg) = find_ffmpeg(None) else {
+        return;
+    };
+    if !probe_ffmpeg_capabilities(Some(&ffmpeg)).h264_encode {
+        return;
+    }
+    let dir = temp_dir("wx-rec-rot");
+    let units = make_four_rotation_h264_units(&ffmpeg, &dir);
 
     // 0. Constant 0° H.264 keeps lossless stream copy at original 160x96 dimensions.
     let mut copy_zero = RawVideoWriter::create(&dir, "zero", CallVideoCodec::H264).unwrap();
@@ -289,12 +345,13 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
             })
             .unwrap());
     }
-    let zero_mp4 = copy_zero.finish().unwrap();
+    let zero_mp4 = copy_zero.finish().unwrap().unwrap();
+    assert_eq!(zero_mp4.extension().and_then(|e| e.to_str()), Some("mp4"));
     let (zw, zh, zframes) = decode_mp4_rgb_frames(&ffmpeg, &zero_mp4);
     assert_eq!((zw, zh), (160, 96));
     assert_eq!(zframes.len(), 6);
 
-    // 1. Constant 90° portrait recording exports exact 96x160 upright MP4 without black bars.
+    // 1. Constant 90° H.264 exports lossless MP4 with upright 96x160 auto-rotated display.
     let mut portrait = RawVideoWriter::create(&dir, "portrait", CallVideoCodec::H264).unwrap();
     for unit in &units[..6] {
         assert!(portrait
@@ -307,7 +364,7 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
             })
             .unwrap());
     }
-    let portrait_mp4 = portrait.finish().unwrap();
+    let portrait_mp4 = portrait.finish().unwrap().unwrap();
     assert_eq!(
         portrait_mp4.extension().and_then(|e| e.to_str()),
         Some("mp4")
@@ -340,7 +397,7 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
             })
             .unwrap());
     }
-    let mixed_mp4 = mixed.finish().unwrap();
+    let mixed_mp4 = mixed.finish().unwrap().unwrap();
     let (mw, mh, mframes) = decode_mp4_rgb_frames(&ffmpeg, &mixed_mp4);
     assert_eq!((mw, mh), (160, 160));
     assert_eq!(mframes.len(), 24);
@@ -365,6 +422,182 @@ fn h264_constant_portrait_and_mid_call_rotations_export_upright_mp4() {
     assert!(
         r > 200 && g > 200 && b < 40,
         "270° run top not yellow: ({r},{g},{b})"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn failed_h264_transcode_falls_back_to_stream_copy_mp4() {
+    let Some(ffmpeg) = find_ffmpeg(None) else {
+        return;
+    };
+    if !probe_ffmpeg_capabilities(Some(&ffmpeg)).h264_encode {
+        return;
+    }
+    let dir = temp_dir("wx-rec-fallback");
+    let units = make_four_rotation_h264_units(&ffmpeg, &dir);
+
+    let mut fallback = RawVideoWriter::create(&dir, "fallback", CallVideoCodec::H264).unwrap();
+    for unit in &units[..6] {
+        assert!(fallback
+            .write_frame(RecordedVideoFrame {
+                codec: CallVideoCodec::H264,
+                bytes: unit,
+                flags: 0,
+                rotation_degrees: 90,
+                codec_config: None,
+            })
+            .unwrap());
+    }
+    fallback.close_raw_file().unwrap();
+    let broken_plan = VideoExportPlan::FilterComplex {
+        graph: "[0:v]nonexistent_filter_xyz[out]".to_string(),
+    };
+    let fallback_out =
+        fallback.export_with_plan(&ffmpeg, 1000, None, &broken_plan, FFMPEG_TRANSCODE_TIMEOUT);
+    assert_eq!(
+        fallback_out.extension().and_then(|e| e.to_str()),
+        Some("mp4"),
+        "expected stream-copy MP4 fallback when transcode fails"
+    );
+    let (fw, fh, fframes) = decode_mp4_rgb_frames(&ffmpeg, &fallback_out);
+    assert_eq!((fw, fh), (160, 96));
+    assert_eq!(fframes.len(), 6);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn h264_mid_call_resolution_change_keeps_full_size_and_rotation_alignment() {
+    let Some(ffmpeg) = find_ffmpeg(None) else {
+        return;
+    };
+    if !probe_ffmpeg_capabilities(Some(&ffmpeg)).h264_encode {
+        return;
+    }
+    let dir = temp_dir("wx-rec-resize");
+    let seg1_path = dir.join("seg1_160x96.h264");
+    let seg2_path = dir.join("seg2_320x192.h264");
+
+    // Segment 1: 160x96 @ 24 fps VUI, 6 frames, red on LEFT (needs 90° CW).
+    assert!(Command::new(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=160x96:r=24:d=0.25,drawbox=x=0:y=0:w=24:h=96:c=red:t=fill",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "100",
+            "-bf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "h264",
+        ])
+        .arg(&seg1_path)
+        .status()
+        .unwrap()
+        .success());
+
+    // Segment 2: 320x192 @ 15 fps VUI, 6 frames green on LEFT (90° CW) + 6 frames blue on TOP (0°).
+    assert!(Command::new(&ffmpeg)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x192:r=15:d=0.4,drawbox=x=0:y=0:w=48:h=192:c=green:t=fill",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=320x192:r=15:d=0.4,drawbox=x=0:y=0:w=320:h=48:c=blue:t=fill",
+            "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "100",
+            "-bf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-f",
+            "h264",
+        ])
+        .arg(&seg2_path)
+        .status()
+        .unwrap()
+        .success());
+
+    let seg1_units = split_h264_access_units(&fs::read(&seg1_path).unwrap());
+    let seg2_units = split_h264_access_units(&fs::read(&seg2_path).unwrap());
+    assert_eq!(seg1_units.len(), 6);
+    assert_eq!(seg2_units.len(), 12);
+
+    // Mixed orientation across a mid-call 160x96 -> 320x192 resolution change:
+    // frames 0..6 (160x96 @ 90°), frames 6..12 (320x192 @ 90°), frames 12..18 (320x192 @ 0°).
+    let mut writer = RawVideoWriter::create(&dir, "resize-mixed", CallVideoCodec::H264).unwrap();
+    for unit in &seg1_units {
+        assert!(writer
+            .write_frame(RecordedVideoFrame {
+                codec: CallVideoCodec::H264,
+                bytes: unit,
+                flags: 0,
+                rotation_degrees: 90,
+                codec_config: None,
+            })
+            .unwrap());
+    }
+    for (i, unit) in seg2_units.iter().enumerate() {
+        let rot = if i < 6 { 90 } else { 0 };
+        assert!(writer
+            .write_frame(RecordedVideoFrame {
+                codec: CallVideoCodec::H264,
+                bytes: unit,
+                flags: 0,
+                rotation_degrees: rot,
+                codec_config: None,
+            })
+            .unwrap());
+    }
+    assert_eq!(writer.canvas_size(), Some((320, 320)));
+    let mp4 = writer.finish().unwrap().unwrap();
+    let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, &mp4);
+    // Must export at the largest rotated size (320x320), not downscaled to 160x160.
+    assert_eq!((w, h), (320, 320));
+    assert_eq!(frames.len(), 18);
+
+    // Frame 3 (160x96, 90°): red bar rotated to TOP.
+    let (r, g, b) = pixel_rgb(&frames[3], w, 160, 16);
+    assert!(
+        r > 200 && g < 40 && b < 40,
+        "seg1 90° top not red: ({r},{g},{b})"
+    );
+    // Frame 9 (320x192, 90°): green bar rotated to TOP.
+    let (r, g, b) = pixel_rgb(&frames[9], w, 160, 16);
+    assert!(
+        g > 100 && r < 40 && b < 40,
+        "seg2 90° top not green: ({r},{g},{b})"
+    );
+    // Frame 15 (320x192, 0° AFTER resolution change): blue bar must remain at TOP of landscape
+    // band (y=64..256), proving timestamp-based overlay did not reset at the size change.
+    let (r, g, b) = pixel_rgb(&frames[15], w, 160, 80);
+    assert!(
+        b > 200 && r < 40 && g < 40,
+        "seg2 0° top not blue after resolution change: ({r},{g},{b})"
     );
 
     let _ = fs::remove_dir_all(&dir);
@@ -463,7 +696,7 @@ fn mid_call_h264_start_skips_leading_pframes_and_keeps_rotation_aligned() {
             .unwrap();
         assert_eq!(wrote, i >= 6, "unit {i} write mismatch");
     }
-    let mp4 = writer.finish().unwrap();
+    let mp4 = writer.finish().unwrap().unwrap();
     let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, &mp4);
     assert_eq!((w, h), (160, 160));
     assert_eq!(frames.len(), 12);
@@ -518,7 +751,7 @@ fn mjpeg_mixed_rotation_in_leading_dash_dir_exports_upright() {
     let j90 = make_jpeg(true);
     let j0 = make_jpeg(false);
 
-    let mut writer = RawVideoWriter::create(&dir, "mjpeg", CallVideoCodec::Jpeg).unwrap();
+    let mut writer = RawVideoWriter::create(&dir, "clip", CallVideoCodec::Jpeg).unwrap();
     for _ in 0..3 {
         writer
             .write_frame(RecordedVideoFrame {
@@ -541,7 +774,7 @@ fn mjpeg_mixed_rotation_in_leading_dash_dir_exports_upright() {
             })
             .unwrap();
     }
-    let mp4 = writer.finish().unwrap();
+    let mp4 = writer.finish().unwrap().unwrap();
     assert_eq!(mp4.extension().and_then(|e| e.to_str()), Some("mp4"));
     let (w, h, frames) = decode_mp4_rgb_frames(&ffmpeg, &mp4);
     assert_eq!((w, h), (96, 96));

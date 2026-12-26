@@ -876,7 +876,7 @@ impl CallRecorder {
         }
         if let Some(writer) = self.video_rx_tracks.get_mut(&track_id) {
             let _ = writer.write_frame(frame);
-            return Some(writer.raw_path.clone());
+            return writer.has_frames().then(|| writer.raw_path.clone());
         }
         None
     }
@@ -913,6 +913,7 @@ impl CallRecorder {
             video_rx_tracks: self
                 .video_rx_tracks
                 .iter()
+                .filter(|(_, w)| w.has_frames())
                 .map(|(&id, w)| (id, w.raw_path.display().to_string()))
                 .collect(),
             manifest: None,
@@ -936,7 +937,7 @@ impl CallRecorder {
             }
         }
         for (id, writer) in std::mem::take(&mut self.video_rx_tracks) {
-            if let Ok(path) = writer.finish() {
+            if let Ok(Some(path)) = writer.finish() {
                 self.finalized_video_rx.insert(id, path);
             }
         }
