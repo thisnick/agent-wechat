@@ -22,6 +22,7 @@ import { MomentMediaCache } from "./moments/moment-media-cache.ts";
 import { MessageRecall } from "./message-recall.ts";
 import { applyTranscriptPatch, applyTranslationPatch } from "./message-patch.ts";
 import { MessageReadingStore } from "./message-reading.ts";
+import { MessageRemindersStore, REMINDER_NOTIFICATION_THREADS } from "./message-reminders-helpers.ts";
 import { GroupMutations, validGroupReceipt } from "./group-creation.ts";
 import { ThreadFolding } from "./thread-folding.ts";
 import { ThreadPinning, ThreadMuting } from "./thread-pinning.ts";
@@ -66,6 +67,7 @@ export type Connection = {
   momentMedia: MomentMediaCache;
   ownCover: OwnCoverCache;
   messageReading: MessageReadingStore;
+  messageReminders: MessageRemindersStore;
   messageRecall: (message: NativeMessage) => MessageRecall;
   logout: (account: string) => Promise<NativeOperation>;
   clearLogout: (account: string) => void;
@@ -216,6 +218,7 @@ export async function connect(
   const stopReadingReconcile = session.subscribe(() => {
     if (messageReading.hasOverrides()) messageReading.reconcileMessages(session.snapshot().messages);
   });
+  const messageReminders = new MessageRemindersStore(client);
   const stopCache = persistent.onInvalidated((account) => {
     session.invalidateLocalCache(account);
     incomingMedia.clear(account);
@@ -223,6 +226,7 @@ export async function connect(
     momentMedia.clear(account);
     ownCover.clear(account);
     messageReading.clearAccount(account);
+    messageReminders.clearAccount(account);
     contactRemarkImages.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
@@ -239,6 +243,16 @@ export async function connect(
     invalidateCardAvatar(client, account, messageId);
   });
   const stopOwnProfileAvatar = session.onEvent((event, account) => {
+    if (
+      event.kind === "message.committed" &&
+      event.data.origin === "live" &&
+      event.data.direction === "incoming" &&
+      typeof event.data.threadId === "string" &&
+      REMINDER_NOTIFICATION_THREADS.has(event.data.threadId)
+    ) {
+      void messageReminders.refresh(account);
+      return;
+    }
     if (event.kind !== "contact.updated" || event.data.source !== "remote_sync") return;
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername && event.data.contactId === ownUsername) {
@@ -247,6 +261,7 @@ export async function connect(
   });
   const stopOwnProfileAvatarGap = session.onEventGap((account) => {
     messageReading.clearAccount(account);
+    void messageReminders.refresh(account);
     const ownUsername = session.snapshot().accounts.find((a) => a.id === account)?.ownUsername;
     if (ownUsername) void avatars.revalidateOwn(account, ownUsername).catch(() => {});
   });
@@ -263,6 +278,7 @@ export async function connect(
     momentMedia.clear(account);
     ownCover.clear(account);
     messageReading.clearAccount(account);
+    messageReminders.clearAccount(account);
     contactRemarkImages.clear(account);
     avatars.clear(account);
     clearCardAvatars(client, account);
@@ -351,6 +367,7 @@ export async function connect(
       momentMedia.clear(account);
       ownCover.clear(account);
       messageReading.clearAccount(account);
+      messageReminders.clearAccount(account);
       contactRemarkImages.clear(account);
       avatars.clear(account);
       clearCardAvatars(client, account);
@@ -392,6 +409,7 @@ export async function connect(
       momentMedia.close();
       ownCover.close();
       messageReading.close();
+      messageReminders.close();
       for (const recall of recalls.values()) recall.close();
       for (const pin of pins.values()) pin.close();
       for (const mute of mutes.values()) mute.close();
@@ -428,6 +446,7 @@ export async function connect(
     momentMedia,
     ownCover,
     messageReading,
+    messageReminders,
     messageRecall(message) {
       const key = JSON.stringify([message.accountId, message.id, message.serverId]);
       let recall = recalls.get(key);

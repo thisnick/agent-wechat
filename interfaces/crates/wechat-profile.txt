@@ -7,6 +7,7 @@ const wechat_profile::FAVORITE_SEARCH_DATABASE | &str | Path of the Favorites se
 const wechat_profile::MAX_CACHED_FILE_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_CACHED_MEDIA_BYTES | usize | MISSING DOC
 const wechat_profile::MAX_DAT_PLAINTEXT_BYTES | usize | MISSING DOC
+const wechat_profile::MAX_FAVORITE_BATCH | usize | Maximum number of `fav_db_item` rows read in one call to [`ProfileReader::favorite_items_batch`].
 const wechat_profile::MAX_FAVORITE_MEDIA_BYTES | usize | Largest Favorites attachment cached in the official profile (512 MiB).
 const wechat_profile::MAX_MEDIA_GROUP_TAIL | usize | The most messages a chat page adds after its last message so that it doesn't end inside a group of photos and videos. The official client has no such limit; a group sent from a phone or computer has at most nine members, and a received one has been seen with 16.
 const wechat_profile::MAX_MOMENT_CONTENT_BYTES | usize | Largest `SnsTimeLine.content` read or written.
@@ -15,6 +16,7 @@ const wechat_profile::MAX_MOMENT_NOTICES | usize | Most notices one read returns
 const wechat_profile::MAX_MOMENT_ROWS | usize | Most rows one page read returns.
 const wechat_profile::MAX_MOMENT_VIDEO_BYTES | usize | Largest video cached.
 const wechat_profile::MAX_PAYMENT_BATCH | usize | The most transfers or red packets one batch read takes or returns.
+const wechat_profile::MAX_STORED_MOMENT_BATCH | usize | Maximum number of raw `SnsTimeLine` rows returned in one call to [`ProfileReader::stored_timeline_rows`].
 const wechat_profile::MEDIA_GROUP_TIME_SECONDS | i64 | How long a group's first time stays in use for later members: the default of the official client's `clicfg_xwechat_message_group_time_outofdate_interval`, 30 days. A member that arrives later starts a new group time.
 const wechat_profile::MOMENT_ACTION_COMMENT | u32 | `SnsAction.Type` of a comment or a reply.
 const wechat_profile::MOMENT_ACTION_LIKE | u32 | `SnsAction.Type` of a like.
@@ -297,6 +299,8 @@ field wechat_profile::FavoriteSourceRow::trans_res_status | core::option::Option
 field wechat_profile::FavoriteSourceRow::update_time | u32 | Time the item last changed, in seconds. For a row not on the server yet, it and [`Self::local_id`] form the add request's client ID.
 field wechat_profile::FavoriteSourceRow::upload_error_code | i64 | The result of the last refused upload, or 0.
 field wechat_profile::FavoriteSourceRow::upload_status | core::option::Option<wechat_profile::favorites::FavoriteUploadStatus> | Stored upload status, or None for a value the official client does not write.
+field wechat_profile::FavoriteStorageStatus::pending_details_count | u64 | Number of `fav_db_item` rows whose details are still pending (`sync_status IN (1, 2)` and `(server_id & 0xffffffff) != 0`).
+field wechat_profile::FavoriteStorageStatus::synced | bool | Whether `fav_sync_key` is stored in `favorite.db`'s `config` table.
 field wechat_profile::FavoriteTag::id | u32 | Server ID of the tag.
 field wechat_profile::FavoriteTag::item_count | u64 | Number of items linked to the tag.
 field wechat_profile::FavoriteTag::local_id | i64 | Row ID in `fav_tag_db_item`.
@@ -1016,6 +1020,12 @@ field wechat_profile::StickerPackRecord::payment_status | i64 | Retained payment
 field wechat_profile::StickerPackRecord::remove_time | i64 | Retained removal timestamp.
 field wechat_profile::StickerPackRecord::sort_order | i64 | Official package ordering value.
 field wechat_profile::StickerPackRecord::store_icon_url | alloc::string::String | Private native icon source.
+field wechat_profile::StoredMomentRow::content | alloc::string::String | Stored `<SnsDataItem>` or `<TimelineObject>` XML from `SnsTimeLine.content` (empty when NULL).
+field wechat_profile::StoredMomentRow::tid | u64 | Unsigned 64-bit post ID.
+field wechat_profile::StoredMomentRow::user_name | alloc::string::String | Author's WeChat ID from `SnsTimeLine.user_name` (empty when NULL).
+field wechat_profile::StoredMomentsCoverage::has_database | bool | Whether `sns/sns.db` is present and readable in the profile.
+field wechat_profile::StoredMomentsCoverage::has_gaps | bool | Whether the break-flag table for the scope (`SnsMainTimeLineBreakFlag` for the feed, or `SnsUserTimeLineBreakFlagV2` for an author) records a gap not explained by `terminal_tid`.
+field wechat_profile::StoredMomentsCoverage::saved_count | u64 | Number of stored `SnsTimeLine` rows in scope (scoped to `author` when given).
 field wechat_profile::TableSchema::columns | alloc::vec::Vec<wechat_profile::schema::ColumnSchema> | MISSING DOC
 field wechat_profile::TableSchema::definition | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::TableSchema::indexes | alloc::vec::Vec<wechat_profile::schema::IndexSchema> | MISSING DOC
@@ -1143,6 +1153,7 @@ fn wechat_profile::ProfileReader::cached_hardlink_file | fn(&self, kind: wechat_
 fn wechat_profile::ProfileReader::cached_image | fn(&self, id: &wechat_profile::model::SourceMessageId, quality: wechat_profile::model::ImageQuality) -> wechat_profile::Result<wechat_profile::model::CachedImage> | Resolve one exact local message through its message-resource binding or advertised original hash and hardlink namespace. Ambiguous groups are rejected. Standard and Thumbnail require the exact resource basename/type/status/encoded-size join; Original accepts either that exact resource join (type 65537, including server-transcoded JPEG copies) or the XML content MD5. A filename suffix alone is not a quality proof.
 fn wechat_profile::ProfileReader::cached_voice | fn(&self, database: &str, chat: &str, local_id: &str, server_id: core::option::Option<&str>) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one exact cached voice record. The supplied media-shard namespace is explicit; its Name2Id is not interchangeable with the message shard.
 fn wechat_profile::ProfileReader::contact | fn(&self, username: &str) -> wechat_profile::Result<wechat_profile::model::Contact> | Read one retained contact or group row by its exact username, including deleted rows. Callers must check its flags before admitting mutations. Missing rows return `NotCached`; duplicate usernames return `InvalidMetadata`.
+fn wechat_profile::ProfileReader::contact_aliases | fn(&self) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>> | Read non-empty WeChat ID aliases (`alias`) from `contact.db`, keyed by username. Returns an empty map when `contact.db` is unavailable or an older readable layout has no `alias` column.
 fn wechat_profile::ProfileReader::contact_for_request | fn(&self, username: &str) -> wechat_profile::Result<core::option::Option<wechat_profile::model::Contact>> | Resolve the saved contact for an ordinary or encrypted request identity. An @stranger alias is tried first and must identify exactly one row; ordinary identities use the canonical username lookup. No relationship is inferred from the lookup alone; inspect membership flags.
 fn wechat_profile::ProfileReader::contact_labels | fn(&self) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::contact_labels::ProfileContactLabel>> | Read the account's labels in `sort_order_` order. A profile without `contact.db` has none. No network access.
 fn wechat_profile::ProfileReader::contact_pinyin | fn(&self) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::model::ContactPinyin>> | Read stored phonetic sort fields from `contact.db`, keyed by username. Returns an empty map when `contact.db` is unavailable; columns absent from an older readable layout are returned as `None`.
@@ -1153,8 +1164,10 @@ fn wechat_profile::ProfileReader::coverage | fn(&self) -> wechat_profile::model:
 fn wechat_profile::ProfileReader::decode_dat | fn(&self, bytes: &[u8]) -> wechat_profile::Result<(alloc::vec::Vec<u8>, wechat_profile::dat::DatLayout)> | MISSING DOC
 fn wechat_profile::ProfileReader::favorite_item | fn(&self, id: u32) -> wechat_profile::Result<core::option::Option<wechat_profile::favorites::read::FavoriteItem>> | One stored favorite by server ID, including one whose details have not been fetched yet.
 fn wechat_profile::ProfileReader::favorite_items | fn(&self, query: &wechat_profile::favorites::read::FavoriteQuery) -> wechat_profile::Result<wechat_profile::favorites::read::FavoritePage> | Stored favorites, newest `update_time` first and then by row, with optional type and tag filters. Rows not on the server yet (server ID 0) are left out. A cursor continues after the last item it returned, so it stays valid while sync writes; an item changed meanwhile can move to a page already read.
+fn wechat_profile::ProfileReader::favorite_items_batch | fn(&self, item_type: core::option::Option<i32>, tag: core::option::Option<u32>, after: core::option::Option<(u32, i64)>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::favorites::read::FavoriteItem>> | Read up to `limit` (1 to [`MAX_FAVORITE_BATCH`]) stored favorites newest-first (`COALESCE(update_time, 0) DESC, local_id DESC`), skipping rows not on the server (`COALESCE(server_id, 0) != 0`), with optional type and tag filters and continuing strictly after `after` (`(update_time, local_id)`). Each returned item includes its linked tag IDs. Returns an empty list when `favorite.db` is absent.
 fn wechat_profile::ProfileReader::favorite_pending_ids | fn(&self, after_local_id: i64, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::favorites::read::FavoritePending>> | Up to `limit` items whose details need fetching (sync status 1 or 2) with a row ID above `after_local_id`, oldest row first, one entry per server ID. Page through them by passing the last returned [`FavoritePending::local_id`] back as `after_local_id` (0 to start). An item with two rows on either side of `after_local_id` appears on both pages, so skip IDs already handled while paging. Fetch them in batches of the size the server accepts and store the results with [`apply_favorite_details`].
 fn wechat_profile::ProfileReader::favorite_source_rows | fn(&self, source_id: &str) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::favorites::read::FavoriteSourceRow>> | Every row whose source ID is `source_id`, rows on the server first and then by row ID. The official client looks a message up this way before it adds it, to change the favorite it already has instead.
+fn wechat_profile::ProfileReader::favorite_storage_status | fn(&self) -> wechat_profile::Result<wechat_profile::favorites::read::FavoriteStorageStatus> | Sync and pending-detail status of stored Favorites in `favorite.db`. Returns `synced: false` and `pending_details_count: 0` when `favorite.db` is absent.
 fn wechat_profile::ProfileReader::favorite_sync_key | fn(&self, key: wechat_profile::favorites::FavoriteSyncKey) -> wechat_profile::Result<core::option::Option<alloc::vec::Vec<u8>>> | The stored server sync cursor, None before the first stored page or when the profile has no Favorites database.
 fn wechat_profile::ProfileReader::favorite_tags | fn(&self) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::favorites::read::FavoriteTag>> | Stored tags in server sequence order, each with its number of items.
 fn wechat_profile::ProfileReader::generation | fn(&self) -> &str | MISSING DOC
@@ -1206,6 +1219,8 @@ fn wechat_profile::ProfileReader::saved_stickers | fn(&self) -> wechat_profile::
 fn wechat_profile::ProfileReader::schemas | fn(&self) -> &[wechat_profile::schema::SchemaReport] | MISSING DOC
 fn wechat_profile::ProfileReader::sticker_pack_files | fn(&self, pack: &str) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sticker_packs::StickerPackFileRecord>> | Read bounded original/thumbnail slice descriptors in native ordinal order. The caller decrypts the complete aggregate before applying these offsets.
 fn wechat_profile::ProfileReader::stored_moments | fn(&self, timeline: &wechat_profile::sns::db::MomentTimeline, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::MomentRow>> | [`Self::moments`] for a list whose gaps are never filled from the server, such as [`MomentTimeline::pinned`]: a listed post with no `SnsTimeLine` row is left out and the list goes on below it.
+fn wechat_profile::ProfileReader::stored_moments_coverage | fn(&self, author: core::option::Option<&str>, terminal_tid: core::option::Option<u64>) -> wechat_profile::Result<wechat_profile::sns::reader::StoredMomentsCoverage> | Lightweight coverage summary of stored Moments in `sns/sns.db`: count of stored listed `SnsTimeLine` rows (scoped to `author` when given, requiring a row in `SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`) and whether the corresponding break-flag table records any gap (`break_flag != 0`). When `terminal_tid` is supplied for a timeline whose end has been reached (the official client leaves `break_flag = 1` on the oldest row), a break flag on `terminal_tid` alone does not count as a gap unless older rows exist below it in the break-flag table. Returns `has_database: false` when `sns/sns.db` is absent.
+fn wechat_profile::ProfileReader::stored_timeline_rows | fn(&self, author: core::option::Option<&str>, before: core::option::Option<u64>, limit: usize) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::sns::reader::StoredMomentRow>> | Read up to `limit` (1 to [`MAX_STORED_MOMENT_BATCH`]) stored listed rows from `SnsTimeLine`, newest first by unsigned 64-bit post ID (`ORDER BY (tid < 0) DESC, tid DESC`). Only rows currently listed in the feed (`SnsMainTimeLineBreakFlag`) or an album (`SnsUserTimeLineBreakFlagV2`) are returned, so posts removed from lists by deletion or window replacement (as well as posts fetched only individually by ID via CGI 210) are excluded. Optionally scopes to `author` (`user_name = ?`) and continues strictly below `before` in unsigned 64-bit order. Returns an empty list when `sns/sns.db` is absent.
 fn wechat_profile::ProfileReader::thread_exists | fn(&self, username: &str) -> wechat_profile::Result<bool> | MISSING DOC
 fn wechat_profile::ProfileReader::thread_folded | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Read the saved fold ("Minimized Groups") setting for a page of chats in one query, as the official client tests it: a joined group's `contact.flag` bit `0x10000000`, an ordinary contact's `extra_buffer` field 37 bit `0x80`, and a WeCom chat's `extra_buffer` field 7 bit `0x80`. A direct contact whose row has no field 37 and was never rebuilt from a whole record, an unreadable `extra_buffer`, an incomplete identity or an unsupported built-in peer stays unknown.
 fn wechat_profile::ProfileReader::thread_muted | fn(&self, threads: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, core::option::Option<bool>>> | Derive notification preferences for a page without refreshing contacts. Direct contacts and groups use different official fields; incomplete identities and unexpected values remain unknown.
@@ -1451,6 +1466,7 @@ impl core::clone::Clone for wechat_profile::FavoritePending | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteQuery | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteSourceRow | impl | -
+impl core::clone::Clone for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteSyncKey | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::clone::Clone for wechat_profile::FavoriteTag | impl | -
@@ -1574,6 +1590,8 @@ impl core::clone::Clone for wechat_profile::StickerPackCacheKind | impl | -
 impl core::clone::Clone for wechat_profile::StickerPackCaptionRecord | impl | -
 impl core::clone::Clone for wechat_profile::StickerPackFileRecord | impl | -
 impl core::clone::Clone for wechat_profile::StickerPackRecord | impl | -
+impl core::clone::Clone for wechat_profile::StoredMomentRow | impl | -
+impl core::clone::Clone for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::clone::Clone for wechat_profile::TableSchema | impl | -
 impl core::clone::Clone for wechat_profile::Thread | impl | -
 impl core::clone::Clone for wechat_profile::ThreadExitReadOutcome | impl | -
@@ -1619,6 +1637,7 @@ impl core::cmp::Eq for wechat_profile::FavoritePending | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteQuery | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteSourceRow | impl | -
+impl core::cmp::Eq for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteSyncKey | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::cmp::Eq for wechat_profile::FavoriteTag | impl | -
@@ -1684,6 +1703,8 @@ impl core::cmp::Eq for wechat_profile::SourceMessageId | impl | -
 impl core::cmp::Eq for wechat_profile::StagedMoment | impl | -
 impl core::cmp::Eq for wechat_profile::StagedMomentError | impl | -
 impl core::cmp::Eq for wechat_profile::StagedMomentNotice | impl | -
+impl core::cmp::Eq for wechat_profile::StoredMomentRow | impl | -
+impl core::cmp::Eq for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::cmp::Eq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::Eq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::Eq for wechat_profile::TransferRecord | impl | -
@@ -1725,6 +1746,7 @@ impl core::cmp::PartialEq for wechat_profile::FavoritePending | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteQuery | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteSourceRow | impl | -
+impl core::cmp::PartialEq for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteSyncKey | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::cmp::PartialEq for wechat_profile::FavoriteTag | impl | -
@@ -1794,6 +1816,8 @@ impl core::cmp::PartialEq for wechat_profile::SqlValue | impl | -
 impl core::cmp::PartialEq for wechat_profile::StagedMoment | impl | -
 impl core::cmp::PartialEq for wechat_profile::StagedMomentError | impl | -
 impl core::cmp::PartialEq for wechat_profile::StagedMomentNotice | impl | -
+impl core::cmp::PartialEq for wechat_profile::StoredMomentRow | impl | -
+impl core::cmp::PartialEq for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::cmp::PartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::cmp::PartialEq for wechat_profile::TransferRecord | impl | -
@@ -1818,6 +1842,7 @@ impl core::default::Default for wechat_profile::FavoriteDeletionsApplied | impl 
 impl core::default::Default for wechat_profile::FavoriteDetailsApplied | impl | -
 impl core::default::Default for wechat_profile::FavoriteItemPageApplied | impl | -
 impl core::default::Default for wechat_profile::FavoriteQuery | impl | -
+impl core::default::Default for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::default::Default for wechat_profile::FavoriteTagPageApplied | impl | -
 impl core::default::Default for wechat_profile::ListQuery | impl | -
 impl core::default::Default for wechat_profile::MessageQuery | impl | -
@@ -1858,6 +1883,7 @@ impl core::default::Default for wechat_profile::ReadOptions | impl | -
 impl core::default::Default for wechat_profile::RemovedOpenImContact | impl | -
 impl core::default::Default for wechat_profile::SavedStickerRecord | impl | -
 impl core::default::Default for wechat_profile::StickerPackRecord | impl | -
+impl core::default::Default for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::default::Default for wechat_profile::WalConversionReport | impl | -
 impl core::error::Error for wechat_profile::ProfileError | impl | -
 impl core::fmt::Debug for wechat_profile::AccountPosition | impl | -
@@ -1910,6 +1936,7 @@ impl core::fmt::Debug for wechat_profile::FavoritePending | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteQuery | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteSourceRow | impl | -
+impl core::fmt::Debug for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteSyncKey | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::fmt::Debug for wechat_profile::FavoriteTag | impl | -
@@ -2004,6 +2031,8 @@ impl core::fmt::Debug for wechat_profile::SqlValue | impl | -
 impl core::fmt::Debug for wechat_profile::StickerPackCacheKind | impl | -
 impl core::fmt::Debug for wechat_profile::StickerPackCaptionRecord | impl | -
 impl core::fmt::Debug for wechat_profile::StickerPackFileRecord | impl | -
+impl core::fmt::Debug for wechat_profile::StoredMomentRow | impl | -
+impl core::fmt::Debug for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::fmt::Debug for wechat_profile::TableSchema | impl | -
 impl core::fmt::Debug for wechat_profile::Thread | impl | -
 impl core::fmt::Debug for wechat_profile::ThreadExitReadOutcome | impl | -
@@ -2028,6 +2057,7 @@ impl core::marker::Copy for wechat_profile::FavoriteChannelsKind | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::Copy for wechat_profile::FavoritePending | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSearchReindex | impl | -
+impl core::marker::Copy for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSyncKey | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::marker::Copy for wechat_profile::FavoriteTransferStatus | impl | -
@@ -2050,6 +2080,7 @@ impl core::marker::Copy for wechat_profile::OwnProfilePatchOutcome | impl | -
 impl core::marker::Copy for wechat_profile::RedPacketUpdate | impl | -
 impl core::marker::Copy for wechat_profile::SavedKeyInfoPublication | impl | -
 impl core::marker::Copy for wechat_profile::StickerPackCacheKind | impl | -
+impl core::marker::Copy for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::marker::Copy for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::Copy for wechat_profile::TransferSide | impl | -
 impl core::marker::Copy for wechat_profile::VerifiedImageQuality | impl | -
@@ -2085,6 +2116,7 @@ impl core::marker::StructuralPartialEq for wechat_profile::FavoritePending | imp
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteQuery | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSearchReindex | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSourceRow | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::FavoriteStorageStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSyncKey | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteSyncStatus | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::FavoriteTag | impl | -
@@ -2154,6 +2186,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::SqlValue | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::StagedMoment | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::StagedMomentError | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::StagedMomentNotice | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::StoredMomentRow | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::StoredMomentsCoverage | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ThreadExitReadOutcome | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferQueryUpdate | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::TransferRecord | impl | -
@@ -2340,6 +2374,7 @@ struct wechat_profile::FavoritePage | struct { public fields } | One page of fav
 struct wechat_profile::FavoritePending | struct { public fields } | An item whose details need fetching, from [`ProfileReader::favorite_pending_ids`].
 struct wechat_profile::FavoriteQuery | struct { public fields } | Filters and paging for [`ProfileReader::favorite_items`].
 struct wechat_profile::FavoriteSourceRow | struct { public fields } | One `fav_db_item` row with a given source ID, from [`ProfileReader::favorite_source_rows`], including rows not on the server yet.
+struct wechat_profile::FavoriteStorageStatus | #[non_exhaustive] struct { public fields } | Sync and pending-detail status of stored Favorites in `favorite.db`, from [`ProfileReader::favorite_storage_status`].
 struct wechat_profile::FavoriteTag | struct { public fields } | One stored tag.
 struct wechat_profile::FavoriteTagChange | struct { public fields } | One tag change from a Favorites tag sync page (selector 4).
 struct wechat_profile::FavoriteTagPageApplied | struct { public fields } | What [`apply_favorite_tag_page`] changed.
@@ -2453,6 +2488,8 @@ struct wechat_profile::StagedMomentNotice | struct { public fields } | One `SnsM
 struct wechat_profile::StickerPackCaptionRecord | struct { public fields } | One official localized caption, independent of a custom editable name.
 struct wechat_profile::StickerPackFileRecord | struct { public fields } | One item slice in the decrypted original and thumbnail aggregates.
 struct wechat_profile::StickerPackRecord | struct { public fields } | Complete official package record, including independent content readiness.
+struct wechat_profile::StoredMomentRow | #[non_exhaustive] struct { public fields } | One raw stored row from `SnsTimeLine`, returned by [`ProfileReader::stored_timeline_rows`].
+struct wechat_profile::StoredMomentsCoverage | #[non_exhaustive] struct { public fields } | Local coverage of stored Moments in `sns/sns.db`, returned by [`ProfileReader::stored_moments_coverage`].
 struct wechat_profile::TableSchema | struct { public fields } | MISSING DOC
 struct wechat_profile::Thread | struct { public fields } | MISSING DOC
 struct wechat_profile::ThreadExitReadProjection | struct { public fields } | MISSING DOC

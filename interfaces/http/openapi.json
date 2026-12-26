@@ -2927,6 +2927,29 @@
               "null"
             ]
           },
+          "pendingDetailsCount": {
+            "description": "Set on `search` responses: count of stored favorites whose details are still\npending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits\nrefreshed details while its previously stored body remains searchable). Omitted\non unfiltered listings.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "Set on `search` responses: `true` when the scan exhausted stored favorites or\nfilled the page with an exact `nextCursor`, `false` when it hit the per-page\nrow scan budget so `nextCursor` continues scanning older rows. Omitted on\nunfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "synced": {
+            "description": "Set on `search` responses: whether Favorites has completed at least one sync\npass (`fav_sync_key` exists in `favorite.db`). Omitted on unfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "usage": {
             "anyOf": [
               {
@@ -3258,6 +3281,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "search": {
+            "description": "Search saved favorites locally without syncing from WeChat (up to 256 bytes;\nwhitespace-separated terms must all match). The name `query` is accepted too.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -8331,6 +8361,29 @@
               "string",
               "null"
             ]
+          },
+          "partial": {
+            "description": "Set on `search` responses: `true` when local Moments storage may be\nincomplete — always `true` when `author` is omitted; with `author`,\n`true` when `sns.db` is missing, has break-flag gaps, or has not reached\nthe end of that album. Omitted on unfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "savedCount": {
+            "description": "Set on `search` responses: count of stored listed posts in `sns.db`\nwithin the requested scope (posts listed in `SnsMainTimeLineBreakFlag`\nor `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes\nany deleted post whose album row awaits refresh). Omitted on unfiltered\nlistings.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "scanComplete": {
+            "description": "Set on `search` responses: `true` when the scan exhausted stored posts or\nfilled the page with an exact `next` cursor, `false` when it hit the per-page\nrow scan budget so `next` continues scanning older stored posts. Omitted on\nunfiltered listings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -8954,16 +9007,23 @@
             ]
           },
           "pinned": {
-            "description": "List only the posts `author` pinned to the top of their album, newest\nfirst. The first page is read from WeChat. Needs `author`.",
+            "description": "List only the posts `author` pinned to the top of their album, newest\nfirst. The first page is read from WeChat. Needs `author` and cannot be\ncombined with `search`.",
             "type": [
               "boolean",
               "null"
             ]
           },
           "refresh": {
-            "description": "Read this page from WeChat again even when its posts are stored. The\nfirst page is always read from WeChat.",
+            "description": "Read this page from WeChat again even when its posts are stored. The\nfirst page is always read from WeChat. Cannot be combined with `search`.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "search": {
+            "description": "Search saved Moments locally in `sns.db` without contacting WeChat (up\nto 256 bytes; whitespace-separated terms must all match). Cannot be\ncombined with `refresh` or `pinned`. The name `query` is accepted too.",
+            "type": [
+              "string",
               "null"
             ]
           }
@@ -19582,7 +19642,7 @@
             ]
           }
         ],
-        "summary": "List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.",
+        "summary": "List saved favorites, newest change first, or search saved favorites locally with search without syncing from WeChat. Without search, reading the first page also starts reading changes from WeChat in the background.",
         "tags": [
           "favorites"
         ],
@@ -24451,7 +24511,7 @@
             ]
           }
         ],
-        "summary": "List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.",
+        "summary": "List the feed, one person's album or the posts they pinned to it, newest first, or locally search saved posts in sns.db with search without contacting WeChat. Without search, the first page is read from WeChat and stored in the profile.",
         "tags": [
           "moments"
         ],

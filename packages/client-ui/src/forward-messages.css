@@ -50,8 +50,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 14px;
-  padding: 12px 16px;
+  gap: 8px 12px;
+  padding: 10px 14px;
   border-top: 1px solid var(--line);
   background: var(--surface, #fff);
 }
@@ -64,6 +64,7 @@
 .forward-selection-meta strong {
   font-size: 13.5px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .forward-selection-meta small {
   font-size: 12px;
@@ -73,10 +74,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .forward-selection-actions button {
-  padding: 7px 12px;
+  padding: 7px 10px;
   border-radius: 8px;
   border: 1px solid var(--line);
   background: var(--surface, #fff);
@@ -87,12 +88,22 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  white-space: nowrap;
 }
-.forward-selection-actions button:hover:not(:disabled) {
+.forward-selection-actions button .icon {
+  width: 15px;
+  height: 15px;
+}
+.forward-selection-actions button:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--accent-soft);
 }
-.forward-selection-actions button:disabled {
+.forward-selection-actions button:focus-visible {
+  outline: 2px solid var(--accent, #07c160);
+  outline-offset: 2px;
+}
+.forward-selection-actions button:disabled,
+.forward-selection-actions button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -101,7 +112,7 @@
   border-color: var(--accent, #07c160);
   color: #fff;
 }
-.forward-selection-actions button.forward-primary-btn:hover:not(:disabled) {
+.forward-selection-actions button.forward-primary-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   filter: brightness(0.95);
 }
 
