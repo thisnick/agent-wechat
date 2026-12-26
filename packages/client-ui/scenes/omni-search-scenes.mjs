@@ -100,6 +100,8 @@ export const omniSearchScenes = [
       expect(oaLookups).toBe(0);
       await onWechat.locator("[cmdk-item]").filter({ hasText: "Find Official Account “harbourweather”" }).click();
       await expect(onWechat.locator("[cmdk-item]").filter({ hasText: "Harbour Weather" })).toBeVisible();
+      await expect(input).toBeFocused();
+      await expect(search.locator('[cmdk-item][data-selected="true"]')).toHaveAttribute("data-value", "wechat:official_account:found");
       await expect(onWechat.locator(".omni-kind-tag.is-official")).toHaveText("Official account");
       await expect(onWechat.locator(".omni-kind-tag.is-person")).toHaveText("Person");
       expect(oaLookups).toBe(1);

@@ -1296,6 +1296,9 @@ function Chats({
           scope={omniScope}
           suspended={requestSelection !== null}
           requests={requests.items}
+          contacts={state.contacts}
+          officialAccounts={officialAccounts.accounts}
+          officialAccountsVersion={officialAccounts.membershipVersion}
           onFollowOfficialAccount={officialAccounts.followAccount}
           close={() => setOmniScope(null)}
           review={setRequestSelection}

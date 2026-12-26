@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import type { FollowOfficialAccountRequest, NativeContactRequest, OfficialAccountSearchResult } from "@agent-wechat/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { FollowOfficialAccountRequest, NativeContact, NativeContactRequest, OfficialAccount, OfficialAccountSearchResult } from "@agent-wechat/shared";
 import { ArticleReaderDialog } from "./article-reader.tsx";
 import type { Connection } from "./connection.ts";
 import type { RequestSelection } from "./contact-requests.tsx";
@@ -7,11 +7,16 @@ import { router } from "./router.ts";
 import { OmniOfficialAccountPreviewDialog } from "./omni-search/omni-oa-preview-dialog.tsx";
 import { OmniSearchDialog } from "./omni-search/omni-search-dialog.tsx";
 import { OmniWechatCache, type OmniArticleSelection } from "./omni-search/omni-search-types.ts";
+import { contactsMembershipSignature, officialAccountsMembershipSignature, requestsListSignature } from "./omni-search/omni-wechat-sync.ts";
 
 /**
  * Account-scoped host mounting OmniSearch alongside its in-place Saved Article
  * reader and unfollowed Official Account preview/follow dialog so `main.tsx`
  * stays small and isolated from search modal state.
+ *
+ * Also invalidates the session-scoped `OmniWechatCache` whenever contacts,
+ * friend requests, or Official Account follow state change — even while the
+ * search dialog is closed.
  */
 export function OmniSearchHost({
   connection,
@@ -19,7 +24,11 @@ export function OmniSearchHost({
   here,
   scope,
   requests,
+  contacts = [],
+  officialAccounts = [],
+  officialAccountsVersion = 0,
   suspended,
+  wechatCache,
   onFollowOfficialAccount,
   close,
   open,
@@ -30,18 +39,83 @@ export function OmniSearchHost({
   here: { server: string; account: string };
   scope: string | null;
   requests: NativeContactRequest[];
+  contacts?: NativeContact[];
+  officialAccounts?: OfficialAccount[];
+  officialAccountsVersion?: number;
   suspended: boolean;
+  /** Optional injected cache instance for tests; defaults to a host-owned session cache. */
+  wechatCache?: OmniWechatCache;
   onFollowOfficialAccount: (input: FollowOfficialAccountRequest, idempotencyKey?: string) => Promise<string | null>;
   close: () => void;
   open: (thread: string, message?: string) => void;
   review: (selection: RequestSelection) => void;
 }) {
-  const wechatCacheRef = useRef<OmniWechatCache | null>(null);
-  if (!wechatCacheRef.current) {
+  const wechatCacheRef = useRef<OmniWechatCache | null>(wechatCache ?? null);
+  if (wechatCache) {
+    wechatCacheRef.current = wechatCache;
+  } else if (!wechatCacheRef.current) {
     wechatCacheRef.current = new OmniWechatCache();
   }
+  const cache = wechatCacheRef.current;
+
   const [articleSelection, setArticleSelection] = useState<OmniArticleSelection | null>(null);
   const [oaPreview, setOaPreview] = useState<OfficialAccountSearchResult | null>(null);
+
+  // Invalidate cached On WeChat results on account relationship events even while closed.
+  useEffect(() => {
+    const offEvent = connection.session.onEvent?.((event, eventAccount) => {
+      if (eventAccount !== account) return;
+      if (event.kind === "friend_request.updated") {
+        cache.clearAccountTarget(account, "person");
+      } else if (event.kind === "contact.updated" || (event.kind === "metadata.changed" && event.data.kind === "contacts")) {
+        cache.clearAccount(account);
+      }
+    });
+    const offGap = connection.session.onEventGap?.((gapAccount) => {
+      if (gapAccount === account) cache.clearAccount(account);
+    });
+    const offSignOut = connection.session.onSignedOut?.((signedOutAccount) => {
+      if (signedOutAccount === account) cache.clearAccount(account);
+    });
+    return () => {
+      offEvent?.();
+      offGap?.();
+      offSignOut?.();
+    };
+  }, [connection, account, cache]);
+
+  // Also invalidate when client-side lists or Official Account follow/unfollow actions change.
+  const requestsSig = useMemo(() => requestsListSignature(requests), [requests]);
+  const contactsSig = useMemo(() => contactsMembershipSignature(contacts), [contacts]);
+  const officialAccountsSig = useMemo(() => officialAccountsMembershipSignature(officialAccounts), [officialAccounts]);
+  const prevStateRef = useRef({
+    account,
+    requestsSig,
+    contactsSig,
+    officialAccountsSig,
+    officialAccountsVersion,
+  });
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = {
+      account,
+      requestsSig,
+      contactsSig,
+      officialAccountsSig,
+      officialAccountsVersion,
+    };
+    if (prev.account !== account) return;
+    if (prev.requestsSig !== requestsSig) {
+      cache.clearAccountTarget(account, "person");
+    }
+    if (prev.contactsSig !== contactsSig) {
+      cache.clearAccount(account);
+    }
+    if (prev.officialAccountsSig !== officialAccountsSig || prev.officialAccountsVersion !== officialAccountsVersion) {
+      cache.clearAccountTarget(account, "official_account");
+    }
+  }, [account, cache, requestsSig, contactsSig, officialAccountsSig, officialAccountsVersion]);
 
   return (
     <>
@@ -52,8 +126,9 @@ export function OmniSearchHost({
           here={here}
           initialScope={scope}
           requests={requests}
+          contacts={contacts}
           suspended={suspended}
-          wechatCache={wechatCacheRef.current}
+          wechatCache={cache}
           close={close}
           open={open}
           review={review}
@@ -83,7 +158,7 @@ export function OmniSearchHost({
           match={oaPreview}
           onFollow={async (input, idempotencyKey) => {
             const canonical = await onFollowOfficialAccount(input, idempotencyKey);
-            wechatCacheRef.current?.clearAccount(account);
+            cache.clearAccountTarget(account, "official_account");
             return canonical;
           }}
           onOpenExisting={(id) => router.push({ name: "official-account", ...here, officialAccount: id })}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { NativeApiError } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { contactDiscoveryError } from "../contact-privacy.ts";
 import { t } from "../i18n.ts";
@@ -28,9 +29,9 @@ const IDLE_ENTRIES: Record<WechatLookupTarget, WechatLookupEntryState> = {
   official_account: { status: "idle" },
 };
 
-function initialEntryFromCache(cache: OmniWechatCache, account: string, target: WechatLookupTarget, trimmed: string): WechatLookupEntryState {
+function initialEntryFromCache(cache: OmniWechatCache, account: string, target: WechatLookupTarget, trimmed: string, nowMs: number): WechatLookupEntryState {
   if (!trimmed) return { status: "idle" };
-  const cached = cache.get(account, target, trimmed);
+  const cached = cache.get(account, target, trimmed, nowMs);
   if (!cached) return { status: "idle" };
   if (cached.kind === "found") return { status: "found", payload: cached.payload };
   return { status: "not_found" };
@@ -50,21 +51,23 @@ export function useOmniWechatLookup({
   account,
   query,
   cache,
+  now = Date.now,
 }: {
   connection: Connection;
   account: string;
   query: string;
   cache: OmniWechatCache;
+  now?: () => number;
 }): OmniWechatLookupState {
   const trimmed = query.trim();
   const lookupKey = `${account}\0${trimmed}`;
-  const readCachedEntries = useCallback(
-    (): Record<WechatLookupTarget, WechatLookupEntryState> => ({
-      person: initialEntryFromCache(cache, account, "person", trimmed),
-      official_account: initialEntryFromCache(cache, account, "official_account", trimmed),
-    }),
-    [cache, account, trimmed],
-  );
+  const readCachedEntries = useCallback((): Record<WechatLookupTarget, WechatLookupEntryState> => {
+    const currentMs = now();
+    return {
+      person: initialEntryFromCache(cache, account, "person", trimmed, currentMs),
+      official_account: initialEntryFromCache(cache, account, "official_account", trimmed, currentMs),
+    };
+  }, [cache, account, trimmed, now]);
   const [entriesState, setEntriesState] = useState<{ key: string; entries: Record<WechatLookupTarget, WechatLookupEntryState> }>(() => ({
     key: lookupKey,
     entries: readCachedEntries(),
@@ -106,24 +109,24 @@ export function useOmniWechatLookup({
 
   // Re-enable Try again automatically when any active cooldown expires.
   useEffect(() => {
-    const now = Date.now();
+    const currentMs = now();
     const soonest = Math.min(
-      cooldownUntil.person > now ? cooldownUntil.person : Number.POSITIVE_INFINITY,
-      cooldownUntil.official_account > now ? cooldownUntil.official_account : Number.POSITIVE_INFINITY,
+      cooldownUntil.person > currentMs ? cooldownUntil.person : Number.POSITIVE_INFINITY,
+      cooldownUntil.official_account > currentMs ? cooldownUntil.official_account : Number.POSITIVE_INFINITY,
     );
     if (!Number.isFinite(soonest)) return;
     const timer = setTimeout(
       () => {
-        const expiredNow = Date.now();
+        const expiredNow = now();
         setCooldownUntil((current) => ({
           person: current.person > expiredNow ? current.person : 0,
           official_account: current.official_account > expiredNow ? current.official_account : 0,
         }));
       },
-      Math.max(50, soonest - now + 20),
+      Math.max(50, soonest - currentMs + 20),
     );
     return () => clearTimeout(timer);
-  }, [cooldownUntil]);
+  }, [cooldownUntil, now]);
 
   const cancel = useCallback(
     (target: WechatLookupTarget) => {
@@ -151,22 +154,22 @@ export function useOmniWechatLookup({
     (target: WechatLookupTarget, bypassThrottle: boolean) => {
       if (!trimmed || controllersRef.current[target]) return;
 
-      const now = Date.now();
+      const currentMs = now();
       if (!bypassThrottle) {
-        const cached = cache.get(account, target, trimmed, now);
+        const cached = cache.get(account, target, trimmed, currentMs);
         if (cached) {
           setEntry(target, cached.kind === "found" ? { status: "found", payload: cached.payload } : { status: "not_found" });
           return;
         }
 
-        if (cooldownUntilRef.current[target] > now) {
+        if (cooldownUntilRef.current[target] > currentMs) {
           const until = cooldownUntilRef.current[target];
           setCooldownUntil((current) => (current[target] === until ? current : { ...current, [target]: until }));
           setEntry(target, { status: "error", message: t("omniSearch.lookupCooldown"), cooldownUntilMs: until });
           return;
         }
 
-        const sinceLast = now - lastLiveRequestAtRef.current;
+        const sinceLast = currentMs - lastLiveRequestAtRef.current;
         if (lastLiveRequestAtRef.current > 0 && sinceLast < WECHAT_MIN_LOOKUP_INTERVAL_MS) {
           const until = lastLiveRequestAtRef.current + WECHAT_MIN_LOOKUP_INTERVAL_MS;
           const nextUntil = Math.max(cooldownUntilRef.current[target], until);
@@ -179,7 +182,7 @@ export function useOmniWechatLookup({
 
       const controller = new AbortController();
       controllersRef.current[target] = controller;
-      lastLiveRequestAtRef.current = now;
+      lastLiveRequestAtRef.current = currentMs;
       setEntry(target, { status: "loading" });
 
       const client = connection.session.client;
@@ -192,28 +195,33 @@ export function useOmniWechatLookup({
         .then((payload) => {
           if (controller.signal.aborted || controllersRef.current[target] !== controller) return;
           delete controllersRef.current[target];
-          cache.setFound(account, payload, Date.now(), trimmed);
+          cache.setFound(account, payload, now(), trimmed);
           setEntry(target, { status: "found", payload });
         })
         .catch((error) => {
           if (controller.signal.aborted || controllersRef.current[target] !== controller) return;
           delete controllersRef.current[target];
           if (isWechatNotFoundError(error)) {
-            cache.setNotFound(account, target, trimmed, Date.now());
+            cache.setNotFound(account, target, trimmed, now());
             setEntry(target, { status: "not_found" });
             return;
           }
           const rateLimited = isWechatRateLimitedError(error);
-          const cooldownUntilMs = rateLimited ? Date.now() + WECHAT_REJECTION_COOLDOWN_MS : undefined;
+          const cooldownUntilMs = rateLimited ? now() + WECHAT_REJECTION_COOLDOWN_MS : undefined;
           if (cooldownUntilMs) {
             cooldownUntilRef.current[target] = cooldownUntilMs;
             setCooldownUntil((current) => ({ ...current, [target]: cooldownUntilMs }));
           }
-          const message = target === "person" ? contactDiscoveryError(error) : readableError(error);
+          const message =
+            target === "person"
+              ? error instanceof NativeApiError && error.code === "contact_discovery_rejected"
+                ? t("omniSearch.personLookupNoMatch")
+                : contactDiscoveryError(error)
+              : readableError(error);
           setEntry(target, { status: "error", message, cooldownUntilMs });
         });
     },
-    [account, cache, connection.session.client, trimmed, setEntry],
+    [account, cache, connection.session.client, trimmed, setEntry, now],
   );
 
   const lookup = useCallback((target: WechatLookupTarget) => runLookup(target, false), [runLookup]);
@@ -228,13 +236,13 @@ export function useOmniWechatLookup({
     [account, cache, runLookup],
   );
 
-  const now = Date.now();
+  const currentMs = now();
   const currentEntries = entriesState.key === lookupKey ? entriesState.entries : readCachedEntries();
   return {
     entries: trimmed ? currentEntries : IDLE_ENTRIES,
     cooldownRemaining: {
-      person: cooldownUntil.person > now,
-      official_account: cooldownUntil.official_account > now,
+      person: cooldownUntil.person > currentMs,
+      official_account: cooldownUntil.official_account > currentMs,
     },
     lookup,
     refreshFound,

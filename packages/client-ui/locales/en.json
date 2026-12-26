@@ -2737,6 +2737,7 @@
     "open": "Open",
     "openFavorites": "Open Favorites",
     "openMoments": "Open Moments",
+    "personLookupNoMatch": "WeChat didn’t return a person for this ID or number. Check it and try again.",
     "read": "Read",
     "scopeArticles": "Articles",
     "scopeOfficialAccounts": "Official accounts",

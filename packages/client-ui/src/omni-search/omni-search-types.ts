@@ -248,7 +248,5 @@ export function isWechatNotFoundError(error: unknown): boolean {
 /** True when a WeChat lookup failure indicates a rejection or rate limit that deserves a short cooldown. */
 export function isWechatRateLimitedError(error: unknown): boolean {
   if (!(error instanceof NativeApiError)) return false;
-  return (
-    error.status === 429 || error.code === "contact_discovery_rejected" || error.code === "official_account_upstream_rejected" || error.code === "rate_limited"
-  );
+  return error.status === 429 || error.code === "official_account_upstream_rejected" || error.code === "rate_limited";
 }

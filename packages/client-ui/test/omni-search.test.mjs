@@ -160,15 +160,20 @@ test("OmniWechatCache respects hit/miss TTLs, server expiresAt safety margin, an
   assert.equal(cache.get("acct1", "official_account", "harbourweather", baseMs + 100), null);
 });
 
-test("WeChat error classification separates not-found from rate-limited failures", () => {
+test("WeChat error classification separates not-found, discovery rejection, and rate-limited failures", () => {
   const notFound = new NativeApiError(404, "official_account_not_found", "Not found");
-  const rejected = new NativeApiError(400, "contact_discovery_rejected", "Rejected");
+  const discoveryRejected = new NativeApiError(502, "contact_discovery_rejected", "Contact discovery rejected");
+  const oaRejected = new NativeApiError(502, "official_account_upstream_rejected", "Upstream rejected");
+  const rateLimited = new NativeApiError(429, "rate_limited", "Rate limited");
   const unavailable = new NativeApiError(503, "unavailable", "Offline");
 
   assert.equal(isWechatNotFoundError(notFound), true);
   assert.equal(isWechatRateLimitedError(notFound), false);
-  assert.equal(isWechatNotFoundError(rejected), false);
-  assert.equal(isWechatRateLimitedError(rejected), true);
+  // Daemon turns missing person into 502 contact_discovery_rejected; must NOT trigger rate-limit cooldown.
+  assert.equal(isWechatNotFoundError(discoveryRejected), false);
+  assert.equal(isWechatRateLimitedError(discoveryRejected), false);
+  assert.equal(isWechatRateLimitedError(oaRejected), true);
+  assert.equal(isWechatRateLimitedError(rateLimited), true);
   assert.equal(isWechatNotFoundError(unavailable), false);
   assert.equal(isWechatRateLimitedError(unavailable), false);
 });
@@ -543,7 +548,7 @@ test("useOmniWechatLookup shows cooldown notice after editing query during rejec
       client: {
         searchContacts: () => {
           personCalls += 1;
-          return Promise.reject(new NativeApiError(429, "contact_discovery_rejected", "Rate limited"));
+          return Promise.reject(new NativeApiError(429, "rate_limited", "Rate limited"));
         },
         searchOfficialAccounts: () => Promise.reject(new Error("unexpected OA call")),
       },
