@@ -1945,6 +1945,7 @@
     "viewContactDetails": "View contact details"
   },
   "articleReader": {
+    "blocked": "WeChat blocked this article from being read here.",
     "copyLink": "Copy link",
     "failed": "The article couldn’t be loaded.",
     "imageNotShown": "Image not shown",
@@ -2740,6 +2741,7 @@
     "invalidTime": "Choose a valid future date and time.",
     "loading": "Loading reminders from WeChat…",
     "messageNotFound": "Couldn’t find that message in this chat’s history.",
+    "messageTooFarBack": "That message is further back in this chat’s history. Load older messages to find it.",
     "permissionDeniedAdmin": "This access key needs admin permission to add or remove reminders.",
     "permissionDeniedRead": "This access key can’t read message reminders.",
     "popoverLabel": "Message reminders",

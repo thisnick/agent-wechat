@@ -95,7 +95,7 @@ export const remindersAndRecallScenes = [
     name: "batch-recall-bar",
     route: "chat",
     description: "Multi-select bar with two own messages selected and Recall positioned last before Cancel.",
-    viewports: ["desktop", "narrow"],
+    viewports: ["desktop", "narrow", "compact"],
     setup: batchRecallWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
     ready: async ({ page, expect, world }) => {
@@ -104,13 +104,73 @@ export const remindersAndRecallScenes = [
     },
     actions: async ({ page, expect, world }) => {
       const msg1 = page.locator(`article[data-message-id="${world.own1Id}"]`);
-      await msg1.hover();
-      await msg1.locator("details.message-menu > summary").click();
+      await msg1.scrollIntoViewIfNeeded();
+      const more = msg1.locator("details.message-menu > summary");
+      await more.focus();
+      await more.click();
       await msg1.getByRole("menuitem", { name: "Select messages" }).click();
       const row2 = page.locator(".message-select-row", { has: page.locator(`article[data-message-id="${world.own2Id}"]`) });
       await row2.getByRole("checkbox").click();
       const bar = page.getByRole("region", { name: "Message selection actions" });
       await expect(bar.getByRole("button", { name: "Recall (2)" })).toBeEnabled();
+      const viewport = page.viewportSize();
+      if (viewport && viewport.width >= 1000) {
+        const mids = await bar.evaluate((el) =>
+          [el.querySelector(".forward-selection-meta strong"), ...el.querySelectorAll(".forward-selection-actions button")].filter(Boolean).map((node) => {
+            const rect = node.getBoundingClientRect();
+            return rect.top + rect.height / 2;
+          }),
+        );
+        expect(Math.max(...mids) - Math.min(...mids), "batch recall bar stays on one row on desktop").toBeLessThanOrEqual(4);
+      }
+    },
+  },
+  {
+    name: "batch-recall-disabled-tooltip",
+    route: "chat",
+    description: "Multi-select bar with disabled Recall button revealing its reason tooltip on focus or tap inside the viewport.",
+    viewports: ["desktop", "narrow", "compact"],
+    setup: standardWorld,
+    target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
+    ready: async ({ page, expect, world }) => {
+      await expect(page.locator(`article[data-message-id="${world.booked}"]`)).toBeVisible();
+    },
+    actions: async ({ page, expect, world }) => {
+      const targetMsg = page.locator(`article[data-message-id="${world.booked}"]`);
+      await targetMsg.scrollIntoViewIfNeeded();
+      const more = targetMsg.locator('summary[aria-label="More message actions"]');
+      await more.focus();
+      await more.click();
+      await targetMsg.getByRole("menuitem", { name: "Select messages" }).click();
+      const bar = page.getByRole("region", { name: "Message selection actions" });
+      const recallBtn = bar.getByRole("button", { name: "Recall" });
+      await expect(recallBtn).toHaveAttribute("aria-disabled", "true");
+      await expect(recallBtn).toHaveAccessibleDescription(/Recall is only available for your own recent messages\./);
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+      // Reveal via keyboard focus on desktop and tap/click on smaller viewports.
+      const viewport = page.viewportSize();
+      if (viewport && viewport.width <= 320) {
+        await recallBtn.tap({ force: true });
+      } else if (viewport && viewport.width < 1000) {
+        await recallBtn.click({ force: true });
+      } else {
+        await recallBtn.focus();
+      }
+
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toContainText("Recall is only available for your own recent messages.");
+      // Clicking/tapping never opens the batch recall confirmation dialog.
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      const box = await tooltip.boundingBox();
+      expect(box, "tooltip bounding box").not.toBeNull();
+      if (viewport && box) {
+        expect(box.x, "tooltip stays inside left viewport edge").toBeGreaterThanOrEqual(8);
+        expect(box.x + box.width, "tooltip stays inside right viewport edge").toBeLessThanOrEqual(viewport.width - 8);
+        expect(box.y, "tooltip stays inside top viewport edge").toBeGreaterThanOrEqual(8);
+        expect(box.y + box.height, "tooltip stays inside bottom viewport edge").toBeLessThanOrEqual(viewport.height - 8);
+      }
     },
   },
   {

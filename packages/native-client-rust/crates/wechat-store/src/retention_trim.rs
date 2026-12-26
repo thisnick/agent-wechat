@@ -67,6 +67,10 @@ pub struct TrimOutcome {
     /// Warning recorded when `storage-key` exists on disk but could not be
     /// opened, so vault-dependent steps were skipped.
     pub vault_warning: Option<String>,
+    /// Warning recorded when `agent/media` is unsafe (for example a symlink,
+    /// non-directory, or owned by another user), so media file cleanup was
+    /// skipped while `control.sqlite` trimming continued.
+    pub media_warning: Option<String>,
 }
 
 /// Before/after measurements for trimming (or previewing a trim of) one
@@ -105,6 +109,11 @@ pub struct AccountTrimReport {
     /// so vault-dependent cleanup steps were skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vault_warning: Option<String>,
+    /// Warning recorded when `agent/media` is unsafe (symlink, non-directory,
+    /// or owned by another user), so media file cleanup was skipped while
+    /// `control.sqlite` trimming continued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_warning: Option<String>,
 }
 
 impl AccountTrimReport {
@@ -134,6 +143,7 @@ impl AccountTrimReport {
             vacuum_skipped_reason: outcome.vacuum_skipped_reason,
             media_files_removed: outcome.media_files_removed,
             vault_warning: outcome.vault_warning,
+            media_warning: outcome.media_warning,
         }
     }
 }
@@ -442,6 +452,7 @@ impl PreviewAccountStore {
             vacuum_skipped_reason: None,
             media_files_removed: outcome.media_files_removed,
             vault_warning: outcome.vault_warning,
+            media_warning: outcome.media_warning,
         })
     }
 }

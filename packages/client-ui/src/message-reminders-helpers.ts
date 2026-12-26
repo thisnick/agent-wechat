@@ -397,10 +397,10 @@ export type ReminderJumpRoute = {
   thread?: string;
 };
 
-/** Whether `route` is currently showing the target account's chat or message view for `threadId`. */
+/** Whether `route` is currently showing the target account's chat view for `threadId`. */
 export function isOnReminderChatRoute(route: ReminderJumpRoute | null | undefined, accountId: string, threadId: string): boolean {
   if (!route) return false;
-  return (route.name === "chat" || route.name === "message") && route.account === accountId && route.thread === threadId;
+  return route.name === "chat" && route.account === accountId && route.thread === threadId;
 }
 
 /**
@@ -436,6 +436,7 @@ export class ReminderJumpController {
     getRoute,
     onFound,
     onNotFound,
+    onLimitReached,
     maxPages = MAX_REVEAL_PAGES,
   }: {
     accountId: string;
@@ -445,6 +446,7 @@ export class ReminderJumpController {
     getRoute: () => ReminderJumpRoute | null | undefined;
     onFound: (threadId: string, messageId: string) => void;
     onNotFound?: (threadId: string) => void;
+    onLimitReached?: (threadId: string) => void;
     maxPages?: number;
   }): Promise<void> {
     this.cancel();
@@ -461,6 +463,8 @@ export class ReminderJumpController {
           onFound(reminder.threadId, outcome.message.id);
         } else if (outcome.status === "not_found") {
           onNotFound?.(reminder.threadId);
+        } else if (outcome.status === "limit_reached") {
+          onLimitReached?.(reminder.threadId);
         }
       })
       .catch(() => {

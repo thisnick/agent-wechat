@@ -921,6 +921,7 @@ function Chats({
     here,
     select: (id) => select(id, "push", false),
     onMessageNotFound: (threadId) => fallBack(t("messageReminders.messageNotFound"), chatRoute(threadId)),
+    onMessageTooFarBack: (threadId) => fallBack(t("messageReminders.messageTooFarBack"), chatRoute(threadId)),
   });
   const supportHardInterrupt =
     !state.connected ||

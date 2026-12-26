@@ -5,7 +5,7 @@
   color: #b42318;
 }
 
-.forward-selection-actions button.recall-danger-btn:hover:not(:disabled) {
+.forward-selection-actions button.recall-danger-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in srgb, #b42318 10%, var(--surface));
 }
 
@@ -14,7 +14,7 @@
   color: #f89c94;
 }
 
-.dark .forward-selection-actions button.recall-danger-btn:hover:not(:disabled) {
+.dark .forward-selection-actions button.recall-danger-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: rgba(248, 156, 148, 0.14);
 }
 

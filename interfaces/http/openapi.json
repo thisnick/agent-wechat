@@ -4691,7 +4691,7 @@
             ]
           },
           "attempts": {
-            "description": "How many times the job has been started. A failed job can be retried only while this is\nbelow 3.",
+            "description": "How many times the job has been started, not counting a batch's automatic retries. A failed\njob can be retried only while this is below 3.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"

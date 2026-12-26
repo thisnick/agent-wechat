@@ -332,9 +332,9 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   assert.equal(retried.status, "found");
   assert.equal(retried.message.id, "m-old");
 
-  // Bounded paging stops cleanly after maxPages and reports not_found.
+  // Bounded paging stops cleanly after maxPages and reports limit_reached (not not_found).
   await hub.select("infinite");
-  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal, 3), { status: "not_found" });
+  assert.deepEqual(await hub.revealMessageByServerId("999", new AbortController().signal, 3), { status: "limit_reached" });
   assert.equal(infinitePageCalls, 3);
 
   // Expired paging cursor reloads the chat once (even with unchanged sourceGeneration) and sends exp-1 only once.
@@ -370,7 +370,7 @@ test("HubSession.revealMessageByServerId waits for slow history loads, pages old
   assert.deepEqual(await failedReveal, { status: "failed" });
 });
 
-function ReminderWorkflowHarness({ connection, session, route, accountId, select = () => {}, onNotFound, onReady }) {
+function ReminderWorkflowHarness({ connection, session, route, accountId, select = () => {}, onNotFound, onTooFarBack, onReady }) {
   onReady(
     useReminderWorkflow({
       connection,
@@ -381,6 +381,7 @@ function ReminderWorkflowHarness({ connection, session, route, accountId, select
       here: { server: "srv", account: accountId },
       select,
       onMessageNotFound: onNotFound,
+      onMessageTooFarBack: onTooFarBack,
     }),
   );
   return null;
@@ -402,6 +403,7 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
 
   let workflow = null;
   const notFoundThreads = [];
+  const tooFarBackThreads = [];
   const activeSignals = [];
   let resolveReveal = null;
 
@@ -424,6 +426,7 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
       accountId,
       select,
       onNotFound: (threadId) => notFoundThreads.push(threadId),
+      onTooFarBack: (threadId) => tooFarBackThreads.push(threadId),
       onReady: (value) => {
         workflow = value;
       },
@@ -473,6 +476,25 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
     });
     assert.equal(replaced.length, 0);
 
+    // 2b) Navigating to a message route in the same chat (e.g., OmniSearch or notification) cancels an in-flight reminder jump.
+    await act(async () => {
+      root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "mei" }));
+    });
+    await act(async () => {
+      workflow.jumpToReminder(reminderA);
+    });
+    const sameChatMsgSig = activeSignals.at(-1).signal;
+    assert.equal(sameChatMsgSig.aborted, false);
+    await act(async () => {
+      root.render(renderHarness({ name: "message", server: "srv", account: "alex", thread: "mei", message: "m-other" }));
+    });
+    assert.equal(sameChatMsgSig.aborted, true);
+    await act(async () => {
+      resolveReveal({ status: "found", message: makeMsg({ id: "m-late-3" }) });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.equal(replaced.length, 0);
+
     // 3) Switching to another chat, switching account, and unmounting each abort the active jump.
     await act(async () => {
       root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "mei" }));
@@ -497,7 +519,7 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
     });
     assert.equal(acctSwitchSig.aborted, true);
 
-    // 4) Starting a second jump cancels the first; cancelled/failed outcomes suppress not-found, while not_found surfaces it.
+    // 4) Starting a second jump cancels the first; cancelled/failed suppress notices, not_found calls onNotFound, and limit_reached calls onTooFarBack (not onNotFound).
     await act(async () => {
       root.render(renderHarness({ name: "chat", server: "srv", account: "alex", thread: "bob" }, "alex"));
     });
@@ -512,6 +534,17 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
       await new Promise((r) => setImmediate(r));
     });
     assert.deepEqual(notFoundThreads, ["bob"]);
+    assert.deepEqual(tooFarBackThreads, []);
+
+    await act(async () => {
+      workflow.jumpToReminder(reminderB);
+    });
+    await act(async () => {
+      resolveReveal({ status: "limit_reached" });
+      await new Promise((r) => setImmediate(r));
+    });
+    assert.deepEqual(notFoundThreads, ["bob"], "limit_reached must not claim the message is not in the chat");
+    assert.deepEqual(tooFarBackThreads, ["bob"]);
 
     // 5) Cross-chat reminder jump selects the target thread and navigates to the message route when found.
     let activeRoute = { name: "chat", server: "srv", account: "alex", thread: "bob" };
@@ -545,9 +578,10 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
     });
     assert.equal(unmountSig.aborted, true);
 
-    // 6) Direct ReminderJumpController check: failed and cancelled outcomes never trigger onNotFound.
+    // 6) Direct ReminderJumpController check: failed and cancelled outcomes never trigger onNotFound or onLimitReached.
     const jump = new ReminderJumpController();
     const directNotFound = [];
+    const directLimitReached = [];
     await jump.start({
       accountId: "alex",
       reminder: reminderA,
@@ -556,6 +590,7 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
       getRoute: () => ({ name: "chat", account: "alex", thread: "mei" }),
       onFound: () => assert.fail("should not navigate on failed"),
       onNotFound: (id) => directNotFound.push(id),
+      onLimitReached: (id) => directLimitReached.push(id),
     });
     await jump.start({
       accountId: "alex",
@@ -565,8 +600,20 @@ test("useReminderWorkflow and ReminderJumpController cancel slow jumps on leavin
       getRoute: () => ({ name: "chat", account: "alex", thread: "mei" }),
       onFound: () => assert.fail("should not navigate on cancelled"),
       onNotFound: (id) => directNotFound.push(id),
+      onLimitReached: (id) => directLimitReached.push(id),
+    });
+    await jump.start({
+      accountId: "alex",
+      reminder: reminderA,
+      select: () => {},
+      reveal: async () => ({ status: "limit_reached" }),
+      getRoute: () => ({ name: "chat", account: "alex", thread: "mei" }),
+      onFound: () => assert.fail("should not navigate on limit_reached"),
+      onNotFound: (id) => directNotFound.push(id),
+      onLimitReached: (id) => directLimitReached.push(id),
     });
     assert.deepEqual(directNotFound, []);
+    assert.deepEqual(directLimitReached, ["mei"]);
   } finally {
     router.replace = origReplace;
     await act(async () => {

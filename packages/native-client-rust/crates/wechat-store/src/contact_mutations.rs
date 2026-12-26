@@ -285,6 +285,8 @@ impl Store {
             bail!(codes::OPERATION_CANNOT_CANCEL);
         }
         record.operation.state = "cancelled".into();
+        record.operation.result["remoteOutcome"] = serde_json::json!("not_attempted");
+        record.operation.result["profileProjection"] = serde_json::json!("not_applicable");
         record.operation.updated_at = chrono::Utc::now().to_rfc3339();
         self.advance_contact_mutation(&record.operation, "cancelled", record.step)?;
         Ok(record.operation)
@@ -301,6 +303,9 @@ impl Store {
             } else {
                 "unknown"
             });
+            if unstarted {
+                record.operation.result["profileProjection"] = serde_json::json!("not_applicable");
+            }
             record.operation.result["code"] = serde_json::json!("operation_interrupted");
             record.operation.updated_at = chrono::Utc::now().to_rfc3339();
             self.advance_contact_mutation(
@@ -319,7 +324,7 @@ impl Store {
         self.control(account, |db| {
             let ids = {
                 let mut q = db
-                .prepare("SELECT operation_id FROM contact_mutations WHERE (phase='needs_review' AND length(encrypted_request)>0) OR (phase IN ('projecting','cancelled','failed','succeeded') AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.profileProjection')='pending')")?;
+                .prepare("SELECT operation_id FROM contact_mutations WHERE phase='projecting' OR (phase='needs_review' AND length(encrypted_request)>0) OR (phase='succeeded' AND json_extract((SELECT result_json FROM operations WHERE id=operation_id),'$.profileProjection')='pending')")?;
                 let rows = q.query_map([], |r| r.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };
@@ -356,10 +361,14 @@ mod tests {
                 )
                 .unwrap();
             if step == 0 {
-                assert_eq!(
-                    store.cancel_contact_mutation("one", id).unwrap().state,
-                    "cancelled"
-                );
+                let cancelled = store.cancel_contact_mutation("one", id).unwrap();
+                assert_eq!(cancelled.state, "cancelled");
+                assert_eq!(cancelled.result["remoteOutcome"], "not_attempted");
+                assert_eq!(cancelled.result["profileProjection"], "not_applicable");
+                assert!(store
+                    .projecting_contact_mutations("one")
+                    .unwrap()
+                    .is_empty());
             } else {
                 store
                     .control("one", |db| {
@@ -377,8 +386,194 @@ mod tests {
                 assert_eq!(held.phase, "needs_review");
                 assert_eq!(held.step, 1);
                 assert_eq!(held.operation.result["remoteOutcome"], "unknown");
+                assert_eq!(held.operation.result["profileProjection"], "pending");
             }
         }
+    }
+
+    #[test]
+    fn unsubmitted_cancelled_and_recovered_mutations_compact_and_retire() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(&temp.path().join("data")).unwrap();
+        store.create_account("one").unwrap();
+        let now = unix_seconds();
+        let stamp = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .to_rfc3339();
+        for (id, key) in [("cancel-op", "k-cancel"), ("recover-op", "k-recover")] {
+            let op = Operation {
+                id: id.into(),
+                account_id: "one".into(),
+                kind: "contact_mutation".into(),
+                state: "queued".into(),
+                result: serde_json::json!({"remoteOutcome":"not_attempted","profileProjection":"pending"}),
+                created_at: stamp.clone(),
+                updated_at: stamp.clone(),
+            };
+            store
+                .create_contact_mutation(
+                    &op,
+                    key,
+                    &"b".repeat(64),
+                    b"sealed request",
+                    b"sealed receipts",
+                )
+                .unwrap();
+        }
+        let cancelled = store.cancel_contact_mutation("one", "cancel-op").unwrap();
+        assert_eq!(cancelled.result["profileProjection"], "not_applicable");
+        assert_eq!(store.recover_contact_mutations("one").unwrap(), 1);
+        let recovered = store.contact_mutation("one", "recover-op").unwrap();
+        assert_eq!(recovered.phase, "failed");
+        assert_eq!(recovered.operation.state, "failed");
+        assert_eq!(recovered.operation.result["remoteOutcome"], "not_attempted");
+        assert_eq!(
+            recovered.operation.result["profileProjection"],
+            "not_applicable"
+        );
+        assert!(store
+            .projecting_contact_mutations("one")
+            .unwrap()
+            .is_empty());
+
+        let run_retention = |at: i64| {
+            let mut after = 0;
+            for _ in 0..100 {
+                let step = store.retention_step("one", at, after).unwrap();
+                after = step.runtime_after;
+                if !step.more {
+                    break;
+                }
+            }
+        };
+        run_retention(now + 2 * 86_400);
+        for id in ["cancel-op", "recover-op"] {
+            let row = store.contact_mutation("one", id).unwrap();
+            assert!(
+                row.encrypted_request.is_empty() && row.encrypted_receipts.is_empty(),
+                "{id} should compact once profileProjection is not_applicable"
+            );
+        }
+        run_retention(now + 366 * 86_400);
+        for id in ["cancel-op", "recover-op"] {
+            assert!(
+                store.operation("one", id).is_err(),
+                "{id} should retire after MUTATION_RECEIPT_DAYS"
+            );
+        }
+    }
+
+    #[test]
+    fn projecting_not_applicable_recovers_and_legacy_pending_cancelled_or_failed_compact() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::open(&temp.path().join("data")).unwrap();
+        store.create_account("one").unwrap();
+        let now = unix_seconds();
+        let stamp = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .to_rfc3339();
+        let seed = |id: &str, key: &str, state: &str, phase: &str, projection: &str| {
+            let op = Operation {
+                id: id.into(),
+                account_id: "one".into(),
+                kind: "contact_mutation".into(),
+                state: "queued".into(),
+                result: serde_json::json!({
+                    "remoteOutcome": "not_attempted",
+                    "profileProjection": projection,
+                }),
+                created_at: stamp.clone(),
+                updated_at: stamp.clone(),
+            };
+            store
+                .create_contact_mutation(
+                    &op,
+                    key,
+                    &"c".repeat(64),
+                    b"sealed request",
+                    b"sealed receipts",
+                )
+                .unwrap();
+            let mut updated = op;
+            updated.state = state.into();
+            store
+                .control("one", |db| {
+                    db.execute(
+                        "UPDATE operations SET state=?2 WHERE id=?1",
+                        params![updated.id, updated.state],
+                    )?;
+                    db.execute(
+                        "UPDATE contact_mutations SET phase=?2 WHERE operation_id=?1",
+                        params![updated.id, phase],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        seed(
+            "menu-projecting",
+            "k-menu-proj",
+            "running",
+            "projecting",
+            "not_applicable",
+        );
+        seed(
+            "legacy-cancelled",
+            "k-leg-cancel",
+            "cancelled",
+            "cancelled",
+            "pending",
+        );
+        seed("legacy-failed", "k-leg-fail", "failed", "failed", "pending");
+        seed(
+            "partial-privacy",
+            "k-partial",
+            "failed",
+            "failed",
+            "awaiting_contact_sync",
+        );
+
+        let projecting: Vec<String> = store
+            .projecting_contact_mutations("one")
+            .unwrap()
+            .into_iter()
+            .map(|r| r.operation.id)
+            .collect();
+        assert_eq!(projecting, vec!["menu-projecting".to_owned()]);
+
+        let run_retention = |at: i64| {
+            let mut after = 0;
+            for _ in 0..100 {
+                let step = store.retention_step("one", at, after).unwrap();
+                after = step.runtime_after;
+                if !step.more {
+                    break;
+                }
+            }
+        };
+        run_retention(now + 2 * 86_400);
+        for id in ["legacy-cancelled", "legacy-failed"] {
+            let row = store.contact_mutation("one", id).unwrap();
+            assert!(
+                row.encrypted_request.is_empty() && row.encrypted_receipts.is_empty(),
+                "legacy {id} should compact"
+            );
+        }
+        for id in ["menu-projecting", "partial-privacy"] {
+            let row = store.contact_mutation("one", id).unwrap();
+            assert!(
+                !row.encrypted_request.is_empty(),
+                "active/awaiting {id} must stay whole"
+            );
+        }
+        run_retention(now + 366 * 86_400);
+        for id in ["legacy-cancelled", "legacy-failed"] {
+            assert!(
+                store.operation("one", id).is_err(),
+                "legacy {id} should retire after MUTATION_RECEIPT_DAYS"
+            );
+        }
+        assert!(store.operation("one", "partial-privacy").is_ok());
     }
 }
 

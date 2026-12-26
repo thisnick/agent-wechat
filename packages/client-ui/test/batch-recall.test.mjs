@@ -61,10 +61,30 @@ function textContent(node) {
   return typeof node._text === "string" ? node._text : "";
 }
 
-function clickNode(node) {
+function reactProps(node) {
   const key = Object.keys(node).find((k) => k.startsWith("__reactProps$"));
-  assert.ok(key, "expected React props on button node");
-  node[key].onClick?.({ preventDefault() {}, stopPropagation() {}, currentTarget: node, target: node });
+  assert.ok(key, "expected React props on node");
+  return node[key];
+}
+
+function clickNode(node) {
+  reactProps(node).onClick?.({ preventDefault() {}, stopPropagation() {}, currentTarget: node, target: node });
+}
+
+function findById(root, id) {
+  let found = null;
+  walk(root, (node) => {
+    if (node.getAttribute?.("id") === id) found = node;
+  });
+  return found;
+}
+
+function findTooltips(root) {
+  const result = [];
+  walk(root, (node) => {
+    if (node.getAttribute?.("role") === "tooltip") result.push(node);
+  });
+  return result;
 }
 
 test("batch recall helpers validate selection, classify per-message outcomes, parse expired details, and preserve idempotency keys on uncertainty", () => {
@@ -136,9 +156,27 @@ test("batch recall helpers validate selection, classify per-message outcomes, pa
   assert.match(expiredOp.detail ?? "", /2 minutes/i);
 });
 
-test("ForwardSelectionBar places Recall last before Cancel: Forward one by one, Combine and forward, Download, Recall, Cancel", async () => {
+test("ForwardSelectionBar places Recall last before Cancel and reveals disabled Recall reason only on hover, focus, or tap", async () => {
   const doc = ensureFakeDom();
   if (!doc.createElementNS) doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const docListeners = new Map();
+  const prevAdd = doc.addEventListener;
+  const prevRemove = doc.removeEventListener;
+  doc.addEventListener = (type, fn) => {
+    const list = docListeners.get(type) ?? [];
+    list.push(fn);
+    docListeners.set(type, list);
+  };
+  doc.removeEventListener = (type, fn) => {
+    const list = docListeners.get(type);
+    if (!list) return;
+    const idx = list.indexOf(fn);
+    if (idx >= 0) list.splice(idx, 1);
+  };
+  const fireDoc = (type, event) => {
+    for (const fn of [...(docListeners.get(type) ?? [])]) fn(event);
+  };
+
   const container = doc.createElement("div");
   doc.body.appendChild(container);
   const root = createRoot(container);
@@ -146,60 +184,150 @@ test("ForwardSelectionBar places Recall last before Cancel: Forward one by one, 
   const own1 = makeMsg({ id: "m-1", serverId: "1001" });
   const own2 = makeMsg({ id: "m-2", serverId: "1002" });
   const incoming = makeMsg({ id: "m-3", serverId: "1003", direction: "incoming" });
+  let recallClicks = 0;
 
-  try {
+  const renderBar = async (selectedMessages) => {
     await act(async () => {
       root.render(
         createElement(ForwardSelectionBar, {
-          selectedMessages: [own1, own2],
+          selectedMessages,
           forwardEnabled: true,
           downloadEnabled: true,
           recallEnabled: true,
           onForwardSeparate: () => {},
           onForwardCombine: () => {},
           onDownload: () => {},
-          onBatchRecall: () => {},
+          onBatchRecall: () => {
+            recallClicks += 1;
+          },
           onCancel: () => {},
         }),
       );
     });
+  };
 
+  const collectButtons = () => {
     const buttons = [];
     walk(container, (node) => {
       if (node.tagName === "BUTTON") buttons.push(node);
     });
-    const labels = buttons.map((btn) => textContent(btn).trim());
-    assert.deepEqual(labels, ["Forward one by one", "Combine and forward", "Download", "Recall (2)", "Cancel"]);
+    return buttons;
+  };
+
+  try {
+    await renderBar([own1, own2]);
+
+    const buttons = collectButtons();
+    assert.deepEqual(
+      buttons.map((btn) => textContent(btn).trim()),
+      ["Forward one by one", "Combine and forward", "Download", "Recall (2)", "Cancel"],
+    );
     assert.equal(buttons[3].getAttribute("disabled"), null);
-
-    // Mixed selection disables Recall and shows concise hint.
+    assert.equal(buttons[3].getAttribute("aria-disabled"), null);
     await act(async () => {
-      root.render(
-        createElement(ForwardSelectionBar, {
-          selectedMessages: [own1, incoming],
-          forwardEnabled: true,
-          downloadEnabled: true,
-          recallEnabled: true,
-          onForwardSeparate: () => {},
-          onForwardCombine: () => {},
-          onDownload: () => {},
-          onBatchRecall: () => {},
-          onCancel: () => {},
-        }),
-      );
+      clickNode(buttons[3]);
     });
+    assert.equal(recallClicks, 1);
 
-    const mixedButtons = [];
-    walk(container, (node) => {
-      if (node.tagName === "BUTTON") mixedButtons.push(node);
-    });
+    // Mixed selection uses aria-disabled (focusable/hoverable/tappable), keeps meta free of inline recall hint,
+    // and keeps the reason accessible to screen readers via aria-describedby.
+    await renderBar([own1, incoming]);
+
+    const mixedButtons = collectButtons();
     assert.deepEqual(
       mixedButtons.map((btn) => textContent(btn).trim()),
       ["Forward one by one", "Combine and forward", "Download", "Recall", "Cancel"],
     );
-    assert.notEqual(mixedButtons[3].getAttribute("disabled"), null);
-    assert.match(textContent(container), /only available for your own recent messages/i);
+    const recallBtn = mixedButtons[3];
+    assert.equal(recallBtn.getAttribute("disabled"), null);
+    assert.equal(recallBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(recallBtn.getAttribute("title"), null);
+    let smallCount = 0;
+    walk(container, (node) => {
+      if (node.tagName === "SMALL") smallCount += 1;
+    });
+    assert.equal(smallCount, 0, "recall disabled hint must not render as fixed inline text in the bar");
+    assert.equal(findTooltips(doc.body).length, 0, "tooltip stays hidden until hover, focus, or tap");
+
+    const closedDescId = recallBtn.getAttribute("aria-describedby");
+    assert.ok(closedDescId, "disabled Recall has aria-describedby even before opening");
+    assert.match(textContent(findById(container, closedDescId)), /only available for your own recent messages/i);
+
+    // Click / tap opens tooltip without invoking onBatchRecall, and second click closes it.
+    await act(async () => {
+      reactProps(recallBtn).onPointerDown?.();
+      reactProps(recallBtn).onFocus?.();
+      clickNode(recallBtn);
+    });
+    assert.equal(recallClicks, 1, "clicking aria-disabled Recall must not invoke onBatchRecall");
+    const tooltips = findTooltips(doc.body);
+    assert.equal(tooltips.length, 1);
+    assert.match(textContent(tooltips[0]), /only available for your own recent messages/i);
+    assert.equal(recallBtn.getAttribute("aria-describedby"), tooltips[0].getAttribute("id"));
+
+    await act(async () => {
+      clickNode(recallBtn);
+    });
+    assert.equal(findTooltips(doc.body).length, 0);
+
+    // Wait for pointerDown release micro-timer before testing keyboard focus.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    // Keyboard focus opens tooltip; Escape dismisses it cleanly.
+    await act(async () => {
+      reactProps(recallBtn).onFocus?.();
+    });
+    assert.equal(findTooltips(doc.body).length, 1);
+
+    let escapedDefaultPrevented = false;
+    let escapedStopped = false;
+    await act(async () => {
+      fireDoc("keydown", {
+        key: "Escape",
+        preventDefault() {
+          escapedDefaultPrevented = true;
+        },
+        stopPropagation() {
+          escapedStopped = true;
+        },
+      });
+    });
+    assert.equal(escapedDefaultPrevented, true);
+    assert.equal(escapedStopped, true);
+    assert.equal(findTooltips(doc.body).length, 0);
+
+    // Keyboard focus -> blur closes tooltip.
+    await act(async () => {
+      reactProps(recallBtn).onFocus?.();
+    });
+    assert.equal(findTooltips(doc.body).length, 1);
+    await act(async () => {
+      reactProps(recallBtn).onBlur?.({ relatedTarget: mixedButtons[4] });
+    });
+    assert.equal(findTooltips(doc.body).length, 0);
+
+    // Mouse hover opens tooltip; pointer leave closes it after hover delay.
+    await act(async () => {
+      reactProps(recallBtn).onPointerEnter?.({ pointerType: "mouse" });
+    });
+    assert.equal(findTooltips(doc.body).length, 1);
+    await act(async () => {
+      reactProps(recallBtn).onPointerLeave?.({ pointerType: "mouse" });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    });
+    assert.equal(findTooltips(doc.body).length, 0);
+
+    // Empty selection uses plain disabled with no tooltip reason.
+    await renderBar([]);
+    const emptyButtons = collectButtons();
+    assert.notEqual(emptyButtons[3].getAttribute("disabled"), null);
+    assert.equal(emptyButtons[3].getAttribute("aria-disabled"), null);
+    assert.equal(findTooltips(doc.body).length, 0);
   } finally {
+    doc.addEventListener = prevAdd;
+    doc.removeEventListener = prevRemove;
     await act(async () => {
       root.unmount();
     });
