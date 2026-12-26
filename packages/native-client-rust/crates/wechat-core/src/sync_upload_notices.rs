@@ -307,6 +307,7 @@ impl Core {
         };
         let source = wechat_profile::apply_file_upload_completion(location, keys, &input, options)?
             .context(codes::MESSAGE_IDENTITY_CONFLICT)?;
+        self.apply_waiting_security(step.account, &message.peer, sid, &source, step.receipt)?;
         let id = crate::message_id(&source)?;
         let server = sid.parse::<u64>()?;
         let mut memory = self.upload_memory();
