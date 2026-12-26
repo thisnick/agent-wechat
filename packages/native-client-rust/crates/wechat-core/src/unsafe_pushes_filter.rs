@@ -62,38 +62,65 @@ fn has_malformed_call_sysmsg_header(lower: &str) -> bool {
             .first()
             .is_none_or(|b| b.is_ascii_whitespace() || *b == b'>');
         if boundary {
-            let header = after.split('>').next().unwrap_or(after);
-            if extract_attr_value(header, "type").is_some_and(is_call_signaling_name) {
+            // Stop at the next `<` or `>` and advance past `header` so each
+            // byte is scanned at most once (linear time on adversarial input).
+            let header = after.split(['<', '>']).next().unwrap_or(after);
+            if has_call_type_attr(header) {
                 return true;
             }
+            rest = &after[header.len()..];
+        } else {
+            rest = after;
         }
-        rest = after;
     }
     false
 }
 
-fn extract_attr_value<'a>(header: &'a str, attr: &str) -> Option<&'a str> {
+fn has_call_type_attr(header: &str) -> bool {
     let bytes = header.as_bytes();
     let mut pos = 0usize;
-    while let Some(rel) = header[pos..].find(attr) {
+    while let Some(rel) = header[pos..].find("type") {
         let idx = pos + rel;
+        let after_name = idx + "type".len();
         let before_ok = idx == 0 || bytes[idx - 1].is_ascii_whitespace();
-        let after = &header[idx + attr.len()..];
-        if before_ok {
-            let trimmed = after.trim_start_matches(|c: char| c.is_ascii_whitespace());
-            if let Some(after_eq) = trimmed.strip_prefix('=') {
-                let val = after_eq.trim_start_matches(|c: char| c.is_ascii_whitespace());
-                for quote in ['"', '\''] {
-                    if let Some(quoted) = val.strip_prefix(quote) {
-                        let end = quoted.find(quote).unwrap_or(quoted.len());
-                        return Some(&quoted[..end]);
-                    }
-                }
-            }
+        if !before_ok {
+            pos = after_name;
+            continue;
         }
-        pos = idx + attr.len();
+        let ws_after_name = header[after_name..]
+            .bytes()
+            .take_while(|b| b.is_ascii_whitespace())
+            .count();
+        let eq_idx = after_name + ws_after_name;
+        if bytes.get(eq_idx) != Some(&b'=') {
+            pos = eq_idx;
+            continue;
+        }
+        let after_eq = eq_idx + 1;
+        let ws_after_eq = header[after_eq..]
+            .bytes()
+            .take_while(|b| b.is_ascii_whitespace())
+            .count();
+        let quote_idx = after_eq + ws_after_eq;
+        let Some(&quote) = bytes.get(quote_idx) else {
+            return false;
+        };
+        if quote != b'"' && quote != b'\'' {
+            pos = quote_idx;
+            continue;
+        }
+        let val_start = quote_idx + 1;
+        let val_rest = &header[val_start..];
+        if let Some(end) = val_rest.find(quote as char) {
+            if is_call_signaling_name(&val_rest[..end]) {
+                return true;
+            }
+            pos = val_start + end + 1;
+        } else {
+            return is_call_signaling_name(val_rest);
+        }
     }
-    None
+    false
 }
 
 fn has_call_signaling_tag_token(lower: &str) -> bool {
