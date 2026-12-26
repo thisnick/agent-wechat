@@ -1198,6 +1198,7 @@ async fn the_stored_place_id_decides_whether_a_position_is_converted() {
         limit: 10,
         refresh: false,
         pinned: false,
+        search: None,
     };
     let page = core.moments_page("one", query).await.unwrap();
     assert_eq!(page.items.len(), 2);

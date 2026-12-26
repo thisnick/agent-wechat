@@ -155,6 +155,15 @@ impl Core {
         {
             eprintln!("[wechat-moments] album not read after a deletion: {error:#}");
         }
+        // If the deletion receipt was recorded and an album (or feed) row still
+        // remains in `sns.db` (e.g. older post below page 1, or album refresh
+        // failed), keep a non-expiring operational tombstone until a later
+        // album refresh drops that list row.
+        if self.moment_deleted(account, tid).await.unwrap_or(false) {
+            if let Err(error) = self.sync_deleted_listed(account, tid).await {
+                eprintln!("[wechat-moments] stale-list deletion marker not saved: {error:#}");
+            }
+        }
         profile_error
     }
 }

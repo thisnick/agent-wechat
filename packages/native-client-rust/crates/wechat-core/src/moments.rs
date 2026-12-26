@@ -141,6 +141,7 @@ pub struct MomentQuery {
     limit: usize,
     refresh: bool,
     pinned: bool,
+    search: Option<Vec<String>>,
 }
 
 impl MomentQuery {
@@ -167,6 +168,7 @@ impl MomentQuery {
             limit,
             refresh: false,
             pinned: false,
+            search: None,
         })
     }
 
@@ -179,10 +181,28 @@ impl MomentQuery {
     /// List only the posts the album's author pinned. The feed has none.
     pub fn with_pinned(self, pinned: bool) -> Result<Self> {
         ensure!(
-            !pinned || matches!(self.timeline, MomentTimeline::Album(_)),
+            !pinned || (matches!(self.timeline, MomentTimeline::Album(_)) && self.search.is_none()),
             codes::INVALID_MOMENTS_REQUEST
         );
         Ok(Self { pinned, ..self })
+    }
+
+    /// Strictly local text search over saved posts in `sns.db`. Rejects
+    /// empty/whitespace-only queries, control characters (other than space/tab),
+    /// queries over 256 bytes, and combinations with `refresh` or `pinned`.
+    pub fn with_search(self, search: Option<&str>) -> Result<Self> {
+        let Some(raw) = search else {
+            return Ok(self);
+        };
+        ensure!(
+            !self.refresh && !self.pinned,
+            codes::INVALID_MOMENTS_REQUEST
+        );
+        let terms = crate::search_text::parse_search_terms(raw, codes::INVALID_MOMENTS_REQUEST)?;
+        Ok(Self {
+            search: Some(terms),
+            ..self
+        })
     }
 }
 
@@ -596,12 +616,18 @@ impl Core {
                 });
             };
             wechat_profile::apply_moment(&location, &keys, row, &options)?;
+            let deleted = objects
+                .iter()
+                .any(|o| o.id == row.tid && o.delete_flag != 0);
+            if found && !deleted {
+                if let Err(error) = self.clear_deleted_listed_if_live(account, row.tid) {
+                    eprintln!("[wechat-moments] stale-list deletion clear skipped: {error:#}");
+                }
+            }
             return Ok(Refreshed {
                 found,
                 notice: None,
-                deleted: objects
-                    .iter()
-                    .any(|o| o.id == row.tid && o.delete_flag != 0),
+                deleted,
             });
         }
         // A post that could not be read and has no ID cannot be told apart
@@ -644,6 +670,14 @@ impl Core {
         }
         if let Some(below) = extra {
             wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
+        }
+        let live_tids: Vec<u64> = rows
+            .iter()
+            .map(|r| r.tid)
+            .filter(|tid| !objects.iter().any(|o| o.id == *tid && o.delete_flag != 0))
+            .collect();
+        if let Err(error) = self.prune_cleared_deleted_listed(account, &live_tids) {
+            eprintln!("[wechat-moments] stale-list deletion cleanup skipped: {error:#}");
         }
         // Only a page whose every post, pinned ones included, was stored may be answered with
         // "unchanged" later: a post kept instead (one that failed to store or
@@ -722,14 +756,22 @@ impl Core {
         .await
     }
 
-    /// One page of the feed (no author) or an album, newest first.
+    /// One page of the feed (no author) or an album, newest first, or a
+    /// strictly local search over stored posts when `search` is set.
     pub async fn moments_page(
         self: &Arc<Self>,
         account: &str,
         query: MomentQuery,
     ) -> Result<MomentPage> {
+        ensure!(
+            query.search.is_none() || (!query.refresh && !query.pinned),
+            codes::INVALID_MOMENTS_REQUEST
+        );
         // An unknown account keeps the store's own error.
         self.store.account(account)?;
+        if query.search.is_some() {
+            return self.search_moments(account, query).await.map_err(coded);
+        }
         if query.pinned {
             return self.pinned_page(account, query).await.map_err(coded);
         }
@@ -749,6 +791,7 @@ impl Core {
             limit,
             refresh,
             pinned: _,
+            search: _,
         } = query;
         // A refresh asks WeChat again, also where the album was said to end.
         let end = self.album_end(account, &timeline).filter(|_| !refresh);
@@ -757,6 +800,9 @@ impl Core {
                 items: vec![],
                 next: None,
                 notice: end.notice,
+                scan_complete: None,
+                saved_count: None,
+                partial: None,
             });
         }
         let fetch = match before {
@@ -784,6 +830,9 @@ impl Core {
                     items: vec![],
                     next: None,
                     notice: refreshed.notice,
+                    scan_complete: None,
+                    saved_count: None,
+                    partial: None,
                 });
             }
         }
@@ -806,6 +855,8 @@ mod pins;
 mod pins_tests;
 #[path = "moments_post.rs"]
 mod post;
+#[path = "moments_search.rs"]
+mod search;
 // Crate-visible: `moment_post` returns its `ReadMoment` to other modules.
 #[path = "moments_read.rs"]
 pub(crate) mod read;
