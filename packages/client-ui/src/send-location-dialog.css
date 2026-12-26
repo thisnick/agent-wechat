@@ -1,0 +1,204 @@
+.send-location-dialog .loc-form-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.loc-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.loc-optional {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.loc-field input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.loc-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.loc-field input:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.loc-coords-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.loc-cs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  flex-wrap: wrap;
+}
+
+.loc-cs-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.loc-seg {
+  display: inline-flex;
+  margin: 0;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.loc-seg button {
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.loc-seg button:hover:not(:disabled):not(.is-active) {
+  color: var(--ink);
+}
+
+.loc-seg button.is-active {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.loc-seg button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.loc-error-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #b42318 9%, var(--surface));
+  color: #b42318;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.loc-error-box.is-uncertain {
+  background: color-mix(in srgb, #94580b 11%, var(--surface));
+  color: #94580b;
+}
+
+.loc-error-box svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.dark .loc-error-box {
+  background: rgba(248, 156, 148, 0.14);
+  color: #f89c94;
+}
+
+.dark .loc-error-box.is-uncertain {
+  background: rgba(244, 198, 117, 0.14);
+  color: #f4c675;
+}
+
+.loc-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.loc-dialog-foot button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.loc-dialog-foot button.secondary {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.loc-dialog-foot button.secondary:hover:not(:disabled) {
+  background: var(--canvas);
+}
+
+.loc-dialog-foot button.primary {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.loc-dialog-foot button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+.loc-dialog-foot button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 420px) {
+  .loc-coords-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .loc-seg button,
+  .loc-dialog-foot button {
+    min-height: 44px;
+  }
+}

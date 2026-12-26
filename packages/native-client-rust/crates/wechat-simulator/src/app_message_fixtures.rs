@@ -31,6 +31,8 @@ pub(super) enum Fixture {
     RedPacketExpired,
     /// A red packet whose open request returns a real-name verification refusal.
     RedPacketRealName,
+    /// A shared Mini Program page card (`49/33`) pointing to the simulator's synthetic program.
+    MiniProgram,
 }
 
 impl Fixture {
@@ -48,8 +50,17 @@ impl Fixture {
             Self::RedPacketGroup => red_packet_xml(sender, "sim_rp_group", "Team coffee!"),
             Self::RedPacketExpired => red_packet_xml(sender, "sim_rp_expired", "Happy Friday!"),
             Self::RedPacketRealName => red_packet_xml(sender, "sim_rp_realname", "Best wishes!"),
+            Self::MiniProgram => mini_program_xml(sender),
         }
     }
+}
+
+/// A shared Mini Program page card (`49/33`) matching [`crate::miniprogram_fixture`].
+fn mini_program_xml(sender: &str) -> String {
+    let app_id = crate::miniprogram_fixture::APP_ID;
+    format!(
+        "<msg><appmsg appid=\"\" sdkver=\"0\"><title>Coastal Loop · 4.8 km</title><des>Walking routes near you.</des><type>33</type><url></url><sourcedisplayname>Trail Map</sourcedisplayname><weappinfo><type>2</type><appid>{app_id}</appid><username>gh_0123456789ab@app</username></weappinfo></appmsg><fromusername>{sender}</fromusername></msg>"
+    )
 }
 
 /// An ordinary WeChat Red Packet (`49/2001`, `sceneid=1002`) carrying synthetic identifiers.
