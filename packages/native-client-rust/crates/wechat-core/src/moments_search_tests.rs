@@ -14,7 +14,7 @@ const BIG: u64 = 1 << 63;
 #[derive(Default)]
 struct CountingMomentsUpstream {
     calls: AtomicUsize,
-    replies: std::sync::Mutex<std::collections::VecDeque<MomentsReply>>,
+    replies: std::sync::Mutex<std::collections::VecDeque<Result<MomentsReply>>>,
 }
 
 impl crate::upstream::Upstream for CountingMomentsUpstream {
@@ -24,7 +24,7 @@ impl crate::upstream::Upstream for CountingMomentsUpstream {
     fn moments(&self, _: &mut AccountState, _: &MomentsRequest) -> Result<MomentsReply> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if let Some(reply) = self.replies.lock().unwrap().pop_front() {
-            return Ok(reply);
+            return reply;
         }
         bail!("local moments search must never contact upstream");
     }
@@ -784,13 +784,13 @@ async fn deleted_listed_tombstone_clears_when_friend_post_returns_live() {
         .replies
         .lock()
         .unwrap()
-        .push_back(MomentsReply::UserPage(
+        .push_back(Ok(MomentsReply::UserPage(
             UserPage {
                 objects: vec![to_sns_object(&friend_page_post)],
                 ..Default::default()
             },
             Default::default(),
-        ));
+        )));
     let album_page = f
         .core
         .moments_page(
@@ -827,8 +827,8 @@ async fn deleted_listed_tombstone_clears_when_friend_post_returns_live() {
         .replies
         .lock()
         .unwrap()
-        .push_back(MomentsReply::ObjectDetail(Some(Box::new(to_sns_object(
-            &friend_detail_post,
+        .push_back(Ok(MomentsReply::ObjectDetail(Some(Box::new(
+            to_sns_object(&friend_detail_post),
         )))));
     let refreshed = f
         .core
@@ -880,13 +880,13 @@ async fn deleted_listed_tombstone_survives_stale_album_while_own_receipt_active(
         .replies
         .lock()
         .unwrap()
-        .push_back(MomentsReply::UserPage(
+        .push_back(Ok(MomentsReply::UserPage(
             UserPage {
                 objects: vec![own_sns],
                 ..Default::default()
             },
             Default::default(),
-        ));
+        )));
     let own_album = f
         .core
         .moments_page(
@@ -1044,6 +1044,67 @@ async fn deleted_listed_post_blocks_live_post_cached_media_stream_and_shared_art
         .await
         .is_ok());
     assert_eq!(f.core.moment_article_link("one", tid).unwrap(), article_url);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refresh_of_deleted_listed_post_handles_refusal_empty_and_transport_error() {
+    let f = MomentsFixture::new();
+    let tid = BIG + 551;
+    let post = text_post(tid, "wxid_friend", "Alice", "lantern refresh check");
+    f.store_feed(vec![post.clone()]);
+    f.store_album("wxid_friend", vec![post]);
+    wechat_profile::apply_moment_deleted(&f.location, &f.keys, tid, &f.write_options()).unwrap();
+    f.core.sync_deleted_listed("one", tid).await.unwrap();
+    let key = format!("moment-deleted-listed:{tid}");
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
+
+    // 1. WeChat refuses lookup as deleted (-2): returns stored post with deleted=true and keeps marker.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(wechat_protocol::ServiceRejected::new(
+            wechat_protocol::Service::Moments,
+            -2,
+        )
+        .into()));
+    let refused = f.core.moment_post("one", tid, true).await.unwrap();
+    assert!(refused.deleted);
+    assert_eq!(refused.post.id, tid);
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
+
+    // 2. WeChat returns no post (empty detail reply): returns stored post with deleted=true and keeps marker.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Ok(MomentsReply::ObjectDetail(None)));
+    let empty = f.core.moment_post("one", tid, true).await.unwrap();
+    assert!(empty.deleted);
+    assert_eq!(empty.post.id, tid);
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
+
+    // 3. Transport failure propagates as an error rather than pretending the post was checked.
+    f.upstream
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(Err(std::io::Error::new(
+            std::io::ErrorKind::ConnectionReset,
+            "transport reset",
+        )
+        .into()));
+    let err = f
+        .core
+        .moment_post("one", tid, true)
+        .await
+        .err()
+        .expect("transport error on refresh must not be swallowed");
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+        Some(std::io::ErrorKind::ConnectionReset)
+    );
+    assert!(f.core.store.runtime("one", &key).unwrap().is_some());
 }
 
 #[test]

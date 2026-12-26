@@ -78,7 +78,8 @@ pub(super) fn deleted_key(id: u64) -> String {
 
 /// Operational tombstone written only when a deleted post still remains listed
 /// in `sns.db` after applying the official feed-row deletion. Removed as soon
-/// as a later feed or album page refresh drops its list row.
+/// as a later feed or album page refresh drops its list row or WeChat returns
+/// the post live again (unless an own-post `moment-deleted:` receipt is active).
 pub(super) fn deleted_listed_key(id: u64) -> String {
     format!("{DELETED_LISTED_PREFIX}{id}")
 }
@@ -352,7 +353,8 @@ impl Core {
                 deleted: true,
             });
         }
-        if !refresh && self.moment_deleted_listed(account, id).await? {
+        let deleted_listed = self.moment_deleted_listed(account, id).await?;
+        if !refresh && deleted_listed {
             let post = self
                 .stored_moment(account, id)
                 .await?
@@ -386,6 +388,18 @@ impl Core {
                     .context(codes::MOMENT_NOT_FOUND)?,
                 deleted: refreshed.deleted,
             }),
+            // A marked deleted post whose refresh returned no post stays
+            // reported as deleted when still stored.
+            Ok(_) if deleted_listed => {
+                let post = self
+                    .stored_moment(account, id)
+                    .await?
+                    .context(codes::MOMENT_NOT_FOUND)?;
+                Ok(ReadMoment {
+                    post,
+                    deleted: true,
+                })
+            }
             // The check of a stored post: WeChat's silence is no deletion.
             Ok(_) if stored.is_some() => Ok(ReadMoment {
                 post: stored.map(|s| s.post).context(codes::MOMENT_NOT_FOUND)?,
@@ -399,12 +413,15 @@ impl Core {
                     None => self.stored_with_listing(account, id).await.ok().flatten(),
                 };
                 match stored {
-                    // Only for this account's own post that no list holds.
-                    Some(stored) if stored.own && !stored.listed => {
-                        eprintln!(
-                            "[wechat-moments] own unlisted post read refused with service code \
-                             {DELETED_OWN_POST_CODE}: deleted"
-                        );
+                    // This account's own unlisted post, or any post already
+                    // carrying a stale-list deletion tombstone.
+                    Some(stored) if deleted_listed || (stored.own && !stored.listed) => {
+                        if !deleted_listed {
+                            eprintln!(
+                                "[wechat-moments] own unlisted post read refused with service code \
+                                 {DELETED_OWN_POST_CODE}: deleted"
+                            );
+                        }
                         Ok(ReadMoment {
                             post: stored.post,
                             deleted: true,
