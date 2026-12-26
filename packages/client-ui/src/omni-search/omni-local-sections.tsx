@@ -22,6 +22,7 @@ export function OmniLocalSections({
   here,
   scope,
   trimmed,
+  stale = false,
   visibleSections,
   scopeLabel,
   sectionHits,
@@ -45,6 +46,7 @@ export function OmniLocalSections({
   here: { server: string; account: string };
   scope: OmniScope;
   trimmed: string;
+  stale?: boolean;
   visibleSections: readonly LocalSectionKind[];
   scopeLabel: (scope: OmniScope) => string;
   sectionHits: (kind: LocalSectionKind) => LocalHit[];
@@ -83,16 +85,16 @@ export function OmniLocalSections({
         const allHits = sectionHits(kind);
         const capped = scope === "all" && allHits.length > ALL_SCOPE_SECTION_CAP;
         const renderedHits = scope === "all" ? allHits.slice(0, ALL_SCOPE_SECTION_CAP) : allHits;
-        const showSyncingBadge = kind === "favorites" && (favoritesCoverage?.pendingDetailsCount ?? 0) > 0;
+        const showSyncingBadge = !stale && kind === "favorites" && (favoritesCoverage?.pendingDetailsCount ?? 0) > 0;
         const isLoading = sectionLoading(kind);
         const hasMore = sectionHasMore(kind);
         const scanOlder = sectionNeedsScanOlder(kind);
         const hasNextCursor = SECTION_SOURCES[kind].some((source) => Boolean(pages[source]?.nextCursor));
-        const showSeeAll = scope === "all" && allHits.length > 0 && (capped || hasMore);
-        const showAllScopeScanOlder = scope === "all" && allHits.length === 0 && hasNextCursor;
+        const showSeeAll = !stale && scope === "all" && allHits.length > 0 && (capped || hasMore);
+        const showAllScopeScanOlder = !stale && scope === "all" && allHits.length === 0 && hasNextCursor;
 
         return (
-          <div key={kind} className={`omni-group-wrap${showSeeAll || showSyncingBadge ? " has-head-extras" : ""}`}>
+          <div key={kind} className={`omni-group-wrap${showSeeAll || showSyncingBadge ? " has-head-extras" : ""}${stale ? " is-stale" : ""}`}>
             {(showSeeAll || showSyncingBadge) && (
               <div className="omni-group-extras">
                 {showSyncingBadge && <span className="omni-group-badge">{t("omniSearch.syncingBadge")}</span>}
@@ -118,6 +120,7 @@ export function OmniLocalSections({
                   connection={connection}
                   account={account}
                   hit={hit}
+                  disabled={stale}
                   onActivate={onActivateHit}
                   onDetails={onDetailsHit}
                   onOpenOfficialAccountChat={onOpenChat}
@@ -125,20 +128,21 @@ export function OmniLocalSections({
                 />
               ))}
 
-              {SECTION_SOURCES[kind].map((source) => {
-                const error = pages[source]?.error;
-                if (!error) return null;
-                return (
-                  <div key={source} className="omni-section-error" role="alert">
-                    <span>{error}</span>
-                    <button type="button" className="omni-action" onClick={() => onRetrySource(source)}>
-                      {t("omniSearch.tryAgain")}
-                    </button>
-                  </div>
-                );
-              })}
+              {!stale &&
+                SECTION_SOURCES[kind].map((source) => {
+                  const error = pages[source]?.error;
+                  if (!error) return null;
+                  return (
+                    <div key={source} className="omni-section-error" role="alert">
+                      <span>{error}</span>
+                      <button type="button" className="omni-action" onClick={() => onRetrySource(source)}>
+                        {t("omniSearch.tryAgain")}
+                      </button>
+                    </div>
+                  );
+                })}
 
-              {(showAllScopeScanOlder || (scope !== "all" && (hasMore || isLoading))) && (
+              {!stale && (showAllScopeScanOlder || (scope !== "all" && (hasMore || isLoading))) && (
                 <button
                   type="button"
                   className="omni-load-more"

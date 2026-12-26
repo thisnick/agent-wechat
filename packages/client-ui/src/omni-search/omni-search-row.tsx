@@ -92,6 +92,7 @@ export function OmniLocalResultRow({
   connection,
   account,
   hit,
+  disabled = false,
   onActivate,
   onDetails,
   onOpenOfficialAccountChat,
@@ -100,6 +101,7 @@ export function OmniLocalResultRow({
   connection: Connection;
   account: string;
   hit: LocalHit;
+  disabled?: boolean;
   onActivate: (hit: LocalHit) => void;
   onDetails: (hit: LocalHit) => void;
   onOpenOfficialAccountChat: (officialAccountId: string) => void;
@@ -109,7 +111,7 @@ export function OmniLocalResultRow({
   const dateLabel = formatHitDate(hit.createdAt, hit.kind === "messages");
 
   return (
-    <Command.Item key={`${hit.kind}:${hit.id}`} value={`${hit.kind}:${hit.id}`} onSelect={() => onActivate(hit)}>
+    <Command.Item key={`${hit.kind}:${hit.id}`} value={`${hit.kind}:${hit.id}`} disabled={disabled} onSelect={() => !disabled && onActivate(hit)}>
       <LocalHitThumb connection={connection} account={account} hit={hit} />
       <span className="omni-result-copy">
         <span className="omni-title-line">
@@ -141,6 +143,8 @@ export function OmniLocalResultRow({
             <button
               type="button"
               className="omni-action"
+              disabled={disabled}
+              tabIndex={disabled ? -1 : undefined}
               onClick={(event) => {
                 event.stopPropagation();
                 onActivate(hit);
@@ -153,6 +157,8 @@ export function OmniLocalResultRow({
           <button
             type="button"
             className="omni-action is-icon-only"
+            disabled={disabled}
+            tabIndex={disabled ? -1 : undefined}
             aria-label={t("contactsUi.detailsFor", { name: hit.name })}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") event.stopPropagation();
@@ -170,6 +176,8 @@ export function OmniLocalResultRow({
           <button
             type="button"
             className="omni-action"
+            disabled={disabled}
+            tabIndex={disabled ? -1 : undefined}
             onClick={(event) => {
               event.stopPropagation();
               onActivate(hit);
@@ -180,6 +188,8 @@ export function OmniLocalResultRow({
           <button
             type="button"
             className="omni-action is-icon-only"
+            disabled={disabled}
+            tabIndex={disabled ? -1 : undefined}
             aria-label={t("officialAccounts.openChat")}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") event.stopPropagation();
@@ -198,6 +208,8 @@ export function OmniLocalResultRow({
           <button
             type="button"
             className="omni-action is-icon-only"
+            disabled={disabled}
+            tabIndex={disabled ? -1 : undefined}
             aria-label={t("officialAccounts.openAccount")}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") event.stopPropagation();

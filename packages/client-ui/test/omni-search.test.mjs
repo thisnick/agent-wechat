@@ -42,10 +42,27 @@ registerHooks({
 
 const { useOmniLocalSearch } = await import("../src/omni-search/use-omni-local-search.ts");
 const { useOmniWechatLookup } = await import("../src/omni-search/use-omni-wechat-lookup.ts");
+const { useOmniCommandSelection } = await import("../src/omni-search/use-omni-command-selection.ts");
 
 function LocalSearchHarness({ connection, account, query, scope, composing, onState }) {
   const state = useOmniLocalSearch({ connection, account, query, scope, composing });
   onState?.(state);
+  return null;
+}
+
+function CombinedSelectionHarness({ connection, account, query, scope, onState }) {
+  const local = useOmniLocalSearch({ connection, account, query, scope, composing: false });
+  const selectableValues = local.stale
+    ? ["wechat:person:find", "wechat:official_account:find"]
+    : local.hits.length > 0
+      ? local.hits.map((hit) => `${hit.kind}:${hit.id}`)
+      : ["wechat:person:find", "wechat:official_account:find"];
+  const selection = useOmniCommandSelection({
+    queryKey: `${account}\0${scope}\0${query.trim()}`,
+    pending: local.pending,
+    selectableValues,
+  });
+  onState({ local, selection });
   return null;
 }
 
@@ -621,4 +638,387 @@ test("OmniLocalSections renders Search older instead of empty See all when scanC
   );
   assert.match(markup, /Search older/);
   assert.doesNotMatch(markup, /See all/);
+});
+
+test("useOmniLocalSearch clears an expired or invalid cursor on error so retry restarts from page 1 while preserving cursors on transient errors", async () => {
+  const doc = ensureFakeDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  const cursorsSeen = [];
+  let mode = "transient";
+  let failNextCursorOnce = true;
+
+  const client = {
+    async searchMessages(_account, opts) {
+      cursorsSeen.push(opts?.cursor ?? null);
+      if (!opts?.cursor) {
+        return {
+          items: [{ id: "m1", threadId: "peer1", body: "alpha hit", createdAt: "2026-12-01T00:00:00Z" }],
+          nextCursor: "cur-1",
+          scanComplete: false,
+        };
+      }
+      if (failNextCursorOnce) {
+        failNextCursorOnce = false;
+        if (mode === "transient") throw new Error("temporary network drop");
+        throw new NativeApiError(409, "pagination_cursor_expired");
+      }
+      return {
+        items: [{ id: "m2", threadId: "peer1", body: "alpha older hit", createdAt: "2026-11-01T00:00:00Z" }],
+        nextCursor: null,
+        scanComplete: true,
+      };
+    },
+  };
+  const connection = {
+    session: {
+      snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      client,
+    },
+  };
+  let latest;
+  const onState = (state) => {
+    latest = state;
+  };
+
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(createElement(LocalSearchHarness, { connection, account: "acct1", scope: "messages", query: "alpha", composing: false, onState }));
+    });
+    await settle();
+    assert.equal(latest.pages.messages.nextCursor, "cur-1");
+
+    // 1. Transient error keeps cur-1 so readMore retries from cur-1.
+    await act(async () => {
+      latest.readMore("messages");
+    });
+    await settle();
+    assert.equal(latest.pages.messages.nextCursor, "cur-1");
+    assert.ok(latest.pages.messages.error);
+
+    await act(async () => {
+      latest.readMore("messages");
+    });
+    await settle();
+    assert.deepEqual(cursorsSeen, [null, "cur-1", "cur-1"]);
+    assert.equal(latest.pages.messages.error, "");
+    assert.equal(latest.hits.length, 2);
+
+    // 2. pagination_cursor_expired clears nextCursor so retry restarts from page 1 (cursor=null).
+    cursorsSeen.length = 0;
+    mode = "expired";
+    failNextCursorOnce = true;
+    await act(async () => {
+      root.render(createElement(LocalSearchHarness, { connection, account: "acct1", scope: "messages", query: "beta", composing: false, onState }));
+    });
+    await new Promise((r) => setTimeout(r, 260));
+    await act(async () => {});
+    assert.equal(latest.pages.messages.nextCursor, "cur-1");
+
+    await act(async () => {
+      latest.readMore("messages");
+    });
+    await settle();
+    assert.equal(latest.pages.messages.nextCursor, null);
+    assert.equal(latest.pages.messages.scanComplete, undefined);
+    assert.ok(latest.pages.messages.error);
+
+    await act(async () => {
+      latest.readMore("messages");
+    });
+    await settle();
+    assert.deepEqual(cursorsSeen, [null, "cur-1", null]);
+    assert.equal(latest.pages.messages.error, "");
+    assert.equal(latest.pages.messages.nextCursor, "cur-1");
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
+});
+
+test("fetchLocalSourcePage excludes Official Accounts from Friends and Other people while advancing past all-OA pages", async () => {
+  const { fetchLocalSourcePage } = await import("../src/omni-search/omni-local-fetch.ts");
+  const requestedCursors = [];
+  const connection = {
+    session: {
+      snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      client: {
+        contacts: async (_account, opts) => {
+          requestedCursors.push({ relation: opts.relation, cursor: opts.cursor ?? null });
+          if (opts.relation === "friend" && !opts.cursor) {
+            return {
+              items: [
+                {
+                  id: "gh_sim_harbour",
+                  displayName: "Harbour Hiking Club",
+                  relation: "friend",
+                  classification: { category: "business", businessKind: "official_account" },
+                },
+                {
+                  id: "weixin",
+                  displayName: "WeChat Team",
+                  relation: "friend",
+                  classification: { category: "system" },
+                },
+              ],
+              nextCursor: "page-2",
+            };
+          }
+          if (opts.relation === "friend" && opts.cursor === "page-2") {
+            return {
+              items: [
+                {
+                  id: "custom_verified_biz",
+                  displayName: "Verified Partner",
+                  relation: "friend",
+                  classification: { category: "business", businessKind: "service_account" },
+                },
+                {
+                  id: "sim_alex",
+                  displayName: "Alex Morgan",
+                  relation: "friend",
+                  classification: { category: "person" },
+                },
+              ],
+              nextCursor: "page-3",
+            };
+          }
+          if (opts.relation === "non_contact") {
+            return {
+              items: [
+                {
+                  id: "gh_sim_weather",
+                  displayName: "Harbour Weather",
+                  relation: "non_contact",
+                  classification: { category: "business", businessKind: "official_account" },
+                },
+                {
+                  id: "stranger_1",
+                  displayName: "Taylor Brooks",
+                  relation: "non_contact",
+                  classification: { category: "person" },
+                },
+              ],
+              nextCursor: null,
+            };
+          }
+          return { items: [], nextCursor: null };
+        },
+        officialAccounts: async () => ({
+          items: [
+            {
+              id: "gh_sim_harbour",
+              displayName: "Harbour Hiking Club",
+              kind: "subscription",
+              verified: true,
+              followed: true,
+              starred: true,
+              muted: false,
+              pinned: false,
+            },
+          ],
+          nextCursor: null,
+          total: 1,
+        }),
+      },
+    },
+  };
+
+  const controller = new AbortController();
+  // Friends skips an all-OA page 1 and surfaces only personal friends from page 2.
+  const friends = await fetchLocalSourcePage({
+    connection,
+    account: "acct1",
+    source: "contacts",
+    search: "",
+    limit: 6,
+    signal: controller.signal,
+  });
+  assert.deepEqual(
+    friends.rows.map((row) => row.id),
+    ["sim_alex"],
+  );
+  assert.equal(friends.nextCursor, "page-3");
+  assert.deepEqual(requestedCursors, [
+    { relation: "friend", cursor: null },
+    { relation: "friend", cursor: "page-2" },
+  ]);
+
+  // Other people also excludes unfollowed Official Accounts.
+  const nonContacts = await fetchLocalSourcePage({
+    connection,
+    account: "acct1",
+    source: "non_contact",
+    search: "",
+    limit: 6,
+    signal: controller.signal,
+  });
+  assert.deepEqual(
+    nonContacts.rows.map((row) => row.id),
+    ["stranger_1"],
+  );
+
+  // Official accounts still appear in their own group.
+  const oas = await fetchLocalSourcePage({
+    connection,
+    account: "acct1",
+    source: "officialAccounts",
+    search: "",
+    limit: 4,
+    signal: controller.signal,
+  });
+  assert.deepEqual(
+    oas.rows.map((row) => row.id),
+    ["gh_sim_harbour"],
+  );
+});
+
+test("stale results from an earlier query stay dimmed, disabled, and unselectable until the new query settles", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.getElementsByTagName) {
+    const head = doc.createElement("head");
+    doc.getElementsByTagName = () => [head];
+  }
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { Command } = await import("cmdk");
+  const { OmniLocalSections } = await import("../src/omni-search/omni-local-sections.tsx");
+
+  const pendingResolvers = [];
+  const fakeConnection = {
+    session: {
+      snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      client: {
+        contacts: async (_a, opts) => {
+          if (!opts.query) {
+            return {
+              items: [
+                { id: "sim_alex", displayName: "Alex Morgan", relation: "friend", classification: { category: "person" } },
+                { id: "sim_daniel", displayName: "Daniel Park", relation: "friend", classification: { category: "person" } },
+              ],
+              nextCursor: null,
+            };
+          }
+          return await new Promise((resolve) => {
+            pendingResolvers.push(() => resolve({ items: [], nextCursor: null }));
+          });
+        },
+        groups: async () => ({ items: [], nextCursor: null }),
+        officialAccounts: async () => ({ items: [], nextCursor: null, total: 0 }),
+        officialAccountsFeed: async () => ({ items: [], nextCursor: null, scanComplete: true }),
+        searchMessages: async () => ({ items: [], nextCursor: null }),
+        favorites: async () => ({ items: [], nextCursor: null, usage: null, scanComplete: true, synced: true, pendingDetailsCount: 0 }),
+        moments: async () => ({ items: [], next: null, notice: null, scanComplete: true, savedCount: 0, partial: true }),
+      },
+    },
+  };
+
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  let localState;
+  let selectionState;
+  const onCombinedState = ({ local, selection }) => {
+    localState = local;
+    selectionState = selection;
+  };
+
+  try {
+    // 1. Initial empty query loads friends and highlights the first friend.
+    await act(async () => {
+      root.render(createElement(CombinedSelectionHarness, { connection: fakeConnection, account: "acct1", query: "", scope: "all", onState: onCombinedState }));
+    });
+    await settle();
+    assert.equal(localState.stale, false);
+    assert.equal(localState.pending, false);
+    assert.deepEqual(
+      localState.hits.map((h) => h.id),
+      ["sim_alex", "sim_daniel"],
+    );
+    assert.equal(selectionState.value, "contacts:sim_alex");
+
+    // 2. Typing "harbourw" immediately marks previous hits stale and clears cmdk selection before debounce even finishes.
+    await act(async () => {
+      root.render(
+        createElement(CombinedSelectionHarness, { connection: fakeConnection, account: "acct1", query: "harbourw", scope: "all", onState: onCombinedState }),
+      );
+    });
+    assert.equal(localState.stale, true);
+    assert.equal(localState.pending, true);
+    assert.equal(localState.anyLoading, true);
+    assert.match(selectionState.value, /^__pending__:/);
+
+    // Automatic cmdk selection attempts while pending (e.g. Command.Input search effect) are blocked so Enter cannot activate stale rows or WeChat lookup.
+    const previousSentinel = selectionState.value;
+    await act(async () => {
+      selectionState.onValueChange("wechat:person:find");
+    });
+    assert.match(selectionState.value, /^__pending__:/);
+    assert.notEqual(selectionState.value, previousSentinel);
+    assert.notEqual(selectionState.value, "contacts:sim_alex");
+    assert.notEqual(selectionState.value, "wechat:person:find");
+
+    // Rendered stale sections dim rows, disable every Command.Item, and hide See all / Load more.
+    const staleGroupHit = { id: "room_1@chatroom", name: "Weekend trip", subtitle: "Group", kind: "groups", source: "groups" };
+    const staleMarkup = renderToStaticMarkup(
+      createElement(
+        Command,
+        null,
+        createElement(
+          Command.List,
+          null,
+          createElement(OmniLocalSections, {
+            connection: fakeConnection,
+            account: "acct1",
+            here: { server: "local", account: "acct1" },
+            scope: "all",
+            trimmed: "harbourw",
+            stale: true,
+            visibleSections: ["groups"],
+            scopeLabel: () => "Groups",
+            sectionHits: () => [staleGroupHit],
+            sectionHasMore: () => true,
+            sectionLoading: () => false,
+            sectionNeedsScanOlder: () => false,
+            pages: {},
+            favoritesCoverage: null,
+            momentsCoverage: null,
+            onSelectScope: () => {},
+            onActivateHit: () => {},
+            onDetailsHit: () => {},
+            onOpenChat: () => {},
+            onOpenOfficialAccount: () => {},
+            onLoadMoreSection: () => {},
+            onRetrySource: () => {},
+            onClose: () => {},
+          }),
+        ),
+      ),
+    );
+    assert.match(staleMarkup, /omni-group-wrap[^"]*is-stale/);
+    assert.match(staleMarkup, /aria-disabled="true"/);
+    assert.match(staleMarkup, /data-disabled="true"/);
+    assert.doesNotMatch(staleMarkup, /See all/);
+
+    // 3. Even after debounce fires and contacts is still in-flight, old friends remain stale & unselectable.
+    await new Promise((r) => setTimeout(r, 200));
+    await act(async () => {});
+    assert.equal(localState.stale, true);
+    assert.equal(localState.pending, true);
+    assert.match(selectionState.value, /^__pending__:/);
+
+    // 4. Once the new query finishes with 0 matches, stale friends clear and selection resumes cleanly.
+    await act(async () => {
+      for (const resolve of pendingResolvers.splice(0)) resolve();
+    });
+    await settle();
+    assert.equal(localState.stale, false);
+    assert.equal(localState.pending, false);
+    assert.deepEqual(localState.hits, []);
+    assert.equal(selectionState.value, "wechat:person:find");
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
 });

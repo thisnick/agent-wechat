@@ -44,6 +44,14 @@ export const omniSearchScenes = [
       await page.locator(".search-trigger").click();
       const search = page.getByRole("dialog", { name: "Search everything" });
       await expect(search).toBeVisible();
+      // Empty query lists Official Accounts only in their own group, never under Friends (including Friends scope).
+      await expect(search.getByRole("group", { name: "Official accounts", exact: true })).toContainText("Harbour Hiking Club");
+      await expect(search.getByRole("group", { name: "Friends", exact: true })).toContainText("Alex Morgan");
+      await expect(search.getByRole("group", { name: "Friends", exact: true })).not.toContainText("Harbour Hiking Club");
+      await search.getByRole("button", { name: "Friends", exact: true }).click();
+      await expect(search.getByRole("group", { name: "Friends", exact: true })).toContainText("Alex Morgan");
+      await expect(search.getByRole("group", { name: "Friends", exact: true })).not.toContainText("Harbour Hiking Club");
+      await search.getByRole("button", { name: "All", exact: true }).click();
       await search.getByRole("combobox").fill("weekend");
       await expect(search.getByRole("group", { name: "Groups", exact: true })).toContainText("Weekend trip");
       await expect(search.getByRole("group", { name: "Favorites", exact: true })).toContainText("Weekend Trail Crew");
@@ -68,13 +76,25 @@ export const omniSearchScenes = [
       await expect(row(page, "Mei Chen")).toBeVisible();
     },
     actions: async ({ page, expect }) => {
+      let wechatLookups = 0;
       let oaLookups = 0;
       page.on("request", (request) => {
-        if (new URL(request.url()).pathname.endsWith("/official-accounts/search")) oaLookups += 1;
+        const path = new URL(request.url()).pathname;
+        if (path.endsWith("/search/contacts")) wechatLookups += 1;
+        if (path.endsWith("/official-accounts/search")) {
+          wechatLookups += 1;
+          oaLookups += 1;
+        }
       });
       await page.locator(".search-trigger").click();
       const search = page.getByRole("dialog", { name: "Search everything" });
-      await search.getByRole("combobox").fill("harbourweather");
+      await expect(search.getByRole("group", { name: "Friends", exact: true })).toContainText("Alex Morgan");
+      const input = search.getByRole("combobox");
+      await input.fill("harbourweather");
+      // Pressing Enter while the new query is debouncing/loading must neither open a stale friend nor call WeChat.
+      await input.press("Enter");
+      await expect(search).toBeVisible();
+      expect(wechatLookups).toBe(0);
       const onWechat = search.getByRole("group", { name: "On WeChat", exact: true });
       await expect(onWechat.locator("[cmdk-item]")).toHaveCount(2);
       expect(oaLookups).toBe(0);

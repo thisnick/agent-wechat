@@ -1,5 +1,6 @@
-import { isNativeTombstone, type NativeContact, type NativeGroup, type NativeMessage } from "@agent-wechat/shared";
+import { isNativeTombstone, type NativeGroup, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
+import { isOfficialAccountContact } from "../contact-card-helpers.ts";
 import { favoriteDisplaySubtitle, favoriteDisplayTitle } from "../favorites/favorites-helpers.ts";
 import { t } from "../i18n.ts";
 import { formatMomentLocation, momentUnixSeconds, resolveMomentAuthor } from "../moments/moment-helpers.ts";
@@ -164,16 +165,31 @@ export async function fetchLocalSourcePage({
     return { rows, nextCursor: page.nextCursor ?? null, scanComplete: page.scanComplete };
   }
 
+  const MAX_CONTACT_FILTER_PAGES = 5;
   const relation = source === "contacts" ? "friend" : source;
-  const page = await client.contacts(account, { query: search, limit, relation, cursor }, signal);
-  const rows: LocalHit[] = page.items
-    .filter((contact): contact is NativeContact => !isNativeTombstone(contact) && contact.relation === relation)
-    .map((contact) => ({
-      id: contact.id,
-      name: contact.displayName ?? contact.id,
-      source,
-      kind: source === "contacts" ? "contacts" : "otherPeople",
-      subtitle: t(source === "contacts" ? "contactsUi.saved" : source === "non_contact" ? "contactsUi.notFriendsYet" : "contactsUi.fromLocalHistory"),
-    }));
-  return { rows, nextCursor: page.nextCursor ?? null };
+  const rows: LocalHit[] = [];
+  let pageCursor = cursor;
+  let nextCursor: string | null = null;
+  for (let attempt = 0; attempt < MAX_CONTACT_FILTER_PAGES; attempt += 1) {
+    const page = await client.contacts(account, { query: search, limit, relation, cursor: pageCursor }, signal);
+    nextCursor = page.nextCursor ?? null;
+    let filteredOfficial = 0;
+    for (const contact of page.items) {
+      if (isNativeTombstone(contact) || contact.relation !== relation) continue;
+      if (isOfficialAccountContact(contact)) {
+        filteredOfficial += 1;
+        continue;
+      }
+      rows.push({
+        id: contact.id,
+        name: contact.displayName ?? contact.id,
+        source,
+        kind: source === "contacts" ? "contacts" : "otherPeople",
+        subtitle: t(source === "contacts" ? "contactsUi.saved" : source === "non_contact" ? "contactsUi.notFriendsYet" : "contactsUi.fromLocalHistory"),
+      });
+    }
+    if (rows.length > 0 || filteredOfficial === 0 || !nextCursor) break;
+    pageCursor = nextCursor;
+  }
+  return { rows, nextCursor };
 }

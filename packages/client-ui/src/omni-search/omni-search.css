@@ -157,6 +157,12 @@
 .omni-group-wrap {
   position: relative;
   margin-bottom: 4px;
+  transition: opacity 0.12s ease;
+}
+
+.omni-group-wrap.is-stale {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .omni-group-wrap:last-child {
@@ -228,6 +234,15 @@
 
 .omni-search [cmdk-item][data-selected="true"] {
   background: var(--accent-soft);
+}
+
+.omni-search [cmdk-item][data-disabled="true"] {
+  cursor: default;
+}
+
+.omni-search [cmdk-item][data-disabled="true"]:hover,
+.omni-search [cmdk-item][data-disabled="true"][data-selected="true"] {
+  background: transparent;
 }
 
 .omni-thumb {
@@ -643,6 +658,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .omni-scope-pill,
+  .omni-group-wrap,
   .omni-search [cmdk-item] {
     transition: none;
   }

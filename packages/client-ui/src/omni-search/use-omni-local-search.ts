@@ -1,3 +1,4 @@
+import { NativeApiError } from "@agent-wechat/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { readableError } from "../session.ts";
@@ -12,6 +13,11 @@ import {
   type OmniScope,
   type SourcePageState,
 } from "./omni-search-types.ts";
+
+const STALE_CURSOR_CODES = new Set(["pagination_cursor_expired", "invalid_cursor"]);
+function isStaleCursorError(error: unknown): boolean {
+  return error instanceof NativeApiError && typeof error.code === "string" && STALE_CURSOR_CODES.has(error.code);
+}
 
 function sourcesForRequest(scope: OmniScope, search: string): LocalSearchSource[] {
   if (scope === "all") {
@@ -39,6 +45,10 @@ export type OmniLocalSearchState = {
   hits: LocalHit[];
   pages: Partial<Record<LocalSearchSource, SourcePageState>>;
   anyLoading: boolean;
+  /** True while `hits` still contains rows from an earlier query/scope (dimmed, non-selectable). */
+  stale: boolean;
+  /** True until the active query/scope settles its first local result or finishes all sources. */
+  pending: boolean;
   favoritesCoverage: FavoritesCoverage | null;
   momentsCoverage: MomentsCoverage | null;
   readMore: (source: LocalSearchSource) => void;
@@ -48,9 +58,10 @@ export type OmniLocalSearchState = {
  * Progressive strictly-local search across saved Contacts, Groups, Followed Official Accounts,
  * Other people, Messages, Favorites, Moments, and Saved Articles.
  *
- * Debounces typing at 150 ms without flashing empty states, ignores trailing whitespace
- * changes, pauses cleanly during IME composition, aborts stale requests immediately, and
- * never calls unfiltered `/favorites` or `/moments`.
+ * Debounces typing at 150 ms without flashing empty states (keeping prior results marked
+ * `stale` so the dialog can dim and disable them until fresh matches arrive), ignores
+ * trailing whitespace changes, pauses cleanly during IME composition, aborts stale requests
+ * immediately, and never calls unfiltered `/favorites` or `/moments`.
  */
 export function useOmniLocalSearch({
   connection,
@@ -66,7 +77,9 @@ export function useOmniLocalSearch({
   composing: boolean;
 }): OmniLocalSearchState {
   const search = query.trim();
+  const requestKey = `${account}\0${scope}\0${search}`;
   const [hits, setHits] = useState<LocalHit[]>([]);
+  const [hitsKey, setHitsKey] = useState<string | null>(null);
   const [pages, setPages] = useState<Partial<Record<LocalSearchSource, SourcePageState>>>({});
   const [debouncing, setDebouncing] = useState(false);
   const [favoritesCoverage, setFavoritesCoverage] = useState<FavoritesCoverage | null>(null);
@@ -93,13 +106,15 @@ export function useOmniLocalSearch({
     previousRef.current = { account, scope, search };
 
     const abort = new AbortController();
-    const pending = new Set<LocalSearchSource>();
+    const pendingSources = new Set<LocalSearchSource>();
     const cursors = new Map<LocalSearchSource, string | null>();
     const sources = sourcesForRequest(scope, search);
+    let replacedForKey = !isTypingUpdate;
+    let initialRemaining = sources.length;
 
-    async function read(source: LocalSearchSource, cursor?: string) {
-      if (pending.has(source) || abort.signal.aborted) return;
-      pending.add(source);
+    async function read(source: LocalSearchSource, cursor?: string, isInitial = false) {
+      if (pendingSources.has(source) || abort.signal.aborted) return;
+      pendingSources.add(source);
       setPages((current) => ({
         ...current,
         [source]: {
@@ -123,50 +138,81 @@ export function useOmniLocalSearch({
         cursors.set(source, result.nextCursor);
         if (result.favoritesCoverage) setFavoritesCoverage(result.favoritesCoverage);
         if (result.momentsCoverage) setMomentsCoverage(result.momentsCoverage);
-        setHits((current) => {
-          const retained = cursor ? current : current.filter((hit) => hit.source !== source);
-          const seen = new Set(retained.filter((hit) => hit.source === source).map((hit) => hit.id));
-          return [
-            ...retained,
-            ...result.rows.filter((hit) => {
-              if (seen.has(hit.id)) return false;
-              seen.add(hit.id);
-              return true;
-            }),
-          ];
-        });
+        if (isInitial) initialRemaining = Math.max(0, initialRemaining - 1);
+        if (!replacedForKey) {
+          if (result.rows.length > 0 || initialRemaining === 0) {
+            replacedForKey = true;
+            setHitsKey(requestKey);
+            setHits(result.rows);
+          }
+        } else {
+          if (isInitial && (result.rows.length > 0 || initialRemaining === 0)) {
+            setHitsKey(requestKey);
+          }
+          setHits((current) => {
+            const retained = cursor ? current : current.filter((hit) => hit.source !== source);
+            const seen = new Set(retained.filter((hit) => hit.source === source).map((hit) => hit.id));
+            return [
+              ...retained,
+              ...result.rows.filter((hit) => {
+                if (seen.has(hit.id)) return false;
+                seen.add(hit.id);
+                return true;
+              }),
+            ];
+          });
+        }
         setPages((current) => ({
           ...current,
           [source]: { nextCursor: result.nextCursor, loading: false, error: "", scanComplete: result.scanComplete },
         }));
       } catch (error) {
         if (!abort.signal.aborted) {
+          if (isInitial) initialRemaining = Math.max(0, initialRemaining - 1);
+          const staleCursor = isStaleCursorError(error);
+          if (staleCursor) cursors.set(source, null);
+          if (!replacedForKey) {
+            replacedForKey = true;
+            setHitsKey(requestKey);
+            setHits([]);
+          } else if (isInitial && initialRemaining === 0) {
+            setHitsKey(requestKey);
+          }
           setPages((current) => ({
             ...current,
             [source]: {
               nextCursor: cursors.get(source) ?? null,
               loading: false,
               error: readableError(error),
-              scanComplete: current[source]?.scanComplete,
+              scanComplete: staleCursor ? undefined : current[source]?.scanComplete,
             },
           }));
         }
       } finally {
-        pending.delete(source);
+        pendingSources.delete(source);
       }
     }
 
     readMoreRef.current = (source) => {
-      void read(source, cursors.get(source) ?? undefined);
+      void read(source, cursors.get(source) ?? undefined, false);
     };
 
     const start = () => {
       setDebouncing(false);
-      setHits([]);
+      if (replacedForKey) {
+        setHits([]);
+        setHitsKey(sources.length === 0 ? requestKey : null);
+      }
       setPages({});
       setFavoritesCoverage(null);
       setMomentsCoverage(null);
-      for (const source of sources) void read(source);
+      if (sources.length === 0) {
+        replacedForKey = true;
+        setHits([]);
+        setHitsKey(requestKey);
+        return;
+      }
+      for (const source of sources) void read(source, undefined, true);
     };
 
     if (isTypingUpdate && sources.length > 0) {
@@ -182,14 +228,18 @@ export function useOmniLocalSearch({
     return () => {
       abort.abort();
     };
-  }, [connection, account, search, scope, composing]);
+  }, [connection, account, search, scope, composing, requestKey]);
 
   const anyLoading = debouncing || Object.values(pages).some((page) => page?.loading);
+  const pending = hitsKey !== requestKey;
+  const stale = hits.length > 0 && pending;
 
   return {
     hits,
     pages,
     anyLoading,
+    stale,
+    pending,
     favoritesCoverage,
     momentsCoverage,
     readMore: (source) => readMoreRef.current(source),
