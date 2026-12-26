@@ -314,6 +314,13 @@ The time must be more than five minutes ahead. WeChat keeps the reminders, so th
 WeChat can translate a text message, the reply text of a quote, or a voice note that was [turned into text](/use/media/#turn-a-voice-note-into-text).
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+1. Hover or focus a text message, quoted reply, or voice note and select **Translate** (or open **More → Translate to \<language\>**). On an untranscribed voice note, select **Transcribe & translate** to convert it to text first.
+2. Select the language label below a translated message to switch between WeChat's supported languages; your last chosen language is remembered for future translations.
+3. Select **Clear** to remove the saved translation from the message.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -520,10 +527,16 @@ If WeChat's answer is lost when you mark a chat read, `phoneNotification.state` 
 ## Read your Favorites
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Open **Favorites** in the left rail to browse, search, and filter saved items by type, tag, or **Starred**. Starred favorites show a star icon in the list.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
 wx favorites list
+wx favorites list --starred
 wx favorites list --type link --tag Work
 wx favorites get FAVORITE_ID
 wx favorites media FAVORITE_ID --output ./saved-photo.jpg
@@ -536,6 +549,7 @@ wx favorites tags list
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?starred=true"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -543,6 +557,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/jso
   "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media-transfers"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorite-tags"
 ```
+
+Pass `starred=true` for starred favorites or `starred=false` for unstarred favorites; items whose star status is unknown (`starred: null`) are left out of both.
 
 </TabItem>
 </Tabs>
@@ -552,6 +568,11 @@ Favorites are read from WeChat after the account connects, whenever WeChat repor
 ### Add, edit, remove and tag favorites
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Open any favorite and click **Star** or **Starred** in the top bar to star or unstar it. Items whose saved copy doesn’t record star status show an info note instead of guessing.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash
@@ -622,6 +643,11 @@ The token needs `admin` scope. Each result says whether WeChat `applied` the cha
 List the Moments feed, or one person's album, newest first. Each post shows its text, photos or video, shared link, likes and comments.
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+Open **Moments** in the left rail to read the feed or open an album. Pinned posts appear at the top of an album with a **Pinned** badge (and in a dedicated **Pinned** section in Grid view on **My Album**).
+
+</TabItem>
 <TabItem label="CLI">
 
 1. List the feed, or an album with `--author`:

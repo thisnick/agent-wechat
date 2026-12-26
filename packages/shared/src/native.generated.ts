@@ -3684,6 +3684,11 @@ serverId: string | null,
  */
 errorCode: string | null,
 /**
+ * WeChat's own result code when it refused the send (`service_rejected`), such as -24.
+ * Omitted otherwise.
+ */
+serviceCode?: number,
+/**
  * ID of the saved message that represents this send, once it appears in the profile. Omitted
  * until then.
  */
@@ -5565,8 +5570,8 @@ state: string,
  */
 phase: string,
 /**
- * How many times the job has been started. A failed job can be retried only while this is
- * below 3.
+ * How many times the job has been started, not counting a batch's automatic retries. A failed
+ * job can be retried only while this is below 3.
  */
 attempts: number,
 /**
@@ -5607,7 +5612,8 @@ completedBytes: number,
 totalBytes: number | null,
 /**
  * Details of the outcome. Its fields depend on the job, and it is null until there is
- * something to report. A `send_batch` job reports a `MediaBatchResult`.
+ * something to report. When WeChat refused a media or sticker send, `result.serviceCode`
+ * holds WeChat's own result code. A `send_batch` job reports a `MediaBatchResult`.
  */
 result: unknown,
 /**
@@ -7555,7 +7561,7 @@ accountId: string,
  */
 assetId: string | null,
 /**
- * How many times the job has been started.
+ * How many times the job has been started, not counting a batch's automatic retries.
  */
 attempts: number,
 /**

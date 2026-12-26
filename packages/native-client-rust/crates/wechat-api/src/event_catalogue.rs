@@ -184,6 +184,7 @@ mod tests {
             server_id: Some("1".into()),
             local_message_id: Some("message".into()),
             error_code: Some("code".into()),
+            service_code: Some(-24),
             created_at: "2026-01-01T00:00:00Z".into(),
         };
         let value = serde_json::to_value(&intent).unwrap();

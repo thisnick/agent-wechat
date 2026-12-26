@@ -193,6 +193,9 @@ pub struct FavoriteFilter {
     pub favorite_type: Option<FavoriteType>,
     /// Only favorites with this tag ID.
     pub tag: Option<u32>,
+    /// Only starred favorites (`Some(true)`) or unstarred favorites (`Some(false)`).
+    /// Items whose star state is unknown (`None`) are excluded when set.
+    pub starred: Option<bool>,
     /// Page size, 1 to 200; 50 when unset.
     pub limit: Option<usize>,
     /// `nextCursor` of the previous page of the same filters.
@@ -719,22 +722,39 @@ impl Core {
             Some(kind) => Some(kind.code().context(codes::INVALID_FAVORITE_TYPE)?),
             None => None,
         };
+        let starred_query = match filter.starred {
+            Some(want_starred) => Some(favorites_filter::parse_starred_query(
+                item_type,
+                filter.tag,
+                want_starred,
+                filter.limit,
+                filter.cursor.as_deref(),
+            )?),
+            None => None,
+        };
         let reader = self.profile_reader_owned(account)?;
-        let page = reader.favorite_items(&wechat_profile::FavoriteQuery {
-            item_type,
-            tag: filter.tag,
-            include_without_details: true,
-            limit: filter.limit,
-            cursor: filter.cursor.clone(),
-        })?;
         let tags = tag_names(&reader)?;
+        let (items, next_cursor) = if let Some(query) = starred_query {
+            favorites_filter::stored_favorites_by_star(&reader, query, &tags)?
+        } else {
+            let page = reader.favorite_items(&wechat_profile::FavoriteQuery {
+                item_type,
+                tag: filter.tag,
+                include_without_details: true,
+                limit: filter.limit,
+                cursor: filter.cursor.clone(),
+            })?;
+            (
+                page.items
+                    .iter()
+                    .map(|item| view::favorite(item, &tags).summary)
+                    .collect(),
+                page.next_cursor,
+            )
+        };
         Ok(FavoriteList {
-            items: page
-                .items
-                .iter()
-                .map(|item| view::favorite(item, &tags).summary)
-                .collect(),
-            next_cursor: page.next_cursor,
+            items,
+            next_cursor,
             usage: self.favorites_usage(account),
         })
     }
@@ -783,6 +803,9 @@ fn tag_names(reader: &wechat_profile::ProfileReader) -> Result<BTreeMap<u32, Str
         .map(|tag| (tag.id, tag.name))
         .collect())
 }
+
+#[path = "favorites_filter.rs"]
+mod favorites_filter;
 
 #[cfg(test)]
 #[path = "favorites_tests.rs"]

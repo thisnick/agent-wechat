@@ -2606,6 +2606,13 @@ impl Core {
         row.phase = "completed".into();
         row.retryable = false;
         row.data["serverMessageId"] = receipt.server_message_id.clone().into();
+        if receipt.status == wechat_protocol::media_send::SendStatus::Rejected
+            && receipt.service_code != 0
+        {
+            row.data["result"]["serviceCode"] = receipt.service_code.into();
+        } else if let Some(result) = row.data["result"].as_object_mut() {
+            result.remove("serviceCode");
+        }
         row.data["result"]["nativeReceipt"] = serde_json::to_value(receipt)?;
         if row.state == "accepted" {
             crate::recall_window::note_accepted(&mut row.data, chrono::Utc::now().timestamp());

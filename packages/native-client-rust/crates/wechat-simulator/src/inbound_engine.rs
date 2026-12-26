@@ -10,6 +10,31 @@ use wechat_protocol::quote_send::{quote_xml, QuoteReference};
 const MSG_TYPE_TEXT: u32 = 1;
 const MSG_TYPE_APP: u32 = 49;
 
+pub(super) fn encode_send_fault(fault: SendFault, service_code: Option<i32>) -> Result<String> {
+    match fault {
+        SendFault::None => Ok("none".into()),
+        SendFault::LostAcknowledgment => Ok("lost_acknowledgment".into()),
+        SendFault::Reject => match service_code {
+            Some(0) => bail!("invalid_send_fault_service_code"),
+            Some(code) => Ok(format!("reject:{code}")),
+            None => Ok("reject".into()),
+        },
+    }
+}
+
+pub(super) fn parse_send_fault(raw: &str) -> (bool, i32) {
+    if raw == "reject" {
+        (false, -1)
+    } else if let Some(code) = raw
+        .strip_prefix("reject:")
+        .and_then(|s| s.parse::<i32>().ok())
+    {
+        (false, if code != 0 { code } else { -1 })
+    } else {
+        (true, 0)
+    }
+}
+
 pub(super) struct InboundParams<'a> {
     pub(super) account: &'a str,
     pub(super) peer: &'a str,

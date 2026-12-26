@@ -1,7 +1,7 @@
 ---
 title: 发送与下载附件
 description: 发送文件、图片、视频和语音消息，查看各类限制，并下载你收到的内容。
-sourceHash: "e14fd1b4a8ee"
+sourceHash: "4b79dbb4b19e"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -98,7 +98,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 </TabItem>
 </Tabs>
 
-如果某一项失败，其余项目仍会发送，任务以 `partial` 结束。重试该任务（`wx media-jobs retry JOB_ID`）只会在同一合集中重新发送失败或已取消的项目。结果不确定的项目绝不会再次发送；请先检查聊天。
+如果上传前或检查上传时连接中断，该项目会在下一项发送前最多重试两次（分别在 2 秒和 8 秒后），且不占用手动重试次数；若两次自动重试仍然失败，之后的项目会跳过自动重试，直到某一项成功为止。如果某一项仍然失败，其余项目仍会发送，任务以 `partial` 结束。重试该任务（`wx media-jobs retry JOB_ID`）只会在同一合集中重新发送失败或已取消的项目。结果不确定的项目绝不会再次发送；请先检查聊天。
 
 ## 限制 \{#limits}
 

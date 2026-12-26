@@ -111,9 +111,13 @@ fn a_video_is_transcoded_to_hevc_within_the_box_with_a_cover() {
     let dir = wechat_platform::private_tempdir("wechat-moments-video-out-").unwrap();
     let output = dir.path().join("out.mp4");
     std::fs::write(&output, &prepared.mp4).unwrap();
-    let probed = probe(&output, false, Instant::now() + VIDEO_TIMEOUT, &mut || {
-        Ok(())
-    })
+    let probed = probe(
+        &output,
+        false,
+        Frames::Decoded,
+        Instant::now() + VIDEO_TIMEOUT,
+        &mut || Ok(()),
+    )
     .unwrap();
     assert_eq!(probed.codec, "hevc");
     assert!(probed.audio);

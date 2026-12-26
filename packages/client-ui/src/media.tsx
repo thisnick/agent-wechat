@@ -6,6 +6,8 @@ import { ConversationItem } from "./conversation-scroll.tsx";
 import { fileSize } from "./file-size.ts";
 import { t } from "./i18n.ts";
 import { MediaFrame, ProgressiveImage } from "./media-frame.tsx";
+import { MessageTranslationPanel } from "./message-translation.tsx";
+import { VoiceTranscriptButton, VoiceTranscriptPanel } from "./voice-transcript.tsx";
 import type { IncomingMedia } from "./media-inbox.ts";
 import { canRetryMediaSubmission, pendingMediaCommitted, type MediaOutbox, type PendingMedia } from "./media-outbox.ts";
 import { PendingBatchAttachment } from "./pending-media-batch.tsx";
@@ -437,6 +439,84 @@ export function MediaCard({
     !viewer &&
     (!state.loaded || Boolean(videoThumb && (model.working(videoThumb) || (videoThumb.state === "pending" && canAutoRetrieve(videoThumb)))));
 
+  const voiceInline = voice && !previewOnly && !viewer;
+  const mediaBody = image ? (
+    <ChatPhotoContent
+      model={model}
+      connection={connection}
+      viewer={viewer}
+      previewOnly={previewOnly}
+      local={local}
+      open={!previewOnly && !viewer && gallery ? () => gallery.open(message) : undefined}
+    />
+  ) : video && !viewer ? (
+    <VideoPoster
+      asset={videoThumb && cachedVariant(videoThumb) ? videoThumb : undefined}
+      loading={videoThumbLoading}
+      connection={connection}
+      compact={previewOnly}
+      open={!previewOnly && gallery ? () => gallery.open(message) : undefined}
+    />
+  ) : (available || streamableVideo) && asset && (visual || voice) ? (
+    <AssetContent
+      key={video && viewer ? asset.id : `${asset.id}:${asset.sha256}`}
+      asset={asset}
+      upgrade={original?.id !== asset.id ? original : undefined}
+      posterUrl={video && viewer ? videoPosterPreview.url : undefined}
+      autoPlay={video && viewer}
+      connection={connection}
+      local={local}
+    />
+  ) : visual || voice ? (
+    video && viewer ? (
+      !state.loaded || working ? (
+        <div className="streaming-video-wrap is-resolving is-fill-stage" role="status" aria-label={t("media.loadingVideo")}>
+          {videoPosterPreview.url ? (
+            <img className="streaming-video-poster" src={videoPosterPreview.url} alt="" />
+          ) : (
+            <MediaFrame loading dark ariaLabel={t("media.loadingVideo")} />
+          )}
+          <span className="media-frame-spinner-overlay" aria-hidden="true">
+            <span className="media-frame-spinner-pill">
+              <Spinner size="sm" tone="light" className="media-frame-spinner" />
+            </span>
+          </span>
+        </div>
+      ) : !previewOnly && asset && canRetrieve(asset) ? (
+        <MediaFrame error={t("media.videoPlaybackFailed")} retryable onRetry={() => void model.retrieve(asset)} dark />
+      ) : (
+        <MediaFrame error={t("media.videoUnavailable")} retryable={false} dark />
+      )
+    ) : (
+      <div
+        className="media-placeholder"
+        role="status"
+        aria-label={
+          !state.loaded || working
+            ? voice
+              ? t("media.loadingVoiceMessage")
+              : video
+                ? t("media.loadingVideo")
+                : t("media.loadingImage")
+            : voice
+              ? t("media.voiceMessageUnavailable")
+              : video
+                ? t("media.videoUnavailable")
+                : t("media.imageUnavailable")
+        }
+      >
+        <Icon name={voice || video ? "play" : "image-off"} />
+        {!state.loaded || working ? (
+          <Spinner size="sm" />
+        ) : !previewOnly && asset && canRetrieve(asset) ? (
+          <button type="button" onClick={() => void model.retrieve(asset)}>
+            {asset.state === "pending" ? t("media.load") : t("media.retry")}
+          </button>
+        ) : null}
+      </div>
+    )
+  ) : null;
+
   return (
     <div
       ref={element}
@@ -450,82 +530,14 @@ export function MediaCard({
           <strong>{asset?.filename || t("media.attachment")}</strong>
         </div>
       )}
-      {image ? (
-        <ChatPhotoContent
-          model={model}
-          connection={connection}
-          viewer={viewer}
-          previewOnly={previewOnly}
-          local={local}
-          open={!previewOnly && !viewer && gallery ? () => gallery.open(message) : undefined}
-        />
-      ) : video && !viewer ? (
-        <VideoPoster
-          asset={videoThumb && cachedVariant(videoThumb) ? videoThumb : undefined}
-          loading={videoThumbLoading}
-          connection={connection}
-          compact={previewOnly}
-          open={!previewOnly && gallery ? () => gallery.open(message) : undefined}
-        />
-      ) : (available || streamableVideo) && asset && (visual || voice) ? (
-        <AssetContent
-          key={video && viewer ? asset.id : `${asset.id}:${asset.sha256}`}
-          asset={asset}
-          upgrade={original?.id !== asset.id ? original : undefined}
-          posterUrl={video && viewer ? videoPosterPreview.url : undefined}
-          autoPlay={video && viewer}
-          connection={connection}
-          local={local}
-        />
-      ) : visual || voice ? (
-        video && viewer ? (
-          !state.loaded || working ? (
-            <div className="streaming-video-wrap is-resolving is-fill-stage" role="status" aria-label={t("media.loadingVideo")}>
-              {videoPosterPreview.url ? (
-                <img className="streaming-video-poster" src={videoPosterPreview.url} alt="" />
-              ) : (
-                <MediaFrame loading dark ariaLabel={t("media.loadingVideo")} />
-              )}
-              <span className="media-frame-spinner-overlay" aria-hidden="true">
-                <span className="media-frame-spinner-pill">
-                  <Spinner size="sm" tone="light" className="media-frame-spinner" />
-                </span>
-              </span>
-            </div>
-          ) : !previewOnly && asset && canRetrieve(asset) ? (
-            <MediaFrame error={t("media.videoPlaybackFailed")} retryable onRetry={() => void model.retrieve(asset)} dark />
-          ) : (
-            <MediaFrame error={t("media.videoUnavailable")} retryable={false} dark />
-          )
-        ) : (
-          <div
-            className="media-placeholder"
-            role="status"
-            aria-label={
-              !state.loaded || working
-                ? voice
-                  ? t("media.loadingVoiceMessage")
-                  : video
-                    ? t("media.loadingVideo")
-                    : t("media.loadingImage")
-                : voice
-                  ? t("media.voiceMessageUnavailable")
-                  : video
-                    ? t("media.videoUnavailable")
-                    : t("media.imageUnavailable")
-            }
-          >
-            <Icon name={voice || video ? "play" : "image-off"} />
-            {!state.loaded || working ? (
-              <Spinner size="sm" />
-            ) : !previewOnly && asset && canRetrieve(asset) ? (
-              <button type="button" onClick={() => void model.retrieve(asset)}>
-                {asset.state === "pending" ? t("media.load") : t("media.retry")}
-              </button>
-            ) : null}
-          </div>
-        )
-      ) : null}
+      {voiceInline ? (
+        <div className="voice-player-row">
+          {mediaBody}
+          <VoiceTranscriptButton message={message} connection={connection} />
+        </div>
+      ) : (
+        mediaBody
+      )}
       {!previewOnly && !voice && !image && !video && state.loaded && (
         <MediaDownload model={model} connection={connection} asset={downloadAsset(state.assets, asset)} />
       )}
@@ -539,6 +551,12 @@ export function MediaCard({
           <Icon name="help" />
           <span className="sr-only">{state.error}</span>
         </span>
+      )}
+      {voiceInline && (
+        <>
+          <VoiceTranscriptPanel message={message} connection={connection} />
+          <MessageTranslationPanel message={message} connection={connection} />
+        </>
       )}
     </div>
   );

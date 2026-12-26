@@ -125,6 +125,17 @@ export function readableError(error: unknown): string {
           unsupported_favorite_note: t("session.unsupportedFavoriteNote"),
           invalid_media_batch: t("session.invalidMediaBatch"),
           media_set_too_small: t("session.mediaSetTooSmall"),
+          invalid_translation_language: t("session.invalidTranslationLanguage"),
+          translation_not_needed: t("session.translationNotNeeded"),
+          voice_transcript_required: t("session.voiceTranscriptRequired"),
+          translation_text_required: t("session.translationTextRequired"),
+          translation_text_too_long: t("session.translationTextTooLong"),
+          translation_failed: t("session.translationFailed"),
+          voice_message_required: t("session.voiceMessageRequired"),
+          voice_audio_unavailable: t("session.voiceAudioUnavailable"),
+          media_encoder_unavailable: t("session.mediaEncoderUnavailable"),
+          voice_transcription_failed: t("session.voiceTranscriptionFailed"),
+          voice_transcription_timeout: t("session.voiceTranscriptionTimeout"),
         } as Record<string, string>
       )[error.code] ?? t("session.agentWechatHubRequestFailed", { code: error.code })
     );

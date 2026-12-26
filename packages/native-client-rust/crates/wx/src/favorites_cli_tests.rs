@@ -875,3 +875,43 @@ async fn set_starred_patches_the_favorite_and_takes_no_other_change() {
         [json!({"starred":true}), json!({"starred":false})]
     );
 }
+
+#[tokio::test]
+async fn list_starred_passes_starred_true_query_parameter() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: FavoriteCommand,
+    }
+    let queries = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = queries.clone();
+    let app = axum::Router::new().route(
+        "/v1/accounts/one/favorites",
+        axum::routing::get(move |uri: axum::http::Uri| async move {
+            seen.lock()
+                .unwrap()
+                .push(uri.query().unwrap_or_default().to_owned());
+            axum::Json(json!({"items":[],"nextCursor":null,"usage":null}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{address}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+
+    let with_flag = Cli::try_parse_from(["favorites", "list", "--starred"])
+        .unwrap()
+        .command;
+    run(&remote, with_flag).await.unwrap();
+    let without_flag = Cli::try_parse_from(["favorites", "list"]).unwrap().command;
+    run(&remote, without_flag).await.unwrap();
+
+    server.abort();
+    assert_eq!(*queries.lock().unwrap(), ["starred=true", ""]);
+}

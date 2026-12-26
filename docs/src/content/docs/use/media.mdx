@@ -97,7 +97,7 @@ The send returns one `send_batch` job. Its `result.items` shows each item's stat
 </TabItem>
 </Tabs>
 
-If an item fails, the rest are still sent and the job ends `partial`. Retrying the job (`wx media-jobs retry JOB_ID`) sends again only the items that failed or were cancelled, in the same set. An item whose outcome is unknown is never sent again; check the chat first.
+If the connection drops before upload or while checking the upload, that item is retried up to twice (after 2 s and 8 s) before the next one goes out, without using up manual retries; if both retries still fail, later items skip automatic retries until one succeeds. If an item still fails, the rest are still sent and the job ends `partial`. Retrying the job (`wx media-jobs retry JOB_ID`) sends again only the items that failed or were cancelled, in the same set. An item whose outcome is unknown is never sent again; check the chat first.
 
 ## Limits
 
@@ -200,6 +200,12 @@ An item's image offers its original and thumbnail; a video its normal copy and t
 WeChat can write down what a voice note says. The daemon downloads the note if needed, sends its audio to WeChat, and waits up to a minute for the text.
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+1. Select **Text** on a voice note bubble to transcribe it inline.
+2. Once transcribed, use **Copy** to copy the text or **Hide** to collapse it; selecting **Show text** expands the saved transcript again without asking WeChat.
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

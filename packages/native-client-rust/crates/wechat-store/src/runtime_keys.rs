@@ -303,6 +303,7 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("job-event:", Tail::Text, ID, R7, Growth::PerTraffic, "Newest progress event of a media job; also removed when its download job is pruned."),
     kind("send-projected:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "A text send is projected; removed with its send after 90 days."),
     kind("send-projection:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted send; removed with its send after 90 days."),
+    kind("send-service-code:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "WeChat's result code of a refused send; removed with its send after 90 days."),
     kind("pat-send-reply:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Sealed reply of an accepted pat send, from which its profile row is written; removed with its send after 90 days."),
     kind("media-projection:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted media send; removed with its job after 90 days."),
     kind("sticker-send:", Tail::Text, ID, KEEP, Growth::OtherCleanup, "Profile write receipt for an accepted sticker send; removed with its job after 90 days."),

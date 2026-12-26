@@ -439,3 +439,26 @@ async fn favorite_media_http_returns_410_media_expired_and_serves_range_content(
         (410, "media_expired")
     );
 }
+
+#[tokio::test]
+async fn favorites_list_accepts_starred_query_and_rejects_bad_cursor_or_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let app = router(Core::new(store, None).unwrap(), OWNER);
+
+    for uri in [
+        "/v1/accounts/one/favorites?starred=true&limit=0",
+        "/v1/accounts/one/favorites?starred=true&cursor=not-valid-cursor",
+    ] {
+        let (status, body) = send(&app, "GET", uri, "").await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str().unwrap_or_default()),
+            (400, "invalid_request"),
+            "{uri}"
+        );
+    }
+
+    let (status, _) = send(&app, "GET", "/v1/accounts/one/favorites?starred=maybe", "").await;
+    assert_eq!(status, 400);
+}

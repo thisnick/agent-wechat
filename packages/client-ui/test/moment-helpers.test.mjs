@@ -3,6 +3,7 @@ import test from "node:test";
 import { NativeApiError } from "@agent-wechat/shared";
 import { isMomentNotFoundError, isRetryableMediaError, momentCodeMessage, momentErrorMessage } from "../src/moments/moment-errors.ts";
 import {
+  combineAlbumMoments,
   formatLikesSummary,
   formatMomentDetailTime,
   formatMomentDuration,
@@ -124,4 +125,48 @@ test("photo collage layout, copy collapse, safe share target, and month grouping
   assert.equal(grouped[0].items.length, 2);
   assert.equal(grouped[1].key, "2023-10");
   assert.equal(grouped[1].items.length, 1);
+});
+
+test("combineAlbumMoments keeps dated posts chronological, floats pinned posts, deduplicates, and clears stale pins", () => {
+  const oldest = { id: "100", createdAt: 1_700_000_000, pinned: true };
+  const middle = { id: "200", createdAt: 1_700_000_500, pinned: false };
+  const newest = { id: "300", createdAt: 1_700_001_000, pinned: false };
+
+  // Non-authoritative combine preserves pinned flags already on datedItems.
+  const initial = combineAlbumMoments([newest, middle, oldest], [], false);
+  assert.deepEqual(
+    initial.pinned.map((p) => p.id),
+    ["100"],
+  );
+  assert.deepEqual(
+    initial.unpinned.map((p) => p.id),
+    ["300", "200"],
+  );
+  assert.deepEqual(
+    initial.items.map((p) => p.id),
+    ["100", "300", "200"],
+  );
+
+  // Separate pinnedItems deduplicate cleanly against datedItems and include older pins not on page 1.
+  const merged = combineAlbumMoments([newest, middle], [oldest], true);
+  assert.deepEqual(
+    merged.pinned.map((p) => p.id),
+    ["100"],
+  );
+  assert.deepEqual(
+    merged.unpinned.map((p) => p.id),
+    ["300", "200"],
+  );
+
+  // Authoritative empty pinnedItems clears stale pinned flags so unpinned posts return to chronological order.
+  const unpinned = combineAlbumMoments([newest, middle, { ...oldest, pinned: true }], [], true);
+  assert.deepEqual(unpinned.pinned, []);
+  assert.deepEqual(
+    unpinned.unpinned.map((p) => [p.id, p.pinned]),
+    [
+      ["300", false],
+      ["200", false],
+      ["100", false],
+    ],
+  );
 });

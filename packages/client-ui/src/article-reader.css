@@ -79,6 +79,31 @@ dialog.ui-dialog.article-dialog[open] {
   border-color: var(--muted);
   background: var(--canvas);
 }
+.article-status .article-open-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-top: 6px;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.article-status .article-open-primary:hover {
+  background: var(--accent-hover, var(--accent));
+}
+.article-status .article-open-primary svg {
+  flex-shrink: 0;
+}
+@media (pointer: coarse) {
+  .article-status .article-open-primary {
+    min-height: 44px;
+  }
+}
 .article-status .icon {
   width: 22px;
   height: 22px;

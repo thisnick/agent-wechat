@@ -321,7 +321,7 @@ impl RuntimeOwners {
         .collect();
         let active_contact_mutations = ids(
             tx,
-            "SELECT c.operation_id FROM contact_mutations c JOIN operations o ON o.id=c.operation_id WHERE c.phase IN ('queued','submitting','received','projecting') OR (c.phase='needs_review' AND length(c.encrypted_request)>0) OR (o.state!='expired' AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') IN ('pending','awaiting_contact_sync'))",
+            "SELECT c.operation_id FROM contact_mutations c JOIN operations o ON o.id=c.operation_id WHERE c.phase IN ('queued','submitting','received','projecting') OR (c.phase='needs_review' AND length(c.encrypted_request)>0) OR (o.state!='expired' AND ((c.phase='succeeded' AND coalesce(json_extract(o.result_json,'$.profileProjection'),'') IN ('pending','awaiting_contact_sync')) OR (c.phase='failed' AND coalesce(json_extract(o.result_json,'$.profileProjection'),'')='awaiting_contact_sync')))",
             [],
         )?
         .into_iter()

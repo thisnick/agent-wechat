@@ -80,6 +80,27 @@ struct StoredRow {
 }
 
 impl Core {
+    /// Announce an accepted local send once and record its projection receipt.
+    pub(super) fn announce_local_send(
+        &self,
+        account: &str,
+        destination: &str,
+        source: &SourceMessageId,
+        receipt: &str,
+    ) -> Result<()> {
+        let id = crate::message_id(source)?;
+        let event = crate::MessageCommittedEvent {
+            direction: crate::MessageDirection::Outgoing,
+            message_id: id.clone(),
+            origin: "local_send".into(),
+            thread_id: destination.to_owned(),
+        };
+        self.store
+            .append_event_once(account, &format!("message:{id}"), &event)?;
+        self.store.put_runtime(account, receipt, b"1")?;
+        Ok(())
+    }
+
     /// Command 4: a contact was deleted.
     pub(super) fn apply_contact_deletion(&self, step: SyncStep<'_>) -> Result<()> {
         let SyncStep {
@@ -214,12 +235,16 @@ impl Core {
                 crate::payments::PaymentOutcome::Unsupported => {}
             }
         }
-        if let Some(notice) = crate::group_pin_notices::incoming(&message) {
-            // WeChat doesn't say which pin changed, so the group's pins are
-            // fetched again.
+        let pin_notice = crate::group_pin_notices::incoming(&message);
+        let pinned = pin_notice.is_some();
+        if let Some(notice) = pin_notice.or_else(|| crate::template_notices::incoming(&message)) {
             self.retain_control_raw(account, command, receipt)?;
-            self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
-            if self.pin_notice_already_saved(account, &message, receipt)? {
+            if pinned {
+                // WeChat doesn't say which pin changed, so the group's pins
+                // are fetched again.
+                self.queue_group_detail_refresh(account, &message.peer, receipt, origin)?;
+            }
+            if self.notice_already_saved(account, &message, receipt)? {
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(None);
             }
@@ -227,7 +252,7 @@ impl Core {
             // identity. One without an identity can't be saved, so it is
             // skipped below like an unsupported control.
             if message.server_message_id.is_some() && message.server_sequence.is_some() {
-                message.message_type = crate::group_pin_notices::STORED_TYPE;
+                message.message_type = crate::system_notices::STORED_TYPE;
                 message.content = notice.into_bytes();
             }
         }
@@ -608,7 +633,9 @@ impl Core {
             let (sender, body) = envelope(&message)?;
             (sender, message.content.len() - body.len())
         };
-        identity(&sender)?;
+        if !sender.is_empty() {
+            identity(&sender)?;
+        }
         let sid = message
             .server_message_id
             .as_deref()
@@ -656,8 +683,11 @@ impl Core {
         if message.server_sequence.is_none() {
             bail!(codes::MISSING_VERIFIED_MESSAGE_SEQUENCE);
         }
-        for name in [&message.peer, &sender, &message.from, &message.to] {
+        for name in [&message.peer, &message.from, &message.to] {
             identity(name)?;
+        }
+        if !sender.is_empty() {
+            identity(&sender)?;
         }
         let member = self.place_group_member(step, target, &mut message, &sender, state)?;
         let body = &message.content[body_offset..];
@@ -685,12 +715,23 @@ impl Core {
         let (stored_fields, summary) = fields(&message, body, planned_sort)?;
         // Minimal cached identities do not manufacture friendship flags, owner,
         // nickname, membership or a contact/group catalog entry from remote names.
-        for name in [&message.peer, &sender, &message.from, &message.to] {
+        for name in [&message.peer, &message.from, &message.to] {
             wechat_profile::apply_contact_patch(
                 location,
                 keys,
                 &ContactProjection {
                     username: name.clone(),
+                    fields: RawFields::new(),
+                },
+                options,
+            )?;
+        }
+        if !sender.is_empty() {
+            wechat_profile::apply_contact_patch(
+                location,
+                keys,
+                &ContactProjection {
+                    username: sender.clone(),
                     fields: RawFields::new(),
                 },
                 options,
@@ -938,7 +979,13 @@ impl Core {
         } else {
             false
         };
-        if stored.sender.as_deref().is_some_and(|s| s != sender) {
+        let sender_matches = stored.sender.as_deref().is_none_or(|s| {
+            s == sender
+                || (message.message_type == crate::system_notices::STORED_TYPE
+                    && sender.is_empty()
+                    && s == message.sender_id.as_deref().unwrap_or(&message.from))
+        });
+        if !sender_matches {
             bail!(codes::MESSAGE_SENDER_CONFLICT)
         }
         if message.message_type == 34
@@ -1142,7 +1189,7 @@ impl Core {
                 summary,
                 outgoing: message.outgoing,
                 unread: origin != "profile_import"
-                    && !crate::group_pin_notices::is_stored_notice(message.message_type, body),
+                    && message.message_type != crate::system_notices::STORED_TYPE,
                 sender: Some(sender.to_owned()),
                 sender_display: None,
                 created_by_this_intent: created_by_intent,

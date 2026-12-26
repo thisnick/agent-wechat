@@ -657,3 +657,53 @@ pub(super) fn seed_groups(db: &mut Connection, account: &str, count: u32) -> Res
     tx.commit()?;
     Ok(json!({"ok":true,"clock":clock(db)?,"groups":rooms}))
 }
+
+pub(super) fn deliver_notice(db: &mut Connection, params: &GroupNoticeControl) -> Result<Value> {
+    ensure!(
+        params.room.ends_with("@chatroom")
+            && !params.template_type.is_empty()
+            && !params.template_type.contains(['<', '>', '"', '\'', '&'])
+            && !params.template.contains("]]>")
+            && params
+                .pc_plain
+                .as_deref()
+                .is_none_or(|text| !text.contains("]]>")),
+        "invalid_group_notice"
+    );
+    seed(db, &params.account)?;
+    validate_destination(db, &params.account, &params.room)?;
+    let pc_plain = params
+        .pc_plain
+        .as_deref()
+        .map(|text| format!("<pc_plain><![CDATA[{text}]]></pc_plain>"))
+        .unwrap_or_default();
+    let link_list = params
+        .links_xml
+        .as_deref()
+        .map(|links| format!("<link_list>{links}</link_list>"))
+        .unwrap_or_default();
+    let payload = format!(
+        "{}:\n<sysmsg type=\"sysmsgtemplate\"><sysmsgtemplate>\
+         <content_template type=\"{}\"><plain><![CDATA[]]></plain>\
+         <template><![CDATA[{}]]></template>{pc_plain}{link_list}\
+         </content_template></sysmsgtemplate></sysmsg>",
+        params.room, params.template_type, params.template
+    );
+    let tx = db.transaction()?;
+    let time = clock(&tx)?;
+    let (server_id, command) = store_message(
+        &tx,
+        &params.account,
+        10002,
+        &params.room,
+        &own(&params.account),
+        (payload.as_bytes(), "<msgsource/>"),
+        time,
+    )?;
+    append(&tx, &params.account, &command)?;
+    if params.notify {
+        notify(&tx, &params.account, 1)?;
+    }
+    tx.commit()?;
+    Ok(json!({"ok":true,"clock":clock(db)?,"serverId":server_id}))
+}

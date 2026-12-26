@@ -16,7 +16,7 @@ import {
 import type { Connection } from "../connection.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { readableError } from "../session.ts";
-import { apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
+import { apiStarredForFilter, apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
 import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, removeFavoriteDetail } from "./favorites-state.ts";
 
 /**
@@ -81,6 +81,7 @@ export type FavoritesState = {
   editFavoriteNote: (favoriteId: number, input: string | FavoriteNoteInput) => Promise<FavoriteNoteChange>;
   deleteFavorite: (favoriteId: number) => Promise<FavoriteChange>;
   updateItemTags: (favoriteId: number, change: { addTags?: FavoriteTagName[]; removeTags?: FavoriteTagName[] }) => Promise<FavoriteTagsChange>;
+  setFavoriteStarred: (favoriteId: number, starred: boolean) => Promise<FavoriteTagsChange>;
   renameTag: (tagId: number, name: string) => Promise<FavoriteChange>;
   deleteTag: (tagId: number) => Promise<FavoriteChange>;
 };
@@ -222,6 +223,7 @@ export function useFavorites({
         const result = await fetchFavoritePages(session.client, targetAccount, {
           type: apiTypeForFilter(targetFilter),
           tag: targetTagId ?? undefined,
+          starred: apiStarredForFilter(targetFilter),
           pages: pagesToFetch,
           limit: FAVORITES_PAGE_LIMIT,
           isStale: () => generation !== generationRef.current || request !== listRequestRef.current,
@@ -360,6 +362,7 @@ export function useFavorites({
       const page = await session.client.favorites(account, {
         type: apiTypeForFilter(filter),
         tag: selectedTagId ?? undefined,
+        starred: apiStarredForFilter(filter),
         cursor,
         limit: FAVORITES_PAGE_LIMIT,
       });
@@ -568,6 +571,25 @@ export function useFavorites({
     [account, session.client, fetchDetail, fetchTags, fetchList],
   );
 
+  const setFavoriteStarred = useCallback(
+    async (favoriteId: number, starred: boolean) => {
+      if (!account) throw new NativeApiError(409, "auth_required");
+      setNotice(null);
+      const generation = generationRef.current;
+      const result = await session.client.setFavoriteStarred(account, favoriteId, starred);
+      if (generation === generationRef.current && result.starred !== undefined) {
+        const nextStarred = result.starred;
+        setItems((current) => current.map((item) => (item.id === favoriteId ? { ...item, starred: nextStarred } : item)));
+        setDetailsById((current) => {
+          const existing = current[favoriteId];
+          return existing ? { ...current, [favoriteId]: { ...existing, starred: nextStarred } } : current;
+        });
+      }
+      return result;
+    },
+    [account, session.client],
+  );
+
   const renameTag = useCallback(
     async (tagId: number, name: string) => {
       if (!account) throw new NativeApiError(409, "auth_required");
@@ -639,6 +661,7 @@ export function useFavorites({
     editFavoriteNote,
     deleteFavorite,
     updateItemTags,
+    setFavoriteStarred,
     renameTag,
     deleteTag,
   };
