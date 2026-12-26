@@ -1336,7 +1336,8 @@ function Chats({
           onSendOperation={(operation) => {
             if ("discovery" in requestSelection && state.account) {
               const targetAccount = state.account;
-              setContactSendEvent((current) => nextOmniContactSendEvent(current, targetAccount, operation));
+              const recipientRef = requestSelection.discovery.recipientRef ?? undefined;
+              setContactSendEvent((current) => nextOmniContactSendEvent(current, targetAccount, operation, recipientRef));
             }
           }}
           changed={() => {

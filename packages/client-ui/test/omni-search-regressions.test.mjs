@@ -36,7 +36,7 @@ registerHooks({
 
 const { useOmniWechatLookup } = await import("../src/omni-search/use-omni-wechat-lookup.ts");
 const { useOmniCommandSelection } = await import("../src/omni-search/use-omni-command-selection.ts");
-const { useOmniPersonSync } = await import("../src/omni-search/omni-wechat-sync.ts");
+const { nextOmniContactSendEvent, useOmniPersonSync } = await import("../src/omni-search/omni-wechat-sync.ts");
 const { OmniSearchHost } = await import("../src/omni-search.tsx");
 const { useOfficialAccountFollow } = await import("../src/official-accounts/official-account-dialogs.tsx");
 const { useContactCardState } = await import("../src/contact-card-state.ts");
@@ -1166,6 +1166,179 @@ test("automatic refreshFound keeps keyboard selection on wechat:person:found whe
     await renderSync({ suspended: false, contactSendEvent: acceptedEvent, requests: [sentReq] });
     assert.equal(state.wechat.entries.person.status, "found");
     assert.equal(state.selection.value, "wechat:person:found");
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
+});
+
+test("succeeded send operation refreshes the active found person once even when requests reload unchanged, without double-refreshing", async () => {
+  assert.equal(nextOmniContactSendEvent(undefined, "acct1", { id: "op1", state: "queued" }).outcome, "accepted");
+  assert.equal(nextOmniContactSendEvent(undefined, "acct1", { id: "op2", state: "succeeded" }).outcome, "succeeded");
+  assert.equal(nextOmniContactSendEvent(undefined, "acct1", { id: "op3", state: "failed" }).outcome, "rejected");
+
+  const doc = ensureFakeDom();
+  let resolveSearch = null;
+  let searchCalls = 0;
+  const sentReq = makeRequest({ id: "fr_scene_sent", peerId: "opaque_alias@stranger", displayName: "opaque_alias@stranger", direction: "outgoing" });
+  let nextResult = {
+    displayName: "avery.example",
+    recipientRef: "scene-ref-1",
+    expiresAt: Math.floor(Date.now() / 1000) + 600,
+    source: "wechat",
+    request: null,
+    contactId: null,
+  };
+  const fakeConnection = {
+    session: {
+      client: {
+        searchContacts: () => {
+          searchCalls += 1;
+          return new Promise((resolve) => {
+            resolveSearch = () => resolve(nextResult);
+          });
+        },
+        searchOfficialAccounts: async () => {
+          throw new Error("unexpected OA lookup");
+        },
+      },
+    },
+  };
+
+  const cache = new OmniWechatCache();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  let state;
+  const onState = (next) => {
+    state = next;
+  };
+  const initialReq = makeRequest({ id: "fr_existing", peerId: "wxid_existing", displayName: "Existing", direction: "incoming" });
+  const renderSync = async ({ requests = [initialReq], suspended = false, contactSendEvent } = {}) => {
+    await act(async () => {
+      root.render(
+        createElement(PersonSyncHarness, {
+          connection: fakeConnection,
+          account: "acct1",
+          query: "avery.example",
+          cache,
+          requests,
+          contacts: [],
+          personTargetVisible: true,
+          suspended,
+          contactSendEvent,
+          localValues: ["contacts:sim_alex"],
+          onState,
+        }),
+      );
+    });
+  };
+
+  try {
+    await renderSync();
+    await act(async () => {
+      state.selection.trackWechatLookup("person");
+      state.wechat.lookup("person");
+    });
+    await act(async () => resolveSearch());
+    await settle();
+    assert.equal(searchCalls, 1);
+    assert.equal(state.selection.value, "wechat:person:found");
+
+    // 1. Open stranger card, send returns `succeeded` while `requests` reloads with identical unchanged items.
+    state.markPendingDialog();
+    await renderSync({ suspended: true });
+    nextResult = { ...nextResult, request: sentReq };
+    let sendEvent = nextOmniContactSendEvent(undefined, "acct1", { id: "scene-send", state: "succeeded" });
+    await renderSync({ suspended: true, requests: [{ ...initialReq }], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 2);
+    assert.equal(state.wechat.entries.person.status, "loading");
+    assert.match(state.selection.value, /^__wechat_hold__:person:/);
+    await act(async () => resolveSearch());
+    await settle();
+    assert.equal(state.wechat.entries.person.status, "found");
+    assert.equal(state.wechat.entries.person.payload.result.request?.id, "fr_scene_sent");
+
+    // Closing the card and later receiving `sentReq` in `requests` must NOT trigger a duplicate lookup.
+    await renderSync({ suspended: false, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 2);
+    assert.equal(state.selection.value, "wechat:person:found");
+
+    // 2. Unrelated `succeeded` event when no card was opened for this lookup must NOT trigger a lookup.
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "other-send", state: "succeeded" }, "scene-ref-1");
+    await renderSync({ suspended: false, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 2);
+
+    // 3. Mismatched `recipientRef` or `account` while a card is open (or closed without sending)
+    // must NOT refresh or disarm the active OmniSearch person.
+    state.markPendingDialog();
+    await renderSync({ suspended: true, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "card-a-send", state: "succeeded" }, "other-card-ref");
+    await renderSync({ suspended: true, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 2);
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "card-a-fail", state: "failed" }, "other-card-ref");
+    await renderSync({ suspended: true, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct2", { id: "other-acct", state: "succeeded" }, "scene-ref-1");
+    await renderSync({ suspended: true, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 2);
+
+    // Close Card B without sending, then receive a late `succeeded` from Card A (wrong recipientRef) — ignored;
+    // then receive a late `succeeded` from THIS card's own recipientRef via `cardOpenedForQueryRef` — refreshes once.
+    await renderSync({ suspended: false, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "card-a-late", state: "succeeded" }, "other-card-ref");
+    await renderSync({ suspended: false, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 2);
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "card-b-late", state: "succeeded" }, "scene-ref-1");
+    await renderSync({ suspended: false, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 3);
+    await act(async () => resolveSearch());
+    await settle();
+
+    // 4. Reverse order: if `requests` updates and triggers refresh FIRST during a queued send,
+    // a later `succeeded` poll from the card must NOT double-refresh.
+    const sentReq2 = makeRequest({ id: "fr_scene_sent_2", peerId: "opaque_alias_2@stranger", displayName: "opaque_alias_2@stranger", direction: "outgoing" });
+    nextResult = { ...nextResult, request: null };
+    cache.clearAccount("acct1");
+    await act(async () => state.wechat.refreshFound("person"));
+    await act(async () => resolveSearch());
+    await settle();
+    assert.equal(searchCalls, 4);
+
+    state.markPendingDialog();
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "op_queued", state: "queued" }, "scene-ref-1");
+    await renderSync({ suspended: true, requests: [initialReq, sentReq], contactSendEvent: sendEvent });
+    nextResult = { ...nextResult, request: sentReq2 };
+    await renderSync({ suspended: true, requests: [initialReq, sentReq, sentReq2], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 5);
+    await act(async () => resolveSearch());
+    await settle();
+
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "op_queued", state: "succeeded" }, "scene-ref-1");
+    await renderSync({ suspended: true, requests: [initialReq, sentReq, sentReq2], contactSendEvent: sendEvent });
+    assert.equal(searchCalls, 5);
+
+    // 5. When `personTargetVisible` is false, `succeeded` invalidates instead of starting a live lookup.
+    state.markPendingDialog();
+    sendEvent = nextOmniContactSendEvent(sendEvent, "acct1", { id: "op_hidden", state: "succeeded" }, "scene-ref-1");
+    await act(async () => {
+      root.render(
+        createElement(PersonSyncHarness, {
+          connection: fakeConnection,
+          account: "acct1",
+          query: "avery.example",
+          cache,
+          requests: [initialReq, sentReq, sentReq2],
+          contacts: [],
+          personTargetVisible: false,
+          suspended: true,
+          contactSendEvent: sendEvent,
+          localValues: ["contacts:sim_alex"],
+          onState,
+        }),
+      );
+    });
+    assert.equal(searchCalls, 5);
+    assert.equal(state.wechat.entries.person.status, "idle");
   } finally {
     await act(async () => root.unmount());
     doc.body.removeChild(container);
