@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
 import { NativeApiError } from "@agent-wechat/shared";
@@ -63,6 +63,20 @@ function CombinedSelectionHarness({ connection, account, query, scope, onState }
     selectableValues,
   });
   onState({ local, selection });
+  return null;
+}
+
+function SelectionHarness({ queryKey, pending, selectableValues, wechatEntries, simulateCmdkMountAutoSelect = false, onState }) {
+  const selection = useOmniCommandSelection({ queryKey, pending, selectableValues, wechatEntries });
+  onState(selection);
+  useLayoutEffect(() => {
+    // Reproduces cmdk's layout-time fallback (`n.current.value || W()` on item mount,
+    // or unmount fallback when the controlled value is not mounted), firing after the
+    // new queryKey renders and before passive useEffect.
+    if (simulateCmdkMountAutoSelect && selectableValues.length > 0 && (!selection.value || !selectableValues.includes(selection.value))) {
+      selection.onValueChange(selectableValues[0]);
+    }
+  });
   return null;
 }
 
@@ -1112,6 +1126,238 @@ test("a single failing local source keeps pending true while other sources load,
       localState.hits.map((hit) => hit.id),
       ["sim_mei"],
     );
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
+});
+
+test("automatic cmdk fallback does not lock selection onto a later-ranked row when parallel sources resolve out of order", async () => {
+  const doc = ensureFakeDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+
+  let selection;
+  const onState = (next) => {
+    selection = next;
+  };
+
+  try {
+    // 1. Start on an empty Friends query (`selectedValue === ""`), then switch to Other people.
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0contacts\0Mei",
+          pending: false,
+          selectableValues: [],
+          simulateCmdkMountAutoSelect: true,
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "");
+
+    // `non_contact` (Mei Rivera) returns before `unknown` (Mei Chen), so `pending` flips false
+    // and cmdk's layout-time mount effect calls `onValueChange("otherPeople:sim_outsider")` on the
+    // new queryKey with no user interaction.
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0otherPeople\0Mei",
+          pending: false,
+          selectableValues: ["otherPeople:sim_outsider"],
+          simulateCmdkMountAutoSelect: true,
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "otherPeople:sim_outsider");
+
+    // Moments later, `unknown` (Mei Chen) arrives and sorts ahead of Mei Rivera.
+    // Because the prior onValueChange was automatic (not keyboard/pointer), highlight MUST move to row 1.
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0otherPeople\0Mei",
+          pending: false,
+          selectableValues: ["otherPeople:sim_mei", "otherPeople:sim_outsider"],
+          simulateCmdkMountAutoSelect: true,
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "otherPeople:sim_mei");
+
+    // 2. Same in All scope when a lower section (Groups) arrives before Friends.
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: true,
+          selectableValues: [],
+          simulateCmdkMountAutoSelect: true,
+          onState,
+        }),
+      );
+    });
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["groups:room_1"],
+          simulateCmdkMountAutoSelect: true,
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "groups:room_1");
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_alex", "groups:room_1"],
+          simulateCmdkMountAutoSelect: true,
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "contacts:sim_alex");
+
+    // 3. Explicit user navigation (ArrowDown or touch/click without hover) DOES lock selection against later arrivals above it.
+    await act(async () => {
+      selection.onDialogKeyDown({ key: "ArrowDown", ctrlKey: false, preventDefault() {} });
+      selection.onValueChange("groups:room_1");
+    });
+    assert.equal(selection.value, "groups:room_1");
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_0", "contacts:sim_alex", "groups:room_1"],
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "groups:room_1");
+
+    // 4. An automatic fallback after the user's selected item unmounts unlocks `userSelectedKey`
+    // so later higher-ranked results become row 1 again.
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_alex"],
+          onState,
+        }),
+      );
+      selection.onValueChange("contacts:sim_alex");
+    });
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_0", "contacts:sim_alex"],
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "contacts:sim_0");
+
+    // 5. Clicking a row without prior hover (e.g. touch tap) marks user-initiated selection,
+    // while clicking a nested button does not, and `trackWechatLookup` clears the interaction flag
+    // so an immediate unmount fallback cannot clobber the WeChat hold.
+    const fakeItem = doc.createElement("div");
+    fakeItem.closest = (selector) => (selector.includes("[cmdk-item]") ? fakeItem : null);
+    const fakeButton = doc.createElement("button");
+    fakeButton.closest = (selector) => (selector === "button" ? fakeButton : fakeItem);
+
+    await act(async () => {
+      selection.onListClick({ target: fakeButton });
+      await Promise.resolve();
+      selection.onValueChange("contacts:sim_alex");
+      selection.clearListPointerInteraction();
+    });
+    // Button click was ignored, so selection was automatic and resets to row 1 on next update.
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_0", "contacts:sim_alex"],
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "contacts:sim_0");
+
+    // Real browsers drain microtasks between React's capture and bubble pointer listeners;
+    // pointer hover and row click must still survive that microtask checkpoint and lock row 2.
+    await act(async () => {
+      selection.onListPointerMove({ target: fakeItem });
+      await Promise.resolve();
+      selection.onValueChange("contacts:sim_alex");
+      selection.clearListPointerInteraction();
+    });
+    assert.equal(selection.value, "contacts:sim_alex");
+    await act(async () => {
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_top", "contacts:sim_0", "contacts:sim_alex"],
+          onState,
+        }),
+      );
+    });
+    assert.equal(selection.value, "contacts:sim_alex");
+
+    // Hovering an already-selected row (where cmdk skips onValueChange) must still clear
+    // the flag in bubble cleanup so a later automatic fallback is not misclassified.
+    await act(async () => {
+      selection.onListPointerMove({ target: fakeItem });
+      await Promise.resolve();
+      selection.clearListPointerInteraction();
+      selection.onValueChange("contacts:sim_0");
+    });
+    assert.equal(selection.value, "contacts:sim_top");
+
+    // Click without prior hover survives the capture-to-bubble microtask checkpoint too.
+    await act(async () => {
+      selection.onListClick({ target: fakeItem });
+      await Promise.resolve();
+      selection.onValueChange("contacts:sim_alex");
+      selection.clearListPointerInteraction();
+    });
+    assert.equal(selection.value, "contacts:sim_alex");
+
+    // Clicking Find person and calling `trackWechatLookup` clears `userInteractingRef` so an
+    // automatic fallback during loading stays held off local rows.
+    const loadingEntries = { person: { status: "loading" }, official_account: { status: "idle" } };
+    await act(async () => {
+      selection.onListClick({ target: fakeItem });
+      await Promise.resolve();
+      selection.trackWechatLookup("person");
+      selection.clearListPointerInteraction();
+      root.render(
+        createElement(SelectionHarness, {
+          queryKey: "acct1\0all\0weekend",
+          pending: false,
+          selectableValues: ["contacts:sim_0", "contacts:sim_alex"],
+          wechatEntries: loadingEntries,
+          onState,
+        }),
+      );
+    });
+    await act(async () => {
+      selection.onValueChange("contacts:sim_0");
+    });
+    assert.match(selection.value, /^__wechat_hold__:person:/);
   } finally {
     await act(async () => root.unmount());
     doc.body.removeChild(container);

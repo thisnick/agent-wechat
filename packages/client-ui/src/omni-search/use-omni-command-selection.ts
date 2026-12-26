@@ -63,7 +63,7 @@ export function useOmniCommandSelection({
     if (selectedValue !== first) setSelectedValue(first);
   }, [pending, activeTrackedTarget, trackedEntry, selectableValues, userSelectedKey, queryKey, selectedValue]);
 
-  const markUserInteracting = () => {
+  const markKeyboardInteracting = () => {
     userInteractingRef.current = true;
     queueMicrotask(() => {
       userInteractingRef.current = false;
@@ -72,17 +72,27 @@ export function useOmniCommandSelection({
 
   const trackWechatLookup = useCallback(
     (target: WechatLookupTarget) => {
+      userInteractingRef.current = false;
       setTrackedWechat({ key: queryKey, target });
     },
     [queryKey],
   );
 
   const onValueChange = (nextValue: string) => {
-    if ((pending || holdingWechatLookup) && !userInteractingRef.current) {
+    const userInitiated = userInteractingRef.current;
+    if ((pending || holdingWechatLookup) && !userInitiated) {
       setPendingBlock((count) => count + 1);
       return;
     }
     userInteractingRef.current = false;
+    if (!userInitiated) {
+      // Automatic `cmdk` fallback (e.g. an item mounting before `useEffect` sets
+      // the default, or a selected item unmounting): never lock `userSelectedKey`,
+      // so higher-ranked results arriving from parallel sources still become row 1.
+      setSelectedValue(nextValue);
+      setUserSelectedKey((current) => (current === queryKey ? null : current));
+      return;
+    }
     setTrackedWechat(null);
     setSelectedValue(nextValue);
     setUserSelectedKey(queryKey);
@@ -98,7 +108,7 @@ export function useOmniCommandSelection({
       event.key === "End" ||
       (event.ctrlKey && (event.key === "n" || event.key === "j" || event.key === "p" || event.key === "k"))
     ) {
-      markUserInteracting();
+      markKeyboardInteracting();
       if (event.key === "ArrowUp" && (holdingWechatLookup || (pending && !isUserSelectedForQuery)) && selectableValues.length > 0) {
         event.preventDefault();
         setTrackedWechat(null);
@@ -108,10 +118,23 @@ export function useOmniCommandSelection({
     }
   };
 
-  const onListPointerMove = (event: PointerEvent) => {
+  // Pointer/click events dispatch React's capture and bubble listeners as separate
+  // native listeners with a browser microtask checkpoint in between, so arm the
+  // flag in capture without a microtask and clear it in the list's bubble handlers.
+  const onListPointerMove = (event: Pick<PointerEvent, "target">) => {
     if (event.target instanceof Element && event.target.closest('[cmdk-item]:not([aria-disabled="true"])')) {
-      markUserInteracting();
+      userInteractingRef.current = true;
     }
+  };
+
+  const onListClick = (event: Pick<PointerEvent, "target">) => {
+    if (event.target instanceof Element && !event.target.closest("button") && event.target.closest('[cmdk-item]:not([aria-disabled="true"])')) {
+      userInteractingRef.current = true;
+    }
+  };
+
+  const clearListPointerInteraction = () => {
+    userInteractingRef.current = false;
   };
 
   let value: string;
@@ -127,5 +150,5 @@ export function useOmniCommandSelection({
     value = selectedValue;
   }
 
-  return { value, onValueChange, onDialogKeyDown, onListPointerMove, trackWechatLookup };
+  return { value, onValueChange, onDialogKeyDown, onListPointerMove, onListClick, clearListPointerInteraction, trackWechatLookup };
 }
