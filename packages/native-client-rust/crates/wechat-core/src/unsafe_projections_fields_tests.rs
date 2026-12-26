@@ -356,3 +356,126 @@ async fn video_location_and_cdata_appmsg_match_official_fields() {
         .unwrap();
     assert_eq!(cdata_res.local_type, ((33u64 << 32) | 49).to_string());
 }
+
+#[tokio::test]
+async fn secmsg_saved_on_projected_row_survives_real_sync_replace_and_undo() {
+    use crate::sync_projection::encrypted_roundtrip::add;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let core = setup_profile_core(tmp.path());
+    let room = "secmsg_room@chatroom";
+    let secmsg_cmd = |target_sid: u64, control_sid: u64| {
+        let xml = format!(
+            "{room}:\n<sysmsg type=\"secmsg\"><secmsg><session>{room}</session>\
+             <newmsgid>{target_sid}</newmsgid><sec_msg_node><fold-reduce>1</fold-reduce>\
+             <block-range>2</block-range><risk-file-flag>1</risk-file-flag>\
+             <risk-warning-url><![CDATA[https://example.invalid/warn]]></risk-warning-url>\
+             </sec_msg_node></secmsg></sysmsg>"
+        );
+        add(
+            10002,
+            room,
+            "synthetic_self",
+            xml.as_bytes(),
+            control_sid,
+            1_700_000_701,
+        )
+    };
+    let expected_security = serde_json::json!({
+        "foldReduce": 1,
+        "blockRange": 2,
+        "riskFileFlag": 1,
+        "riskWarningUrl": "https://example.invalid/warn"
+    });
+
+    // Case 1: project -> secmsg saved on projected row -> real sync replaces row and retains secmsg.
+    let p1 = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: room.into(),
+                direction: MessageDirection::Incoming,
+                sender_id: Some("peer".into()),
+                message_type: 1,
+                server_id: "5401".into(),
+                create_time: 1_700_000_700,
+                content: "projected before real".into(),
+                summary: String::new(),
+                source: None,
+                source_push_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    core.apply_sync_command("one", &secmsg_cmd(5401, 5402), "secmsg-5401", "live")
+        .unwrap();
+    let real_cmd1 = add(
+        1,
+        room,
+        "synthetic_self",
+        b"peer:\nreal message 5401",
+        5401,
+        1_700_000_700,
+    );
+    core.apply_sync_command("one", &real_cmd1, "real-5401", "live")
+        .unwrap();
+    let rows1 = core.messages("one", room, Some(20), None).unwrap();
+    let real1 = rows1["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["serverId"] == "5401")
+        .expect("real 5401 row");
+    assert_eq!(real1["body"], "real message 5401");
+    assert_eq!(real1["security"], expected_security);
+    assert!(codes::UNSAFE_PROJECTION_SUPERSEDED.is_in(
+        &core
+            .undo_unsafe_projection("one", &p1.projection_id)
+            .await
+            .unwrap_err()
+    ));
+
+    // Case 2: project -> secmsg saved on projected row -> undo -> real sync still receives secmsg.
+    let p2 = core
+        .project_unsafe_message(
+            "one",
+            &UnsafeMessageProjectionRequest {
+                thread_id: room.into(),
+                direction: MessageDirection::Incoming,
+                sender_id: Some("peer".into()),
+                message_type: 1,
+                server_id: "5411".into(),
+                create_time: 1_700_000_710,
+                content: "projected then undone".into(),
+                summary: String::new(),
+                source: None,
+                source_push_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    core.apply_sync_command("one", &secmsg_cmd(5411, 5412), "secmsg-5411", "live")
+        .unwrap();
+    core.undo_unsafe_projection("one", &p2.projection_id)
+        .await
+        .unwrap();
+    let real_cmd2 = add(
+        1,
+        room,
+        "synthetic_self",
+        b"peer:\nreal message 5411",
+        5411,
+        1_700_000_710,
+    );
+    core.apply_sync_command("one", &real_cmd2, "real-5411", "live")
+        .unwrap();
+    let rows2 = core.messages("one", room, Some(20), None).unwrap();
+    let real2 = rows2["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["serverId"] == "5411")
+        .expect("real 5411 row");
+    assert_eq!(real2["body"], "real message 5411");
+    assert_eq!(real2["security"], expected_security);
+}

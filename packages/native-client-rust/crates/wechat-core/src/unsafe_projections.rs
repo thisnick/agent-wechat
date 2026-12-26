@@ -582,17 +582,27 @@ impl Core {
         if let Some(source) = target_source {
             message_id = crate::message_id(&source)?;
             let reader = self.profile_reader_owned(account)?;
-            match reader.message(&source, own.as_deref()) {
+            let saved_security = match reader.message(&source, own.as_deref()) {
                 Ok(stored) => {
                     if !row_matches_record(&stored, &record) {
                         bail!(codes::UNSAFE_PROJECTION_SUPERSEDED);
                     }
+                    stored.saved_security()
                 }
                 Err(wechat_profile::ProfileError::NotCached) => {
                     // Row was already removed before a crash; still call delete_projected_message
                     // and restore_session_after_delete so SessionTable finishes repairing.
+                    None
                 }
                 Err(err) => return Err(err.into()),
+            };
+            if let Some(security) = saved_security.as_ref() {
+                self.preserve_waiting_security(
+                    account,
+                    &record.thread_id,
+                    &record.server_id,
+                    security,
+                );
             }
             deleted = wechat_profile::delete_projected_message(
                 &location,
@@ -807,12 +817,19 @@ impl Core {
         };
         if let Some(source) = target_source {
             let reader = self.profile_reader_owned(account)?;
-            let should_delete = match reader.message(&source, own) {
-                Ok(stored) => row_matches_record(&stored, &record),
-                Err(wechat_profile::ProfileError::NotCached) => true,
+            let (should_delete, saved_security) = match reader.message(&source, own) {
+                Ok(stored) => {
+                    let matched = row_matches_record(&stored, &record);
+                    let security = matched.then(|| stored.saved_security()).flatten();
+                    (matched, security)
+                }
+                Err(wechat_profile::ProfileError::NotCached) => (true, None),
                 Err(err) => return Err(err.into()),
             };
             if should_delete {
+                if let Some(security) = saved_security.as_ref() {
+                    self.preserve_waiting_security(account, peer, server_id, security);
+                }
                 wechat_profile::delete_projected_message(
                     location,
                     keys,
