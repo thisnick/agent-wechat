@@ -28,6 +28,7 @@ import {
 import { Spinner } from "./primitives/spinner.tsx";
 import { Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
+import { useMessageAnchorTracking } from "./use-message-anchor-tracking.ts";
 
 const NOOP_SUBSCRIBE = () => () => {};
 const EMPTY_SNAPSHOT = () => EMPTY_READING_ENTRY;
@@ -36,11 +37,6 @@ const MENU_MAX_HEIGHT = 220;
 const MENU_MIN_HEIGHT = 96;
 const MENU_GAP = 5;
 const VIEWPORT_MARGIN = 8;
-
-function elementChildren(el: Element): Element[] {
-  if (el.children) return [...el.children];
-  return [...el.childNodes].filter((node): node is Element => node.nodeType === 1);
-}
 
 function sameMenuStyle(a: CSSProperties | undefined, b: CSSProperties | undefined): boolean {
   if (a === b) return true;
@@ -164,53 +160,13 @@ function TranslationLanguagePicker({
         menuEl.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
       focusElement(initial);
     }
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
-      updatePosition();
-    };
-    const trigger = triggerRef.current;
-    const scroller = trigger && typeof trigger.closest === "function" ? trigger.closest(".messages") : null;
-    const visualViewport = window.visualViewport;
-    let resizeObserver: ResizeObserver | undefined;
-    const observed = new Set<Element>();
-    const observeElement = (el: Element | null | undefined) => {
-      if (!resizeObserver || !el || observed.has(el)) return;
-      observed.add(el);
-      resizeObserver.observe(el);
-    };
-    if (typeof ResizeObserver === "function") {
-      resizeObserver = new ResizeObserver(() => updatePosition());
-      observeElement(trigger);
-      if (scroller) {
-        observeElement(scroller);
-        for (const child of elementChildren(scroller)) observeElement(child);
-      } else {
-        observeElement(trigger?.parentElement);
-      }
-    }
-    let mutationObserver: MutationObserver | undefined;
-    if (scroller && typeof MutationObserver === "function") {
-      mutationObserver = new MutationObserver(() => {
-        for (const child of elementChildren(scroller)) observeElement(child);
-        updatePosition();
-      });
-      mutationObserver.observe(scroller, { childList: true });
-    }
-    window.addEventListener("resize", updatePosition);
-    document.addEventListener("scroll", onScroll, true);
-    visualViewport?.addEventListener("resize", updatePosition);
-    visualViewport?.addEventListener("scroll", updatePosition);
-    scroller?.addEventListener("load", updatePosition, true);
-    return () => {
-      resizeObserver?.disconnect();
-      mutationObserver?.disconnect();
-      window.removeEventListener("resize", updatePosition);
-      document.removeEventListener("scroll", onScroll, true);
-      visualViewport?.removeEventListener("resize", updatePosition);
-      visualViewport?.removeEventListener("scroll", updatePosition);
-      scroller?.removeEventListener("load", updatePosition, true);
-    };
-  }, [open, triggerRef, updatePosition]);
+  }, [open, updatePosition]);
+
+  useMessageAnchorTracking(open, {
+    anchorRef: triggerRef,
+    panelRef: menuRef,
+    onChange: updatePosition,
+  });
 
   useDismissableLayer(open, {
     isInside: (target) => Boolean(wrapRef.current?.contains(target) || menuRef.current?.contains(target)),

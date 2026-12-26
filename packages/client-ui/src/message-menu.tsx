@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "./i18n.ts";
 import { computeMessageMenuPosition, isMessageAnchorVisible } from "./message-menu-position.ts";
 import { Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
+import { useMessageAnchorTracking } from "./use-message-anchor-tracking.ts";
 import "./message-menu.css";
 
 function showTopLayer(panel: HTMLElement) {
@@ -80,41 +81,26 @@ export function MessageMenu({ children }: { children: (close: () => void) => Rea
     if (!panel) return;
     showTopLayer(panel);
     positionPanel();
-    let observer: ResizeObserver | undefined;
-    if (typeof ResizeObserver === "function") {
-      observer = new ResizeObserver(() => positionPanel());
-      observer.observe(panel);
-    }
     return () => {
-      observer?.disconnect();
       hideTopLayer(panel);
     };
   }, [open, positionPanel]);
 
-  useEffect(() => {
-    if (!open) return;
-    const repositionOrDismiss = (event?: Event) => {
-      const target = event?.target;
-      if (target instanceof Node && panelRef.current?.contains(target)) return;
-      const summary = summaryRef.current;
-      if (!summary || !isMessageAnchorVisible(summary)) {
-        close(false);
-        return;
-      }
-      positionPanel();
-    };
-    const visualViewport = window.visualViewport;
-    document.addEventListener("scroll", repositionOrDismiss, true);
-    window.addEventListener("resize", repositionOrDismiss);
-    visualViewport?.addEventListener("resize", repositionOrDismiss);
-    visualViewport?.addEventListener("scroll", repositionOrDismiss);
-    return () => {
-      document.removeEventListener("scroll", repositionOrDismiss, true);
-      window.removeEventListener("resize", repositionOrDismiss);
-      visualViewport?.removeEventListener("resize", repositionOrDismiss);
-      visualViewport?.removeEventListener("scroll", repositionOrDismiss);
-    };
-  }, [open, close, positionPanel]);
+  const repositionOrDismiss = useCallback(() => {
+    const summary = summaryRef.current;
+    if (!summary || !isMessageAnchorVisible(summary)) {
+      close(false);
+      return;
+    }
+    positionPanel();
+  }, [close, positionPanel]);
+
+  useMessageAnchorTracking(open, {
+    anchorRef: summaryRef,
+    panelRef,
+    observePanel: true,
+    onChange: repositionOrDismiss,
+  });
 
   return (
     <details

@@ -298,3 +298,141 @@ test("isMessageAnchorVisible checks .messages bounds and MessageMenu closes when
     doc.removeEventListener = prevDocRemove;
   }
 });
+
+test("MessageMenu follows its button and dismisses when content above changes height without scrolling", async () => {
+  const doc = ensureFakeDom();
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
+  const saved = {
+    winAdd: globalThis.window.addEventListener,
+    winRem: globalThis.window.removeEventListener,
+    docAdd: doc.addEventListener,
+    docRem: doc.removeEventListener,
+    createElement: doc.createElement,
+    ResizeObserver: globalThis.ResizeObserver,
+    MutationObserver: globalThis.MutationObserver,
+  };
+  const scrollerListeners = new Map();
+  const resizeObservers = [];
+  const mutationObservers = [];
+  globalThis.window.addEventListener = () => {};
+  globalThis.window.removeEventListener = () => {};
+  doc.addEventListener = () => {};
+  doc.removeEventListener = () => {};
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 800;
+
+  globalThis.ResizeObserver = class FakeResizeObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.targets = new Set();
+      this.disconnected = false;
+      resizeObservers.push(this);
+    }
+    observe(target) {
+      this.targets.add(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.targets.clear();
+    }
+  };
+  globalThis.MutationObserver = class FakeMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.disconnected = false;
+      mutationObservers.push(this);
+    }
+    observe() {}
+    disconnect() {
+      this.disconnected = true;
+    }
+  };
+
+  const scroller = saved.createElement("div");
+  scroller.setAttribute("class", "messages");
+  scroller.getBoundingClientRect = () => ({ top: 120, bottom: 640, left: 320, right: 1280, width: 960, height: 520 });
+  scroller.addEventListener = (type, fn) => {
+    const set = scrollerListeners.get(type) ?? new Set();
+    set.add(fn);
+    scrollerListeners.set(type, set);
+  };
+  scroller.removeEventListener = (type, fn) => {
+    scrollerListeners.get(type)?.delete(fn);
+  };
+  const log = saved.createElement("div");
+  log.setAttribute("role", "log");
+  scroller.appendChild(log);
+  doc.body.appendChild(scroller);
+
+  let summaryRect = { left: 400, top: 300, width: 28, height: 28, right: 428, bottom: 328 };
+  let openPopover = false;
+  const root = createRoot(log);
+
+  doc.createElement = (tag) => {
+    const node = saved.createElement(tag);
+    node.dataset = {};
+    node.getBoundingClientRect = () => (tag === "summary" ? summaryRect : { left: 400, top: 333, width: 160, height: 160, right: 560, bottom: 493 });
+    node.closest = (selector) => (selector === ".messages" ? scroller : null);
+    node.matches = (sel) => sel === ":popover-open" && openPopover;
+    node.showPopover = () => {
+      openPopover = true;
+    };
+    node.hidePopover = () => {
+      openPopover = false;
+    };
+    return node;
+  };
+
+  try {
+    await act(async () => {
+      root.render(createElement(MessageMenu, null, (close) => createElement("button", { type: "button", role: "menuitem", onClick: close }, "Copy")));
+    });
+    const details = log.childNodes[0];
+    const propsKey = Object.keys(details).find((key) => key.startsWith("__reactProps$"));
+    await act(async () => {
+      details.open = true;
+      details[propsKey].onToggle({ currentTarget: details });
+    });
+
+    const panel = details.childNodes[1];
+    assert.equal(panel.style.top, "333px");
+
+    const observer = resizeObservers.at(-1);
+    const mutationObserver = mutationObservers.at(-1);
+    assert.ok(observer, "expected ResizeObserver while MessageMenu is open");
+    assert.equal(observer.targets.has(panel), true, "must observe panel size changes");
+    assert.equal(observer.targets.has(log), true, "must observe .messages content for layout shifts above");
+
+    // Photo above loads (+54px) without firing scroll: panel follows +54px down with <summary>.
+    summaryRect = { left: 400, top: 354, width: 28, height: 28, right: 428, bottom: 382 };
+    await act(async () => observer.cb());
+    assert.equal(panel.style.top, "387px", "menu must follow summary +54px down on content resize");
+
+    // Capture-phase load inside .messages also repositions the open menu.
+    summaryRect = { left: 400, top: 374, width: 28, height: 28, right: 428, bottom: 402 };
+    await act(async () => {
+      for (const fn of [...(scrollerListeners.get("load") ?? [])]) fn();
+    });
+    assert.equal(panel.style.top, "407px", "menu must follow summary on capture-phase load inside .messages");
+
+    // Layout shift pushing <summary> below .messages closes the menu and disconnects observers.
+    summaryRect = { left: 400, top: 660, width: 28, height: 28, right: 428, bottom: 688 };
+    await act(async () => observer.cb());
+    assert.equal(details.open, false, "menu must close when pushed below .messages by layout shift");
+    assert.equal(details.childNodes.length, 1, "closed menu must unmount panel");
+    assert.equal(observer.disconnected, true, "closing menu must disconnect ResizeObserver");
+    assert.equal(mutationObserver?.disconnected, true, "closing menu must disconnect MutationObserver");
+  } finally {
+    await act(async () => root.unmount());
+    scroller.parentNode?.removeChild(scroller);
+    doc.createElement = saved.createElement;
+    globalThis.window.addEventListener = saved.winAdd;
+    globalThis.window.removeEventListener = saved.winRem;
+    doc.addEventListener = saved.docAdd;
+    doc.removeEventListener = saved.docRem;
+    globalThis.ResizeObserver = saved.ResizeObserver;
+    globalThis.MutationObserver = saved.MutationObserver;
+  }
+});
