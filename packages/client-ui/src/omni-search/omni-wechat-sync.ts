@@ -139,6 +139,10 @@ export function hasFoundPersonStateChanged({
  * Reconciles a displayed On WeChat person lookup against live `requests` and
  * `contacts` updates without aborting in-flight lookups or wiping results on
  * no-op reloads or unrelated friend requests.
+ *
+ * Clears the pending stranger-card flag as soon as the contact card closes
+ * without reporting a submitted change so no later unrelated friend or request
+ * can trigger an unasked-for WeChat lookup.
  */
 export function useOmniPersonSync({
   requests,
@@ -146,7 +150,11 @@ export function useOmniPersonSync({
   foundPerson,
   lookupKey,
   personTargetVisible,
+  suspended = false,
+  contactChangeVersion = 0,
   pendingPersonRefreshQueryRef,
+  cardOpenedForQueryRef,
+  onRefreshStart,
   refreshFound,
   invalidateTarget,
 }: {
@@ -155,21 +163,63 @@ export function useOmniPersonSync({
   foundPerson: NativeContactSearch | null;
   lookupKey: string;
   personTargetVisible: boolean;
+  suspended?: boolean;
+  contactChangeVersion?: number;
   pendingPersonRefreshQueryRef: MutableRefObject<string | null>;
+  cardOpenedForQueryRef?: MutableRefObject<string | null>;
+  onRefreshStart?: () => void;
   refreshFound: (target: WechatLookupTarget) => void;
   invalidateTarget: (target: WechatLookupTarget) => void;
 }) {
   const prevRequestsRef = useRef(requests);
   const prevContactsRef = useRef(contacts);
+  const wasSuspendedRef = useRef(suspended);
+  const prevContactChangeVersionRef = useRef(contactChangeVersion);
+  const changeObservedRef = useRef(false);
+  const reloadSeenAfterChangeRef = useRef(false);
 
   useEffect(() => {
     const prevRequests = prevRequestsRef.current;
     const prevContacts = prevContactsRef.current;
+    const wasSuspended = wasSuspendedRef.current;
+    const prevChangeVersion = prevContactChangeVersionRef.current;
     prevRequestsRef.current = requests;
     prevContactsRef.current = contacts;
-    if (!foundPerson) return;
+    wasSuspendedRef.current = suspended;
+    prevContactChangeVersionRef.current = contactChangeVersion;
+
+    if (cardOpenedForQueryRef && cardOpenedForQueryRef.current !== lookupKey) {
+      cardOpenedForQueryRef.current = null;
+    }
+    if (pendingPersonRefreshQueryRef.current !== lookupKey) {
+      changeObservedRef.current = false;
+      reloadSeenAfterChangeRef.current = false;
+    }
+
+    const changeReported = contactChangeVersion !== prevChangeVersion;
+    if (changeReported) {
+      if (pendingPersonRefreshQueryRef.current === lookupKey) {
+        changeObservedRef.current = true;
+        reloadSeenAfterChangeRef.current = false;
+      } else if (cardOpenedForQueryRef?.current === lookupKey) {
+        // An in-flight send submitted just before the card closed finished and called changed().
+        pendingPersonRefreshQueryRef.current = lookupKey;
+        changeObservedRef.current = true;
+        reloadSeenAfterChangeRef.current = false;
+      }
+    }
+
+    // Closing the contact card without a pending post-send reload clears the flag immediately
+    // so later unrelated friend or request updates never trigger an unasked-for lookup.
+    if (wasSuspended && !suspended && pendingPersonRefreshQueryRef.current === lookupKey && (!changeObservedRef.current || reloadSeenAfterChangeRef.current)) {
+      pendingPersonRefreshQueryRef.current = null;
+      changeObservedRef.current = false;
+      reloadSeenAfterChangeRef.current = false;
+    }
 
     const awaitingDialogOutcome = pendingPersonRefreshQueryRef.current === lookupKey;
+    if (!foundPerson) return;
+
     if (
       !hasFoundPersonStateChanged({
         found: foundPerson,
@@ -180,14 +230,40 @@ export function useOmniPersonSync({
         awaitingDialogOutcome,
       })
     ) {
+      if (!changeReported && awaitingDialogOutcome && changeObservedRef.current && requests !== prevRequests) {
+        reloadSeenAfterChangeRef.current = true;
+        if (!suspended) {
+          pendingPersonRefreshQueryRef.current = null;
+          if (cardOpenedForQueryRef) cardOpenedForQueryRef.current = null;
+          changeObservedRef.current = false;
+          reloadSeenAfterChangeRef.current = false;
+        }
+      }
       return;
     }
 
     pendingPersonRefreshQueryRef.current = null;
+    if (cardOpenedForQueryRef) cardOpenedForQueryRef.current = null;
+    changeObservedRef.current = false;
+    reloadSeenAfterChangeRef.current = false;
     if (personTargetVisible) {
+      onRefreshStart?.();
       refreshFound("person");
     } else {
       invalidateTarget("person");
     }
-  }, [requests, contacts, foundPerson, lookupKey, personTargetVisible, pendingPersonRefreshQueryRef, refreshFound, invalidateTarget]);
+  }, [
+    requests,
+    contacts,
+    foundPerson,
+    lookupKey,
+    personTargetVisible,
+    suspended,
+    contactChangeVersion,
+    pendingPersonRefreshQueryRef,
+    cardOpenedForQueryRef,
+    onRefreshStart,
+    refreshFound,
+    invalidateTarget,
+  ]);
 }

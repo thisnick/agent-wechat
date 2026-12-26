@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NativeContact, NativeContactRequest, NativeContactSearch, OfficialAccountSearchResult } from "@agent-wechat/shared";
 import { webAddress } from "../article-markdown.ts";
 import type { Connection } from "../connection.ts";
@@ -77,6 +77,7 @@ export function OmniSearchDialog({
   requests,
   contacts = [],
   suspended,
+  contactChangeVersion = 0,
   wechatCache,
   close,
   open,
@@ -91,6 +92,7 @@ export function OmniSearchDialog({
   requests: NativeContactRequest[];
   contacts?: NativeContact[];
   suspended: boolean;
+  contactChangeVersion?: number;
   wechatCache: OmniWechatCache;
   close: () => void;
   open: (thread: string, message?: string) => void;
@@ -105,6 +107,7 @@ export function OmniSearchDialog({
   const [requestLimitsState, setRequestLimitsState] = useState({ key: requestLimitsKey, contacts: 15, otherPeople: 15 });
   const requestLimits = requestLimitsState.key === requestLimitsKey ? requestLimitsState : { key: requestLimitsKey, contacts: 15, otherPeople: 15 };
   const pendingPersonRefreshQueryRef = useRef<string | null>(null);
+  const cardOpenedForQueryRef = useRef<string | null>(null);
   const scopesBarRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -125,17 +128,6 @@ export function OmniSearchDialog({
     const active = scopesBarRef.current?.querySelector<HTMLElement>('.omni-scope-pill[aria-pressed="true"]');
     active?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [scope]);
-
-  useOmniPersonSync({
-    requests,
-    contacts,
-    foundPerson,
-    lookupKey,
-    personTargetVisible,
-    pendingPersonRefreshQueryRef,
-    refreshFound,
-    invalidateTarget,
-  });
 
   const filteredRequests = useMemo(() => {
     const folded = trimmed.toLowerCase();
@@ -216,6 +208,8 @@ export function OmniSearchDialog({
   }
 
   const openContactDetails = (hit: LocalHit) => {
+    pendingPersonRefreshQueryRef.current = null;
+    cardOpenedForQueryRef.current = null;
     if (hit.request) review({ request: hit.request });
     else review({ contact: { id: hit.id, displayName: hit.name } });
   };
@@ -223,6 +217,8 @@ export function OmniSearchDialog({
   const activateLocalHit = (hit: LocalHit) => {
     if (local.stale) return;
     if (hit.request && !hit.request.isContact) {
+      pendingPersonRefreshQueryRef.current = null;
+      cardOpenedForQueryRef.current = null;
       review({ request: hit.request });
       return;
     }
@@ -274,9 +270,11 @@ export function OmniSearchDialog({
       open(result.contactId);
     } else if (result.request) {
       pendingPersonRefreshQueryRef.current = lookupKey;
+      cardOpenedForQueryRef.current = lookupKey;
       review({ request: result.request });
     } else {
       pendingPersonRefreshQueryRef.current = lookupKey;
+      cardOpenedForQueryRef.current = lookupKey;
       review({ discovery: result });
     }
   };
@@ -323,6 +321,28 @@ export function OmniSearchDialog({
     pending: local.pending,
     selectableValues,
     wechatEntries: wechat.entries,
+  });
+  const selectionValueRef = useRef(selection.value);
+  selectionValueRef.current = selection.value;
+  const trackPersonRefreshSelection = useCallback(() => {
+    if (selectionValueRef.current === "wechat:person:found") {
+      selection.trackWechatLookup("person");
+    }
+  }, [selection.trackWechatLookup]);
+
+  useOmniPersonSync({
+    requests,
+    contacts,
+    foundPerson,
+    lookupKey,
+    personTargetVisible,
+    suspended,
+    contactChangeVersion,
+    pendingPersonRefreshQueryRef,
+    cardOpenedForQueryRef,
+    onRefreshStart: trackPersonRefreshSelection,
+    refreshFound,
+    invalidateTarget,
   });
 
   // Return focus to the search input whenever a disappearing button (`See all`,

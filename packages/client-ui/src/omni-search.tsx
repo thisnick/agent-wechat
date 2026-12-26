@@ -27,6 +27,7 @@ export function OmniSearchHost({
   contacts = [],
   officialAccounts = [],
   officialAccountsVersion = 0,
+  contactChangeVersion = 0,
   suspended,
   wechatCache,
   onFollowOfficialAccount,
@@ -42,6 +43,7 @@ export function OmniSearchHost({
   contacts?: NativeContact[];
   officialAccounts?: OfficialAccount[];
   officialAccountsVersion?: number;
+  contactChangeVersion?: number;
   suspended: boolean;
   /** Optional injected cache instance for tests; defaults to a host-owned session cache. */
   wechatCache?: OmniWechatCache;
@@ -128,6 +130,7 @@ export function OmniSearchHost({
           requests={requests}
           contacts={contacts}
           suspended={suspended}
+          contactChangeVersion={contactChangeVersion}
           wechatCache={cache}
           close={close}
           open={open}

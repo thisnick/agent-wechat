@@ -559,6 +559,7 @@ function Chats({
   const [query] = useState("");
   const [omniScope, setOmniScope] = useState<string | null>(null);
   const [requestSelection, setRequestSelection] = useState<RequestSelection | null>(null);
+  const [contactChangeVersion, setContactChangeVersion] = useState(0);
   const requests = useContactRequests(connection, state.account!);
   const callController = state.account ? connection.calls(state.account) : null;
   const callState = useSyncExternalStore(
@@ -1295,6 +1296,7 @@ function Chats({
           here={here}
           scope={omniScope}
           suspended={requestSelection !== null}
+          contactChangeVersion={contactChangeVersion}
           requests={requests.items}
           contacts={state.contacts}
           officialAccounts={officialAccounts.accounts}
@@ -1323,6 +1325,9 @@ function Chats({
           }
           close={() => setRequestSelection(null)}
           changed={() => {
+            if ("discovery" in requestSelection || "request" in requestSelection) {
+              setContactChangeVersion((version) => version + 1);
+            }
             requests.refresh();
             if (section === "contacts") void contactLabels.reload();
             void session.refresh().catch(() => {});
