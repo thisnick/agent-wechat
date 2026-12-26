@@ -66,3 +66,17 @@ fn thread_read_rejects_retired_message_selection_instead_of_broadening_it() {
         assert!(serde_json::from_value::<NativeReadRequest>(value).is_err());
     }
 }
+#[test]
+fn message_security_is_additive_and_round_trips() {
+    let mut value = serde_json::json!({"id":"link","accountId":"a","threadId":"t","serverId":"42",
+        "senderId":"u","type":49,"appMessageType":5,"direction":"incoming","body":"[Link] Clip",
+        "createdAt":null,"mentions":{"state":"unknown","userIds":[],"self":null,"all":null,"source":null},"version":"v","media":[]});
+    let old: NativeMessage = serde_json::from_value(value.clone()).unwrap();
+    assert!(old.security.is_none());
+    value["security"] = serde_json::json!({"foldReduce":1,"blockRange":0,"riskFileFlag":0});
+    let parsed: NativeMessage = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(
+        serde_json::to_value(parsed).unwrap()["security"],
+        value["security"]
+    );
+}

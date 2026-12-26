@@ -115,7 +115,7 @@ fn a_column_that_cannot_be_read_is_not_changed() {
 #[test]
 fn a_recalled_message_keeps_only_the_other_fields() {
     let mut packed = FULL.to_vec();
-    packed.extend_from_slice(b"\x32\x02\x08\x01");
+    packed.extend_from_slice(b"\x32\x02\x08\x01\x42\x02\x38\x01");
     let expected = [&FULL[..4], &FULL[15..]].concat();
     assert_eq!(without_results(&packed).unwrap(), expected);
 }

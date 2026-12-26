@@ -59,9 +59,52 @@ impl From<SavedTranscript> for MessageTranscript {
     }
 }
 
+/// The result of WeChat's safety check of a message. The numbers are WeChat's own: 0 means no
+/// restriction, and other values are passed on as they came.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSecurityCheck {
+    /// WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded.
+    /// Omitted when WeChat sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fold_reduce: Option<i32>,
+    /// WeChat's `block-range` value. Omitted when WeChat sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub block_range: Option<i32>,
+    /// WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen
+    /// live; omitted when WeChat sent none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub risk_file_flag: Option<i32>,
+    /// Page with WeChat's warning about the message. Only empty values have been seen live;
+    /// omitted when empty or absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub risk_warning_url: Option<String>,
+}
+
+impl MessageSecurityCheck {
+    /// What the API shows of a saved check, or `None` when it has none of it.
+    pub(crate) fn shown(saved: wechat_profile::MessageSecurity) -> Option<Self> {
+        let shown = Self {
+            fold_reduce: saved.fold_reduce,
+            block_range: saved.block_range,
+            risk_file_flag: saved.risk_file_flag,
+            risk_warning_url: saved.risk_warning_url.filter(|url| !url.trim().is_empty()),
+        };
+        let known = shown.fold_reduce.is_some()
+            || shown.block_range.is_some()
+            || shown.risk_file_flag.is_some()
+            || shown.risk_warning_url.is_some();
+        known.then_some(shown)
+    }
+}
+
 /// The fields of a message's API payload that hold what is saved with it. A
 /// recalled message has none.
-pub(crate) const RESULT_FIELDS: [&str; 2] = ["transcript", "translation"];
+pub(crate) const RESULT_FIELDS: [&str; 3] = ["transcript", "translation", "security"];
 
 /// The saved results of `message`, by the field of its API payload.
 pub(crate) fn saved_results(message: &wechat_profile::Message) -> Result<Map<String, Value>> {
@@ -73,6 +116,12 @@ pub(crate) fn saved_results(message: &wechat_profile::Message) -> Result<Map<Str
     if let Some(saved) = message.saved_translation() {
         let translation = serde_json::to_value(MessageTranslation::from(saved))?;
         results.insert("translation".into(), translation);
+    }
+    let security = message
+        .saved_security()
+        .and_then(MessageSecurityCheck::shown);
+    if let Some(security) = security {
+        results.insert("security".into(), serde_json::to_value(security)?);
     }
     Ok(results)
 }
