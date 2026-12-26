@@ -458,11 +458,15 @@ pub(crate) struct VideoTxPacer {
 impl VideoTxPacer {
     /// Construct a pacer bound to `own_member` and `stream_id` with default `+90° CW` orientation.
     pub(crate) fn new(own_member: u16, stream_id: u8) -> Self {
-        // Outgoing wire frames are pre-rotated 90° CCW to match mobile/conference WeChat
-        // receivers, which apply +90° CW display rotation; orientation = 1 signals +90° CW
-        // for desktop/native peers.
+        Self::with_orientation(own_member, stream_id, 1)
+    }
+
+    /// Construct a pacer bound to `own_member` and `stream_id` with wire orientation code
+    /// (`1` = `+90° CW` for 90° CCW mobile/conference streams, `2` = `0°` for upright desktop streams).
+    pub(crate) fn with_orientation(own_member: u16, stream_id: u8, orientation: u8) -> Self {
         Self {
-            packetizer: RsmVideoPacketizer::new(own_member, stream_id).with_orientation(1),
+            packetizer: RsmVideoPacketizer::new(own_member, stream_id)
+                .with_orientation(orientation),
             queue: TxVideoQueue::new(),
             pending_packets: VecDeque::new(),
             retry: None,
@@ -1085,6 +1089,63 @@ mod tests {
         let recovery = rx.snapshot_p2s(7, 1, startup_codec_support(0x3fdd), 3_000);
         assert_eq!(recovery.codec_support_mask, P2S_CODEC_SUPPORT_VCODEC1);
         assert_eq!(recovery.max_size_format, P2S_MAX_SIZE_FORMAT_480);
+    }
+
+    #[test]
+    fn video_tx_pacer_desktop_orientation_emits_code_2_and_roundtrips_upright() {
+        use wechat_protocol::calls::video_packet::VideoRotation;
+
+        let mut pacer = VideoTxPacer::with_orientation(3, 1, 2);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(DirectVideoTx {
+            generation: 1,
+            codec: VideoWireCodec::H265,
+            timestamp_ms: 100,
+            fps: 15,
+            kbps: 500,
+            annexb: vec![0, 0, 0, 1, 0x26, 0x01, 0xaa, 0xbb],
+        })
+        .unwrap();
+
+        let mut sent = Vec::new();
+        pacer
+            .drain_and_pace(
+                &rx,
+                1,
+                100,
+                4,
+                |_| {},
+                |_gen, pkt, _| {
+                    sent.push(pkt.to_vec());
+                    Ok(VideoTxSendAction::Sent)
+                },
+            )
+            .unwrap();
+        assert_eq!(sent.len(), 2);
+
+        let media_hdr = parse_rsm_packet_header(&sent[0]).unwrap();
+        assert!(!media_hdr.is_virtual_frame);
+        assert_eq!(media_hdr.orientation, 2);
+
+        let vf_hdr = parse_rsm_packet_header(&sent[1]).unwrap();
+        assert!(vf_hdr.is_virtual_frame);
+        assert_eq!(vf_hdr.virtual_frame_orientation, Some(2));
+
+        // Round-trip through RsmVideoReassembler: Frame 1 is already upright (0°) before VF arrives,
+        // and subsequent frames remain upright (0°) after VF arrives (compatible with both 4.16.0 and new builds).
+        let mut reassembler = RsmVideoReassembler::new();
+        let RsmIngestOutcome::Frame(f1) = reassembler.ingest(&sent[0]).unwrap() else {
+            panic!("expected Frame 1");
+        };
+        assert_eq!(f1.orientation, 2);
+        assert_eq!(
+            VideoRotation::from_wire(f1.orientation, false),
+            VideoRotation::Deg0
+        );
+        assert_eq!(
+            reassembler.ingest(&sent[1]).unwrap(),
+            RsmIngestOutcome::Pending
+        );
     }
 }
 

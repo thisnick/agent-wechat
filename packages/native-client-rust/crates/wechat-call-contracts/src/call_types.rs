@@ -4,12 +4,17 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Latest call WebSocket JSON protocol version spoken by this build.
-pub const CALL_PROTOCOL_VERSION: u32 = 4;
+pub const CALL_PROTOCOL_VERSION: u32 = 5;
+/// Call WebSocket JSON protocol version that introduced `call.clear_video` and `shared_clock` sync.
+pub const CALL_V4_PROTOCOL_VERSION: u32 = 4;
 /// Previous call WebSocket JSON protocol version still accepted for backwards compatibility.
 pub const CALL_LEGACY_PROTOCOL_VERSION: u32 = 3;
 /// Call WebSocket JSON protocol versions accepted by this build, oldest to newest.
-pub const CALL_SUPPORTED_PROTOCOL_VERSIONS: [u32; 2] =
-    [CALL_LEGACY_PROTOCOL_VERSION, CALL_PROTOCOL_VERSION];
+pub const CALL_SUPPORTED_PROTOCOL_VERSIONS: [u32; 3] = [
+    CALL_LEGACY_PROTOCOL_VERSION,
+    CALL_V4_PROTOCOL_VERSION,
+    CALL_PROTOCOL_VERSION,
+];
 /// Default upper bound (ms) on arrival skew absorbed in `shared_clock` media sync mode.
 pub const DEFAULT_CALL_SYNC_SKEW_MS: u32 = 400;
 /// Maximum allowed `maxSyncSkewMs` value accepted on `media.attach`.
@@ -44,7 +49,7 @@ pub enum CallClientHello {
     #[serde(rename = "call.hello")]
     Hello {
         /// One to eight distinct positive version numbers. The daemon picks the
-        /// highest supported version (currently 3 or 4) and answers
+        /// highest supported version (currently 3, 4 or 5) and answers
         /// `protocol.error` when the list does not include one it speaks.
         #[serde(rename = "supportedProtocolVersions")]
         supported_protocol_versions: Vec<u32>,
@@ -165,6 +170,24 @@ pub struct CallVideoFormat {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub bitrate_kbps: Option<u32>,
+    /// Preferred clockwise display rotation in degrees (`0` or `90`) for outgoing frames so
+    /// compressed streams pass through without daemon re-encoding (call protocol v5+). Omitted on
+    /// receive tracks and on protocol v3/v4, where outgoing H.265/H.264 defaults to `90` (90° CCW
+    /// pixels) and JPEG defaults to `0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub rotation_degrees: Option<u16>,
+}
+
+impl CallVideoFormat {
+    /// Whether an outgoing H.265/H.264 sender should pre-rotate pixels 90° CCW (tagged
+    /// `FLAG_ROTATE_90`) to match the daemon's wire orientation. Returns `false` for JPEG or when
+    /// the daemon explicitly requests `0°` upright frames, and `true` otherwise (including older
+    /// protocol v3/v4 daemons where `rotation_degrees` is omitted).
+    pub const fn pre_rotate_send_ccw(&self) -> bool {
+        matches!(self.codec, CallVideoCodec::H265 | CallVideoCodec::H264)
+            && !matches!(self.rotation_degrees, Some(0))
+    }
 }
 
 /// Which calls WebSocket a single-use browser ticket authorizes.

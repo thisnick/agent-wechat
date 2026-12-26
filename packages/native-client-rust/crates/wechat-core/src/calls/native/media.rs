@@ -13,6 +13,7 @@ use wechat_calls::{
         self, ConferenceMediaHost, ConferenceReceiveTrack, DirectAudioFrame, DirectMediaHost,
         DirectMediaOptions, DirectVideoTx, MediaMetric, PreconnectedRelay,
     },
+    session::DirectVideoTxOrientation,
     video_codec::{TranscodeConfig, VideoCodec, VideoTranscoder},
 };
 use wechat_protocol::calls::video_packet::{ReassembledVideoFrame, VideoRotation, VideoWireCodec};
@@ -500,14 +501,15 @@ fn run_video_rx_worker(
 }
 
 /// Compute the clockwise rotation the outbound transcoder must apply so wire
-/// frames are always encoded 90° CCW (matching wire orientation `1`, +90° CW
-/// display rotation expected by mobile and conference receivers).
-fn tx_wire_rotation(flags: u16) -> VideoRotation {
-    match video_rotation_degrees(flags) {
-        90 => VideoRotation::Deg0,
-        180 => VideoRotation::Deg90,
-        270 => VideoRotation::Deg180,
-        _ => VideoRotation::Deg270,
+/// frames match `target` (`Rotated90Ccw` = 90° CCW pixels paired with wire
+/// code `1`; `Upright` = 0° pixels paired with wire code `2`).
+fn tx_wire_rotation(flags: u16, target: DirectVideoTxOrientation) -> VideoRotation {
+    let needed_cw = (video_rotation_degrees(flags) + 360 - target.client_rotation_degrees()) % 360;
+    match needed_cw {
+        90 => VideoRotation::Deg90,
+        180 => VideoRotation::Deg180,
+        270 => VideoRotation::Deg270,
+        _ => VideoRotation::Deg0,
     }
 }
 
@@ -687,11 +689,13 @@ impl MonotonicWireTimestamp {
 
 /// Spawn the outbound video pass-through/transcoder adapter thread feeding `DirectVideoTx`
 /// into the WeChat UDP media loop.
+#[allow(clippy::too_many_arguments)]
 #[expect(clippy::too_many_lines)]
 pub(super) fn spawn_video_tx_bridge(
     worker: Arc<Worker>,
     send_format: CallVideoFormat,
     wire_codec: CallVideoCodec,
+    tx_orientation: DirectVideoTxOrientation,
     video_rx: Receiver<QueuedVideo>,
     peer_keyframe_rx: Receiver<()>,
     sink: BackendSink,
@@ -779,7 +783,7 @@ pub(super) fn spawn_video_tx_bridge(
                         {
                             continue;
                         }
-                        let needed_rotation = tx_wire_rotation(item.request.flags);
+                        let needed_rotation = tx_wire_rotation(item.request.flags, tx_orientation);
                         let passthrough =
                             codec_matches_wire && needed_rotation == VideoRotation::Deg0;
                         let raw_ts_ms = if item.request.timestamp_micros > 0 {
@@ -1077,8 +1081,9 @@ pub(super) fn run_with_preconnected_relay(
         peer_idle_timeout: config.peer_idle_timeout,
     };
     let wire_codec = wire_codec_for_mask(media.video_dec_cap_mask);
+    let tx_orientation = DirectVideoTxOrientation::from_rotate_param(media.video_rotate_param);
     if media.video_enabled {
-        let _ = runtime.block_on(sink.set_video_wire_codec(wire_codec));
+        let _ = runtime.block_on(sink.set_video_wire_profile(wire_codec, tx_orientation));
     }
     let (send_fmt, recv_fmt) = if media.video_enabled {
         sink.negotiated_video_formats().unwrap_or((None, None))
@@ -1091,6 +1096,7 @@ pub(super) fn run_with_preconnected_relay(
             worker.clone(),
             fmt,
             wire_codec,
+            tx_orientation,
             rx,
             peer_kf_rx,
             sink.clone(),
@@ -1352,17 +1358,28 @@ mod tests {
     }
 
     #[test]
-    fn tx_wire_rotation_targets_90_ccw_for_mobile_and_conference_compatibility() {
+    fn tx_wire_rotation_targets_mobile_90_ccw_and_desktop_upright() {
         use crate::calls::pcm_envelope::{FLAG_ROTATE_180, FLAG_ROTATE_270, FLAG_ROTATE_90};
-        assert_eq!(tx_wire_rotation(0), VideoRotation::Deg270);
-        assert_eq!(tx_wire_rotation(FLAG_KEYFRAME), VideoRotation::Deg270);
-        assert_eq!(tx_wire_rotation(FLAG_ROTATE_90), VideoRotation::Deg0);
-        assert_eq!(
-            tx_wire_rotation(FLAG_KEYFRAME | FLAG_ROTATE_90),
-            VideoRotation::Deg0
-        );
-        assert_eq!(tx_wire_rotation(FLAG_ROTATE_180), VideoRotation::Deg90);
-        assert_eq!(tx_wire_rotation(FLAG_ROTATE_270), VideoRotation::Deg180);
+        use DirectVideoTxOrientation::{Rotated90Ccw, Upright};
+        for (flags, mobile, desktop) in [
+            (0, VideoRotation::Deg270, VideoRotation::Deg0),
+            (FLAG_KEYFRAME, VideoRotation::Deg270, VideoRotation::Deg0),
+            (FLAG_ROTATE_90, VideoRotation::Deg0, VideoRotation::Deg90),
+            (
+                FLAG_KEYFRAME | FLAG_ROTATE_90,
+                VideoRotation::Deg0,
+                VideoRotation::Deg90,
+            ),
+            (FLAG_ROTATE_180, VideoRotation::Deg90, VideoRotation::Deg180),
+            (
+                FLAG_ROTATE_270,
+                VideoRotation::Deg180,
+                VideoRotation::Deg270,
+            ),
+        ] {
+            assert_eq!(tx_wire_rotation(flags, Rotated90Ccw), mobile);
+            assert_eq!(tx_wire_rotation(flags, Upright), desktop);
+        }
     }
 
     #[test]
@@ -1374,6 +1391,7 @@ mod tests {
             max_height: 480,
             max_fps: 15,
             bitrate_kbps: Some(500),
+            rotation_degrees: None,
         };
         assert_eq!(tx_transcode_dimensions(fmt), (640, 640));
         assert!(!direct_live98(false, None));

@@ -96,7 +96,7 @@ class MockCallServer {
     const socket = new MockSocket((value) => {
       const command = JSON.parse(value);
       if (command.type === "call.hello") {
-        assert.deepEqual(command.supportedProtocolVersions, [3, 4]);
+        assert.deepEqual(command.supportedProtocolVersions, [3, 4, 5]);
         return;
       }
       if (this.hold) return;
@@ -1093,7 +1093,7 @@ test("protocol v3/v4 compatibility: clearVideo and shared_clock gate on v3 and w
       (error) => error instanceof NativeCallError && error.code === "invalid_request",
     );
     const media = await v4Client.attachMedia("call-1", { mediaSync: "shared_clock", maxSyncSkewMs: 300 });
-    assert.deepEqual(attachCommands[0].supportedProtocolVersions, [3, 4]);
+    assert.deepEqual(attachCommands[0].supportedProtocolVersions, [3, 4, 5]);
     assert.equal(attachCommands[0].mediaSync, "shared_clock");
     assert.equal(attachCommands[0].maxSyncSkewMs, 300);
 
@@ -1119,5 +1119,66 @@ test("protocol v3/v4 compatibility: clearVideo and shared_clock gate on v3 and w
     media.close();
   } finally {
     v4Client.close();
+  }
+});
+
+test("protocol v5 media.ready validates optional rotationDegrees on send video format", async () => {
+  const v5Server = new MockCallServer();
+  v5Server.protocolVersion = 5;
+  v5Server.mediaProtocolVersion = 5;
+  v5Server.tracks = {
+    sendTracks: [
+      { id: 1, generation: 1, direction: "send", media: "audio", format: audio },
+      {
+        id: 2,
+        generation: 1,
+        direction: "send",
+        media: "video",
+        format: { codec: "h264", mode: "passthrough", maxWidth: 640, maxHeight: 480, maxFps: 15, rotationDegrees: 0 },
+        active: true,
+      },
+    ],
+    receiveTracks: [],
+  };
+  const v5Client = client(v5Server);
+  try {
+    await v5Client.connect();
+    assert.equal(v5Client.protocolVersion(), 5);
+    assert.equal(v5Client.supportsSyntheticMedia(), true);
+    await v5Client.ready("r-v5", true, audio, undefined, { sendCodecs: ["h264"], receiveCodecs: ["h264"] });
+    await v5Client.dial("d-v5", "synthetic-contact", { callType: "video", cameraEnabled: true });
+    const media = await v5Client.attachMedia("call-1");
+    assert.equal(media.videoTracks().sendTrack?.format.rotationDegrees, 0);
+    media.close();
+  } finally {
+    v5Client.close();
+  }
+
+  // Invalid rotationDegrees values fail event validation.
+  const badServer = new MockCallServer();
+  badServer.protocolVersion = 5;
+  badServer.mediaProtocolVersion = 5;
+  badServer.tracks = {
+    sendTracks: [
+      { id: 1, generation: 1, direction: "send", media: "audio", format: audio },
+      {
+        id: 2,
+        generation: 1,
+        direction: "send",
+        media: "video",
+        format: { codec: "h264", mode: "passthrough", maxWidth: 640, maxHeight: 480, maxFps: 15, rotationDegrees: 45 },
+        active: true,
+      },
+    ],
+    receiveTracks: [],
+  };
+  const badClient = client(badServer);
+  try {
+    await badClient.connect();
+    await badClient.ready("r-bad", true, audio, undefined, { sendCodecs: ["h264"], receiveCodecs: ["h264"] });
+    await badClient.dial("d-bad", "synthetic-contact", { callType: "video", cameraEnabled: true });
+    await assert.rejects(badClient.attachMedia("call-1"), (error) => error instanceof NativeCallError && error.code === "invalid_event");
+  } finally {
+    badClient.close();
   }
 });

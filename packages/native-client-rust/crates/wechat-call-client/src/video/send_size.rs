@@ -235,6 +235,7 @@ exit 1
             max_height,
             max_fps: 15,
             bitrate_kbps: None,
+            rotation_degrees: None,
         }
     }
 
@@ -318,5 +319,105 @@ exit 1
                 "{codec:?}"
             );
         }
+    }
+
+    #[test]
+    fn desktop_rotation_zero_keeps_local_camera_and_capture_upright_without_rotate_flag() {
+        let Some(ffmpeg) = find_ffmpeg(None) else {
+            return;
+        };
+        let caps = probe_ffmpeg_capabilities(Some(&ffmpeg));
+        let codec = if caps.h264_encode {
+            CallVideoCodec::H264
+        } else if caps.h265_encode {
+            CallVideoCodec::H265
+        } else {
+            return;
+        };
+        let upright_fmt = CallVideoFormat {
+            rotation_degrees: Some(0),
+            ..format(codec, 320, 240)
+        };
+        assert!(!upright_fmt.pre_rotate_send_ccw());
+        assert!(format(codec, 320, 240).pre_rotate_send_ccw());
+
+        let decode_size = |bytes: &[u8]| {
+            let mut decoder = Command::new(&ffmpeg)
+                .args([
+                    "-v",
+                    "error",
+                    "-i",
+                    "pipe:0",
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "png",
+                    "-f",
+                    "image2pipe",
+                    "pipe:1",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            decoder.stdin.take().unwrap().write_all(bytes).unwrap();
+            let output = decoder.wait_with_output().unwrap();
+            assert!(output.status.success());
+            let picture = image::load_from_memory(&output.stdout).unwrap();
+            (picture.width(), picture.height())
+        };
+
+        // Direct LocalVideoCapture (`wx calls` / headless sessions).
+        let mut direct =
+            LocalVideoCapture::start_inner(&CameraSource::Smpte, upright_fmt, Some(&ffmpeg), false)
+                .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let direct_frame = loop {
+            if let Some(frame) = direct.try_recv() {
+                break frame;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no upright LocalVideoCapture output"
+            );
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(
+            direct_frame.flags & wechat_call_contracts::pcm_envelope::FLAG_ROTATION_MASK,
+            0
+        );
+        assert_eq!(decode_size(&direct_frame.bytes), (320, 240));
+        drop(direct);
+
+        // Two-stage LocalCameraCapture (Desktop app).
+        if !caps.jpeg_encode {
+            return;
+        }
+        let mut camera = LocalCameraCapture::start_inner(
+            &CameraSource::Smpte,
+            320,
+            240,
+            15,
+            Some(&ffmpeg),
+            false,
+        )
+        .unwrap();
+        camera.attach_encoder(upright_fmt).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let stage2_frame = loop {
+            if let Some(frame) = camera.try_recv_encoded() {
+                break frame;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no upright LocalCameraCapture output"
+            );
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(
+            stage2_frame.flags & wechat_call_contracts::pcm_envelope::FLAG_ROTATION_MASK,
+            0
+        );
+        assert_eq!(decode_size(&stage2_frame.bytes), (320, 240));
     }
 }

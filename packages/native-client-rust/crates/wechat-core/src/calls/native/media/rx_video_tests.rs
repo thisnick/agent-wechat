@@ -244,6 +244,7 @@ fn sps_parser_applies_cropping_sub_layers_and_h264_extensions() {
         max_height: 480,
         max_fps: 15,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     for (first, second) in [(&sd_wide, &square_tall), (&square_tall, &sd_wide)] {
         let mut combined = first.clone();
@@ -290,6 +291,7 @@ fn fits_video_bounds_checks_orientation_independent_edges() {
         max_height,
         max_fps: 15,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     let sd = fmt(640, 480);
     assert!(fits_video_bounds((640, 480), sd));
@@ -1075,6 +1077,7 @@ fn p2s_size_format_for_receive_matches_client_bounds() {
         max_height,
         max_fps: 24,
         bitrate_kbps: None,
+        rotation_degrees: None,
     };
     assert_eq!(p2s_size_format_for_receive(None), P2S_MAX_SIZE_FORMAT_640);
     assert_eq!(

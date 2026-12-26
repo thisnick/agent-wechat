@@ -260,6 +260,7 @@ fn early_handshake_bwe_flagged_idr_burst_is_drained_opened_and_reassembled() {
         video_enabled: true,
         video_dec_cap_mask: 0x1d,
         video_enc_mask: 0x1d,
+        video_rotate_param: None,
     };
     run_direct_media_with_video(
         &host,
@@ -450,6 +451,7 @@ fn reports_p2s_without_video(wants_peer_video: bool) -> bool {
         video_enabled: true,
         video_dec_cap_mask: 0x1d,
         video_enc_mask: 0x1d,
+        video_rotate_param: None,
     };
     let result = run_direct_media_with_video(
         &host,
@@ -724,6 +726,7 @@ fn preconnected_relay_delivers_buffered_seq0_idr_without_second_checkin() {
         video_enabled: true,
         video_dec_cap_mask: 0x1d,
         video_enc_mask: 0x1d,
+        video_rotate_param: None,
     };
     run_direct_media_with_preconnected_relay(
         &host,
@@ -913,6 +916,7 @@ fn stop_after_connected_during_initial_probe_exits_cleanly() {
         video_enabled: false,
         video_dec_cap_mask: 0,
         video_enc_mask: 0,
+        video_rotate_param: None,
     };
     run_direct_media_with_preconnected_relay(
         &host,
@@ -1132,6 +1136,7 @@ fn run_silent_direct_pair(frames_per_packet: u8, video_enabled: bool) {
                 video_enabled,
                 video_dec_cap_mask: if video_enabled { 0x1d } else { 0 },
                 video_enc_mask: if video_enabled { 0x1d } else { 0 },
+                video_rotate_param: None,
             };
             run_direct_media(
                 &host,

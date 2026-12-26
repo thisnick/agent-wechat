@@ -427,6 +427,7 @@ fn direct_loop_retries_exact_video_datagram_keeps_audio_flowing_and_gates_arq_ca
         video_enabled: true,
         video_dec_cap_mask: 0x1d,
         video_enc_mask: 0x1d,
+        video_rotate_param: None,
     };
 
     let result = run_direct_media_with_video(

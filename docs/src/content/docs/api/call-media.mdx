@@ -12,7 +12,7 @@ listed in the [calls WebSocket reference](/reference/calls-websocket/).
 
 ## Attach and exchange media
 
-1. Negotiate version 3 or 4 on the [control socket](/api/calls/#protocol-version),
+1. Negotiate version 3, 4 or 5 on the [control socket](/api/calls/#protocol-version),
    claim a call, and wait for `call.state` with `"state": "connected"`. Keep
    the owning control socket open.
 2. Open `/v1/accounts/{account}/calls/{callId}/media` with a `calls` bearer
@@ -22,7 +22,7 @@ listed in the [calls WebSocket reference](/reference/calls-websocket/).
    ```json
    {
      "type": "media.attach",
-     "supportedProtocolVersions": [3, 4],
+     "supportedProtocolVersions": [3, 4, 5],
      "clientId": "CLIENT_ID",
      "ownerToken": "OWNER_TOKEN"
    }
@@ -31,11 +31,12 @@ listed in the [calls WebSocket reference](/reference/calls-websocket/).
    Use the `clientId` from the control socket's `hello`, and the `ownerToken`
    from the `command.result` that claimed the call. Never log the token.
 
-   For synthetic audio and video that must stay in lip sync (protocol version 4),
-   add `"mediaSync": "shared_clock"` and optionally `"maxSyncSkewMs": 400` (up to
-   `1000`). Stamp matching audio and video frames with the same monotonic
-   microsecond clock in `timestampMicros`. Leave `mediaSync` out for live
-   microphone and camera calls, so frames go out at once with no added delay.
+   For synthetic audio and video that must stay in lip sync (protocol version 4
+   or newer), add `"mediaSync": "shared_clock"` and optionally `"maxSyncSkewMs":
+   400` (up to `1000`). Stamp matching audio and video frames with the same
+   monotonic microsecond clock in `timestampMicros`. Leave `mediaSync` out for
+   live microphone and camera calls, so frames go out at once with no added
+   delay.
 
 3. Wait for `media.ready`. Its `sendTracks` and `receiveTracks` list the tracks
    you can use. Abridged, with one outgoing audio track:
@@ -43,7 +44,7 @@ listed in the [calls WebSocket reference](/reference/calls-websocket/).
    ```json
    {
      "type": "media.ready",
-     "protocolVersion": 4,
+     "protocolVersion": 5,
      "sendTracks": [
        {
          "media": "audio",
@@ -147,7 +148,7 @@ Turning watching on again asks for a full picture. Until it arrives, no new fram
 
 ## Mute, camera toggle and interrupt
 
-`call.mute`, `call.camera`, `call.clear_audio` and (on protocol version 4) `call.clear_video` go on the control socket. Each one that succeeds starts a new send generation and emits `track.updated`. `call.clear_video` keeps `active` unchanged and also sends `video.keyframe_requested` on the media socket:
+`call.mute`, `call.camera`, `call.clear_audio` and (on protocol version 4 or newer) `call.clear_video` go on the control socket. Each one that succeeds starts a new send generation and emits `track.updated`. `call.clear_video` keeps `active` unchanged and also sends `video.keyframe_requested` on the media socket:
 
 ```json
 {
@@ -169,7 +170,8 @@ generation if `active` is true, and then send fresh frames. The daemon discards
 frames from older generations and rejects unknown track IDs.
 
 <Aside title="Good to know">
-- Check that `hello.protocolVersion` is `4` before you send `call.clear_video` or `mediaSync`. A version 3 daemon closes the socket on commands or fields it doesn't know.
+- Check that `hello.protocolVersion` is `4` or higher before you send `call.clear_video` or `mediaSync`. A version 3 daemon closes the socket on commands or fields it doesn't know.
+- On protocol version 5 or higher, an outgoing video track's `format.rotationDegrees` (`0` or `90`) tells the sender which `WXCM` rotation lets compressed frames pass through without daemon re-encoding. The daemon still rotates frames whose `WXCM` flags differ, so older clients keep working.
 - The rotation bits in `flags` tell the receiver how to turn a decoded frame, so
   the decoder does not need a restart.
 - When audio or video arrives faster than you read it, the daemon keeps the most

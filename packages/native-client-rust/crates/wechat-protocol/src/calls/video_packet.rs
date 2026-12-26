@@ -1969,13 +1969,16 @@ impl StreamReassembler {
         }
     }
 
-    /// Forget everything about the frames before an encoder restart.
-    ///
-    /// Preserves the last virtual-frame orientation unless the restarted packet's own header
-    /// carries an explicit display orientation (`1..=4`) and the recorded virtual frame is from
-    /// before the restart. Fixed `workMode = 3` media headers (`5`) and unset codes (`0`, `6..=7`)
-    /// never erase a known orientation.
-    fn restart(&mut self, restart_timestamp_ms: u32, restart_header_orientation: u8) {
+    /// Clear `vf_orientation` across an encoder restart only when the restarted
+    /// packet's own header carries an explicit display orientation (`1..=4`) and
+    /// the recorded virtual frame is from before the restart. Fixed `workMode = 3`
+    /// media headers (`5`) and unset codes (`0`, `6..=7`) never erase a known
+    /// orientation.
+    fn clear_stale_vf_orientation_on_restart(
+        &mut self,
+        restart_timestamp_ms: u32,
+        restart_header_orientation: u8,
+    ) {
         let prev_ts = self
             .last_timestamp_ms
             .or_else(|| self.ready.values().map(|rf| rf.frame.timestamp_ms).max());
@@ -1989,6 +1992,18 @@ impl StreamReassembler {
                 })
         });
         let header_carries_orientation = (1..=4).contains(&restart_header_orientation);
+        if header_carries_orientation && !vf_belongs_to_restart {
+            self.vf_orientation = None;
+            self.vf_orientation_ts = None;
+        }
+    }
+
+    /// Forget everything about the frames before an encoder restart.
+    fn restart(&mut self, restart_timestamp_ms: u32, restart_header_orientation: u8) {
+        self.clear_stale_vf_orientation_on_restart(
+            restart_timestamp_ms,
+            restart_header_orientation,
+        );
         self.active.clear();
         self.ready.clear();
         self.absent.clear();
@@ -1999,10 +2014,6 @@ impl StreamReassembler {
         self.skipped_in_a_row = 0;
         self.last_completed = None;
         self.pending_drops.clear();
-        if header_carries_orientation && !vf_belongs_to_restart {
-            self.vf_orientation = None;
-            self.vf_orientation_ts = None;
-        }
     }
 
     #[expect(clippy::too_many_lines)]
@@ -2103,6 +2114,8 @@ impl StreamReassembler {
                         .pop_next_ready()
                         .map_or(RsmIngestOutcome::Pending, RsmIngestOutcome::Frame));
                 }
+            } else if encoder_reset && lag < 0x8000 {
+                self.clear_stale_vf_orientation_on_restart(timestamp_ms, orientation);
             }
         }
         if let Some(existing_ready) = self.ready.get(&full_frame_idx) {

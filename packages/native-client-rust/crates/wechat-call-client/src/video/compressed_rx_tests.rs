@@ -27,6 +27,7 @@ fn receive_track(id: u32, generation: u32, codec: CallVideoCodec) -> CallTrack {
             max_height: 1080,
             max_fps: 24,
             bitrate_kbps: None,
+            rotation_degrees: None,
         },
         participant_id: Some("peer-1".into()),
         active: true,

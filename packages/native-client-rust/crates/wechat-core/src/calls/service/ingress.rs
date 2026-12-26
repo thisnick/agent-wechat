@@ -415,6 +415,7 @@ impl CallService {
             camera_enabled: false,
             video_watch: VideoWatch::default(),
             video_wire_codec: CallVideoCodec::H265,
+            video_tx_orientation: wechat_calls::session::DirectVideoTxOrientation::Rotated90Ccw,
             client_video: None,
             video_send_format: None,
             video_receive_format: None,

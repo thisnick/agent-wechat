@@ -299,3 +299,105 @@ fn encoder_restart_preserves_fresh_virtual_frame_sent_ahead_of_restarted_idr() {
         VideoRotation::Deg270
     );
 }
+
+#[test]
+fn encoder_restart_past_256_frames_clears_stale_vf_only_for_explicit_header() {
+    let idr = [0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0xaa, 0xbb];
+
+    // Case 1: last completed frame is index 1000 with VF orientation 2, then a restarted IDR
+    // arrives with index 1 (lag = 999 >= 256) and explicit header orientation 1.
+    let mut rx = RsmVideoReassembler::new();
+    let vf_two = raw_wire_vf_packet(1, 65_000, 5, 0, &[0x08, 0x0f, 0x18, 0x02]);
+    assert_eq!(rx.ingest(&vf_two).unwrap(), RsmIngestOutcome::Pending);
+    let pre = raw_wire_h265_media_packet(1000, 2, 1, 66_000, true, 5, &idr);
+    let RsmIngestOutcome::Frame(before) = rx.ingest(&pre).unwrap() else {
+        panic!("expected pre-restart IDR at index 1000");
+    };
+    assert_eq!(before.orientation, 2);
+
+    let restarted = raw_wire_h265_media_packet(1, 3, 2, 67_000, true, 1, &idr);
+    let RsmIngestOutcome::Frame(after) = rx.ingest(&restarted).unwrap() else {
+        panic!("expected post-restart IDR at index 1");
+    };
+    assert_eq!(after.orientation, 1);
+    assert_eq!(
+        VideoRotation::from_wire(after.orientation, false),
+        VideoRotation::Deg90
+    );
+
+    // Case 2: restarting from index 1000 with fixed media header code 5 must still keep the
+    // known VF orientation (1) rather than flipping sideways.
+    let mut rx_keep = RsmVideoReassembler::new();
+    let vf_one = raw_wire_vf_packet(1, 65_000, 5, 0, &[0x08, 0x0f, 0x18, 0x01]);
+    assert_eq!(rx_keep.ingest(&vf_one).unwrap(), RsmIngestOutcome::Pending);
+    let pre_keep = raw_wire_h265_media_packet(1000, 2, 1, 66_000, true, 5, &idr);
+    let RsmIngestOutcome::Frame(before_keep) = rx_keep.ingest(&pre_keep).unwrap() else {
+        panic!("expected pre-restart IDR at index 1000");
+    };
+    assert_eq!(before_keep.orientation, 1);
+
+    let restarted_fixed = raw_wire_h265_media_packet(1, 3, 2, 67_000, true, 5, &idr);
+    let RsmIngestOutcome::Frame(after_keep) = rx_keep.ingest(&restarted_fixed).unwrap() else {
+        panic!("expected post-restart IDR with fixed code 5");
+    };
+    assert_eq!(after_keep.orientation, 1);
+    assert_eq!(
+        VideoRotation::from_wire(after_keep.orientation, false),
+        VideoRotation::Deg90
+    );
+}
+
+#[test]
+fn captured_desktop_virtual_frame_bytes_parse_and_set_upright_orientation() {
+    // Captured kind-3 virtual-frame header (3-byte prefix + 21-byte EncFecHeader + 5-byte TLV)
+    // and 39-byte protobuf tail from an official macOS WeChat 4.2.1 direct video call
+    // (codec 0x00, member 0, stream 1, orientation field 3 = 2, no addresses or account data).
+    const CAPTURED_HEADER: [u8; 29] = [
+        0x00, 0x00, 0x08, 0x8b, 0x0c, 0x00, 0x03, 0x00, 0x00, 0x12, 0xc7, 0xf8, 0xea, 0x00, 0x00,
+        0x07, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x4c, 0x00, 0x08, 0x01,
+    ];
+    const CAPTURED_PROTO: [u8; 39] = [
+        0x08, 0x18, 0x10, 0x00, 0x18, 0x02, 0x20, 0x01, 0x28, 0x00, 0x30, 0x00, 0x38, 0x00, 0x40,
+        0x00, 0x48, 0x00, 0x50, 0xe5, 0xb8, 0x02, 0x58, 0xbd, 0xd3, 0x02, 0x60, 0x86, 0xce, 0x02,
+        0x68, 0x00, 0x70, 0x00, 0x78, 0x00, 0x80, 0x01, 0x00,
+    ];
+    let mut vf = Vec::with_capacity(CAPTURED_HEADER.len() + 0x80 + CAPTURED_PROTO.len());
+    vf.extend_from_slice(&CAPTURED_HEADER);
+    vf.resize(CAPTURED_HEADER.len() + 0x80, 0);
+    vf.extend_from_slice(&CAPTURED_PROTO);
+
+    let hdr = parse_rsm_packet_header(&vf).unwrap();
+    assert_eq!(hdr.codec, VideoWireCodec::Vcodec1);
+    assert_eq!(hdr.member_id, 0);
+    assert_eq!(hdr.stream_id, 1);
+    assert!(hdr.is_virtual_frame);
+    assert_eq!(hdr.orientation, 5);
+    assert_eq!(hdr.x_groups, 1);
+    assert_eq!(hdr.pkg_seq, None);
+    assert_eq!(hdr.virtual_frame_orientation, Some(2));
+
+    // Feed into reassembler followed by a media packet on the same member 0 / stream 1.
+    let mut media = raw_wire_h265_media_packet(
+        2,
+        4,
+        1,
+        hdr.timestamp_ms.wrapping_add(40),
+        false,
+        5,
+        &[0x00, 0x00, 0x00, 0x01, 0x02, 0x01, 0x11, 0x22],
+    );
+    // Retarget the synthetic media packet to member 0 / stream 1 to match the captured VF.
+    let mp_ms: u16 = 1u16 << 11;
+    media[1..3].copy_from_slice(&mp_ms.to_le_bytes());
+
+    let mut rx = RsmVideoReassembler::new();
+    assert_eq!(rx.ingest(&vf).unwrap(), RsmIngestOutcome::Pending);
+    let RsmIngestOutcome::Frame(frame) = rx.ingest(&media).unwrap() else {
+        panic!("expected media frame after captured virtual frame");
+    };
+    assert_eq!(frame.orientation, 2);
+    assert_eq!(
+        VideoRotation::from_wire(frame.orientation, false),
+        VideoRotation::Deg0
+    );
+}

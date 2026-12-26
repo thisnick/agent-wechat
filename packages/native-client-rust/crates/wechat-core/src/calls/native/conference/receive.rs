@@ -631,6 +631,7 @@ fn observe(
                 worker.clone(),
                 fmt,
                 app.wire_codec,
+                wechat_calls::session::DirectVideoTxOrientation::Rotated90Ccw,
                 rx,
                 peer_kf_rx,
                 app.sink.clone(),

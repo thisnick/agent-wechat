@@ -819,6 +819,7 @@ fn incoming_video_and_voice_accept_peer_channel_lite_access_flag() {
     assert_eq!(s.phase(), IncomingPhase::Joined);
     let media = s.take_media(&st, authority(), 0, 0).unwrap();
     assert_eq!(media.video_dec_cap_mask, 0x8808_0800);
+    assert_eq!(media.video_rotate_param, None);
 
     // Incoming voice call with caller channel flags = 3 and extended audio cap 0x4800000 succeeds.
     let voice_wire = transport(vec![
@@ -874,6 +875,129 @@ fn incoming_video_and_voice_accept_peer_channel_lite_access_flag() {
         .accept_with_camera(&bad_wire, &mut bad_st, authority(), true, tasks(2))
         .unwrap_err()
         .is::<UnsupportedCallMedia>());
+}
+
+#[test]
+fn incoming_video_take_media_propagates_rotate_param() {
+    let video_invite = InviteNotification::decode(
+        &p::message(&[
+            p::uint(1, 7),
+            p::uint(2, 9),
+            p::uint(3, 0),
+            p::uint(4, 1),
+            p::bytes(5, b"peer"),
+            p::bytes(6, b"own"),
+            p::bytes(7, b"peer"),
+            p::bytes(8, b"own"),
+            p::bytes(9, b"own"),
+            p::bytes(9, b"peer"),
+            p::bytes(10, b"wechat"),
+            p::bytes(11, b"voip-2p"),
+            p::uint(12, 1),
+            p::bytes(13, b"owner-group"),
+        ])
+        .unwrap(),
+    )
+    .unwrap();
+    for (rotate_param, expected) in [
+        (Some(1u64), DirectVideoTxOrientation::Upright),
+        (Some(0u64), DirectVideoTxOrientation::Rotated90Ccw),
+        (None, DirectVideoTxOrientation::Rotated90Ccw),
+        (Some(2u64), DirectVideoTxOrientation::Rotated90Ccw),
+    ] {
+        let mut ef = vec![
+            p::uint(2, 0x3fdf),
+            p::uint(5, 17),
+            p::uint(6, 0x106),
+            p::uint(7, 0x482_0000),
+            p::uint(33, 0xaa00_0a00),
+        ];
+        if let Some(rp) = rotate_param {
+            ef.push(p::uint(36, rp));
+        }
+        let engine = p::message(&ef).unwrap();
+        let channel = p::message(&[p::uint(1, 3), p::uint(2, 3)]).unwrap();
+        let cap = p::message(&[
+            p::uint(1, 1),
+            p::bytes(
+                2,
+                &p::message(&[p::bytes(1, &engine), p::bytes(2, &channel)]).unwrap(),
+            ),
+        ])
+        .unwrap();
+        let address = p::message(&[p::bytes(1, b"127.0.0.1"), p::uint(2, 6000)]).unwrap();
+        let strategy = p::message(&[
+            p::bytes(10, &[7; 32]),
+            p::bytes(13, &cap),
+            p::uint(14, 0),
+            p::bytes(
+                15,
+                &p::message(&[p::uint(1, 1), p::bytes(4, &address)]).unwrap(),
+            ),
+        ])
+        .unwrap();
+        let members = p::message(&[
+            p::uint(1, 2),
+            p::bytes(2, &member("own", 0, 1)),
+            p::bytes(2, &member("peer", 1, 1)),
+        ])
+        .unwrap();
+        let join = wrapped_reply(
+            3361,
+            &p::message(&[
+                p::uint(1, 7),
+                p::uint(2, 9),
+                p::uint(3, 0),
+                p::bytes(4, &strategy),
+                p::uint(5, 0),
+                p::uint(8, 1),
+                p::bytes(9, &av_status(3, 3)),
+                p::uint(11, 99),
+                p::bytes(12, b"joined-cursor"),
+                p::bytes(13, &members),
+            ])
+            .unwrap(),
+        );
+        let wire = FakeVideoTransport(std::cell::RefCell::new(
+            vec![
+                (CallHostRoute::AppAuth, auth_reply()),
+                (CallHostRoute::RingingAck, ack_reply()),
+                (CallHostRoute::Transfer, join),
+            ]
+            .into(),
+        ));
+        let mut st = state();
+        let mut video_params = parameters();
+        video_params.apply_offer(
+            &wechat_protocol::calls::voice_offer::VoiceOffer::from_owned_random_video(
+                0x0102_0300,
+                [9; 32],
+                Default::default(),
+            )
+            .unwrap(),
+        );
+        let mut s = NativeIncomingSession::authenticate(
+            &wire,
+            &mut st,
+            authority(),
+            1,
+            [9; 32],
+            video_params,
+            &video_invite,
+            "peer",
+        )
+        .unwrap();
+        s.ringing_ack(&wire, &mut st, authority(), tasks(1))
+            .unwrap();
+        s.accept_with_camera(&wire, &mut st, authority(), true, tasks(2))
+            .unwrap();
+        let media = s.take_media(&st, authority(), 0, 0).unwrap();
+        assert_eq!(media.video_rotate_param, rotate_param.map(|v| v as u32));
+        assert_eq!(
+            DirectVideoTxOrientation::from_rotate_param(media.video_rotate_param),
+            expected
+        );
+    }
 }
 
 mod av_order_tests;

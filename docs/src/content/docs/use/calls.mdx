@@ -57,7 +57,7 @@ Open the control socket at `GET /v1/accounts/{account}/calls/socket` with the
 `calls` token, send `call.hello` within five seconds, then dial:
 
 ```json
-{ "type": "call.hello", "supportedProtocolVersions": [3, 4] }
+{ "type": "call.hello", "supportedProtocolVersions": [3, 4, 5] }
 { "type": "call.dial", "requestId": "dial-1", "callType": "voice",
   "target": { "kind": "direct", "contactId": "CONTACT_ID" } }
 ```

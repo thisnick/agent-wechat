@@ -295,3 +295,88 @@ fn video_av_snapshot_accepts_room_key_and_video_type_fields_and_init_vcap() {
             .is::<UnsupportedCallMedia>());
     }
 }
+
+#[test]
+fn caller_take_media_propagates_rotate_param_for_desktop_phone_and_unknown_peers() {
+    let roster_joined = p::message(&[
+        p::uint(1, 7),
+        p::uint(2, 9),
+        p::uint(3, 2),
+        p::bytes(4, &member("own", 0, 1)),
+        p::bytes(4, &member("peer", 1, 1)),
+    ])
+    .unwrap();
+    let av_video = p::message(&[
+        p::uint(3, 2),
+        p::bytes(4, &p::message(&[p::uint(1, 0), p::uint(2, 3)]).unwrap()),
+        p::bytes(4, &p::message(&[p::uint(1, 1), p::uint(2, 3)]).unwrap()),
+    ])
+    .unwrap();
+
+    for (rotate_param, expected) in [
+        (Some(1u64), DirectVideoTxOrientation::Upright),
+        (Some(0u64), DirectVideoTxOrientation::Rotated90Ccw),
+        (None, DirectVideoTxOrientation::Rotated90Ccw),
+        (Some(2u64), DirectVideoTxOrientation::Rotated90Ccw),
+    ] {
+        let mut ef = vec![
+            p::uint(2, 0x3fdf),
+            p::uint(5, 17),
+            p::uint(6, 0x106),
+            p::uint(7, 0x482_0000),
+            p::uint(33, 0xaa00_0a00),
+        ];
+        if let Some(rp) = rotate_param {
+            ef.push(p::uint(36, rp));
+        }
+        let engine = p::message(&ef).unwrap();
+        let channel = p::message(&[p::uint(1, 3), p::uint(2, 3)]).unwrap();
+        let cap_msg = p::message(&[
+            p::uint(1, 2),
+            p::bytes(
+                2,
+                &p::message(&[p::bytes(1, &engine), p::bytes(2, &channel)]).unwrap(),
+            ),
+        ])
+        .unwrap();
+        let notify = p::message(&[
+            p::uint(3, 7),
+            p::uint(4, 9),
+            p::bytes(
+                5,
+                &p::message(&[p::uint(1, 10), p::bytes(2, &roster_joined)]).unwrap(),
+            ),
+            p::bytes(
+                5,
+                &p::message(&[p::uint(1, 11), p::bytes(2, &cap_msg)]).unwrap(),
+            ),
+            p::bytes(
+                5,
+                &p::message(&[p::uint(1, 12), p::bytes(2, &av_video)]).unwrap(),
+            ),
+        ])
+        .unwrap();
+        let cmd = p::message(&[p::uint(1, 10002), p::bytes(2, &notify)]).unwrap();
+        let item = p::message(&[p::uint(1, 1), p::bytes(2, &cmd)]).unwrap();
+        let sync = host_reply(&p::message(&[p::bytes(1, &item), p::bytes(2, b"c2")]).unwrap());
+
+        let (transport, mut account, mut session) = start_video_caller(vec![sync]);
+        assert_eq!(
+            session
+                .poll(
+                    &transport,
+                    &mut account,
+                    authority(),
+                    TaskIds { sdk: 2, host: 3 },
+                )
+                .unwrap(),
+            SyncProgress::MediaReady
+        );
+        let media = session.take_media(&account, authority(), 0, 0).unwrap();
+        assert_eq!(media.video_rotate_param, rotate_param.map(|v| v as u32));
+        assert_eq!(
+            DirectVideoTxOrientation::from_rotate_param(media.video_rotate_param),
+            expected
+        );
+    }
+}

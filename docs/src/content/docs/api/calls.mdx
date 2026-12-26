@@ -49,16 +49,18 @@ event carries the same fields.
 Within five seconds of opening the socket, announce the versions you support:
 
 ```json
-{"type": "call.hello", "supportedProtocolVersions": [3, 4]}
+{"type": "call.hello", "supportedProtocolVersions": [3, 4, 5]}
 ```
 
-Wait for `hello` and check `protocolVersion`. The daemon speaks versions 3 and 4
-and picks the highest one you both support. Version 4 adds `call.clear_video`
-and the `shared_clock` option on `media.attach`; version 3 clients keep working.
-If you omit the announcement, the daemon treats you as version 1 and rejects you
-with a `protocol.error` before it closes the socket with code 1002. The CLI,
-SDK and OpenClaw plugin announce `[3, 4]` and hold back version 4 commands
-when they talk to a version 3 daemon.
+Wait for `hello` and check `protocolVersion`. The daemon speaks versions 3, 4
+and 5 and picks the highest one you both support. Version 4 adds
+`call.clear_video` and the `shared_clock` option on `media.attach`; version 5
+adds `rotationDegrees` on outgoing video track formats so senders can match the
+wire orientation without extra transcoding; version 3 and 4 clients keep
+working. If you omit the announcement, the daemon treats you as version 1 and
+rejects you with a `protocol.error` before it closes the socket with code 1002.
+The CLI, SDK and OpenClaw plugin announce `[3, 4, 5]` and hold back newer
+commands when they talk to an older daemon.
 
 ## Readiness
 
@@ -151,7 +153,7 @@ event types, and closing the socket on one would drop a live call.
 
 ## Video controls
 
-- **Clear queued video.** On protocol version 4, send `call.clear_video` to drop
+- **Clear queued video.** On protocol version 4 or newer, send `call.clear_video` to drop
   queued outgoing video without turning your camera off, for example to interrupt
   a synthetic video reply. The send track gets a new generation (`track.updated`),
   and the daemon asks your encoder for a fresh keyframe.

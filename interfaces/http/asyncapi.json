@@ -540,7 +540,7 @@
         "description": "Announce the protocol versions this client supports. Send it within five\nseconds of opening the control socket, before any command.",
         "properties": {
           "supportedProtocolVersions": {
-            "description": "One to eight distinct positive version numbers. The daemon picks the\nhighest supported version (currently 3 or 4) and answers\n`protocol.error` when the list does not include one it speaks.",
+            "description": "One to eight distinct positive version numbers. The daemon picks the\nhighest supported version (currently 3, 4 or 5) and answers\n`protocol.error` when the list does not include one it speaks.",
             "items": {
               "format": "uint32",
               "minimum": 0,
@@ -2690,6 +2690,16 @@
           "mode": {
             "$ref": "#/components/schemas/CallVideoMode",
             "description": "Whether this track passes wire frames straight through or transcodes them."
+          },
+          "rotationDegrees": {
+            "description": "Preferred clockwise display rotation in degrees (`0` or `90`) for outgoing frames so\ncompressed streams pass through without daemon re-encoding (call protocol v5+). Omitted on\nreceive tracks and on protocol v3/v4, where outgoing H.265/H.264 defaults to `90` (90° CCW\npixels) and JPEG defaults to `0`.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2805,12 +2815,12 @@
     }
   },
   "info": {
-    "description": "Call commands, events and audio on two WebSockets of the agent-wechat daemon. Both speak call protocol version 4. The daemon's HTTP routes are described in openapi.json.",
+    "description": "Call commands, events and audio on two WebSockets of the agent-wechat daemon. Both speak call protocol version 5. The daemon's HTTP routes are described in openapi.json.",
     "license": {
       "name": "MIT"
     },
     "title": "agent-wechat calls WebSocket API",
-    "version": "4"
+    "version": "5"
   },
   "operations": {
     "controlReceive": {

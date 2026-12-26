@@ -141,6 +141,7 @@ impl CallService {
             let call_id = call.identity.call_id().to_owned();
             let identity = call.identity.clone();
             let lease = call.video_lease.clone();
+            let expected_rot = call.video_tx_orientation.client_rotation_degrees();
             let media = state.media.get_mut(id).expect("current media");
             if media.video_started_generation != Some(generation) {
                 return Err(error(CallErrorCode::Stale));
@@ -159,7 +160,7 @@ impl CallService {
             };
             if let Some(sync) = media.sync.as_mut() {
                 let passthrough = format.mode == CallVideoMode::Passthrough
-                    && video_rotation_degrees(flags) == 90;
+                    && video_rotation_degrees(flags) == expected_rot;
                 let lead = if passthrough {
                     Duration::ZERO
                 } else {
