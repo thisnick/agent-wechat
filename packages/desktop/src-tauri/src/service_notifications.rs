@@ -1,5 +1,6 @@
 //! Structured formatting helpers for incoming reminder and service-notification
 //! cards (`gh_245d55d57927`, `notifymessage`, `notification_messages`).
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Built-in WeChat Reminders service account (standalone native delivery).
@@ -103,6 +104,15 @@ fn template_notification_body(summary: &Value) -> Option<String> {
     {
         parts.push(subtitle);
     }
+    parts.extend(template_fields(summary));
+    (!parts.is_empty())
+        .then(|| clean_notification_text(&parts.join(" · "), 180))
+        .flatten()
+}
+
+/// Each field of a notice as `label: value`.
+fn template_fields(summary: &Value) -> Vec<String> {
+    let mut parts = Vec::new();
     if let Some(fields) = summary["fields"].as_array() {
         for field in fields {
             let label = field["label"]
@@ -119,9 +129,80 @@ fn template_notification_body(summary: &Value) -> Option<String> {
             }
         }
     }
-    (!parts.is_empty())
-        .then(|| clean_notification_text(&parts.join(" · "), 180))
-        .flatten()
+    parts
+}
+
+/// The daemon's summaries of what an Official Account posts.
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum AccountSummary {
+    OfficialAccountArticles {
+        account_id: Option<String>,
+        #[serde(default)]
+        items: Vec<ArticleItem>,
+    },
+    TemplateNotification,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArticleItem {
+    title: Option<String>,
+    #[serde(default)]
+    article_readable: bool,
+}
+
+/// What an Official Account posted, a Service Account included.
+pub(super) enum AccountPost {
+    /// Articles in the account's own chat, which are listed without an alert.
+    Articles,
+    /// A notice, such as a payment receipt, with its title and details if it has any.
+    Notice(Option<String>),
+}
+
+/// Reads an Official Account's post, or `None` for an ordinary shared link.
+///
+/// Some older accounts have an ID without `gh_`, so the publisher named in the
+/// message counts too. A notice can come in the same shape as articles, but has
+/// no article to read.
+pub(super) fn account_post(message: &Value) -> Option<AccountPost> {
+    let summary = &message["summary"];
+    match AccountSummary::deserialize(summary).ok()? {
+        AccountSummary::TemplateNotification => Some(AccountPost::Notice(notice_text(summary))),
+        AccountSummary::OfficialAccountArticles { account_id, items } => {
+            let chat = message["threadId"].as_str()?;
+            if !chat.starts_with("gh_") && account_id.as_deref() != Some(chat) {
+                return None;
+            }
+            if items.iter().any(|item| item.article_readable) {
+                return Some(AccountPost::Articles);
+            }
+            let mut titles = items.into_iter().filter_map(|item| item.title);
+            Some(AccountPost::Notice(
+                titles.find_map(|title| clean_notification_text(&title, 100)),
+            ))
+        }
+    }
+}
+
+/// The title and details of a notice. Its subtitle repeats the fields as one
+/// text, so it is used only without them.
+fn notice_text(summary: &Value) -> Option<String> {
+    let part = |key: &str, limit| {
+        summary[key]
+            .as_str()
+            .and_then(|value| clean_notification_text(value, limit))
+    };
+    let mut details = template_fields(summary);
+    if details.is_empty() {
+        details.extend(part("subtitle", 180));
+    }
+    let parts: Vec<_> = part("title", 100).into_iter().chain(details).collect();
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
 /// Structured fields from a reminder or service-notifications app card.
