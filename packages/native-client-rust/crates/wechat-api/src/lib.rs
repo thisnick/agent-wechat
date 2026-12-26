@@ -28,6 +28,8 @@ mod logout_local_tests;
 mod media;
 mod media_tickets;
 mod message_reminders;
+#[cfg(test)]
+mod message_search_tests;
 mod message_translations;
 mod mini_programs;
 mod moments;
@@ -602,7 +604,7 @@ struct PageQuery {
     /// Text to search for, up to 256 characters. The name `query` is accepted too.
     #[serde(alias = "query")]
     search: Option<String>,
-    /// Only list chats of this kind: `direct`, `group` or `system`.
+    /// Only list chats (or messages from chats) of this kind: `direct`, `group` or `system`.
     kind: Option<String>,
     /// Contact lists only: friend (default), non_contact, unknown, or all cached people.
     relation: Option<String>,

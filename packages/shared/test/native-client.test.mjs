@@ -228,6 +228,7 @@ test("account-wide search preserves cross-thread results, query and cursor with 
       return Response.json({
         items: ["peer", "group@chatroom"].map((threadId, index) => ({ id: `m${index}`, accountId: "a", threadId, serverId: "9007199254740999" })),
         nextCursor: "opaque",
+        scanComplete: false,
       });
     },
   });
@@ -236,6 +237,7 @@ test("account-wide search preserves cross-thread results, query and cursor with 
     page.items.map((item) => item.threadId),
     ["peer", "group@chatroom"],
   );
+  assert.equal(page.scanComplete, false);
   assert.equal(requests[0].pathname, "/v1/accounts/a/messages");
   assert.deepEqual(Object.fromEntries(requests[0].searchParams), { query: "project note", limit: "2", cursor: "earlier" });
   for (const message of [

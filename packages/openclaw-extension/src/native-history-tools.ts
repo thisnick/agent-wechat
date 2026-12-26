@@ -360,7 +360,7 @@ function createLookupTools(context: OpenClawPluginToolContext, dependencies: Dep
           scope: "local_profile",
           searchMode: action === "search" ? "case_insensitive_substring" : undefined,
           note: archive
-            ? "Account-wide local history may be partial. These reads do not mark threads read or download attachments."
+            ? "Account-wide local history may be partial. A filtered page can be empty with a nextCursor. These reads do not mark threads read or download attachments."
             : "Local history may be partial. A filtered page can be empty with a nextCursor. These reads do not mark a conversation read or download attachments.",
         };
       }

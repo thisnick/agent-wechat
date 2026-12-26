@@ -66,27 +66,30 @@ Lists return `{ "items": [...], "nextCursor": "..." }`. Pass `cursor=` with the 
 <Tabs syncKey="client">
 <TabItem label="CLI">
 
-Find a chat by its name or ID:
+Find a chat by its name or ID, or search saved message text across every chat or inside one chat:
 
 ```bash
 wx chats find "Book club"
+wx messages list --search "invoice"
+wx messages list CHAT_ID --search "invoice"
 ```
 
-The CLI has no command for searching message text. Use the HTTP API for that.
+Pass `--cursor CURSOR` with the same `--search` value to keep scanning older messages.
 
 </TabItem>
 <TabItem label="HTTP API">
 
-Search the saved messages of every chat in the account:
+Search the saved messages of every chat in the account, or inside one chat:
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/messages?query=invoice"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads/CHAT_ID/messages?search=invoice"
 ```
 
 </TabItem>
 </Tabs>
 
-Search ignores letter case, and every word must match, so `invoice march` finds messages containing both words.
+Search ignores letter case and full-width ASCII width, and every word must match, so `invoice march` finds messages containing both words. Message search scans newest first in fixed-size windows: when `nextCursor` is returned (`scanComplete: false`), pass it with the same search to continue scanning older history, even if the current window had no matches.
 
 ## Read a shared article
 

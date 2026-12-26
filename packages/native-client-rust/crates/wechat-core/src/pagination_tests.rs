@@ -353,7 +353,6 @@ fn account_message_search_retains_cross_thread_membership_and_peers() {
             None,
             &CatalogQuery {
                 limit: Some(1),
-                search: Some("match".into()),
                 ..Default::default()
             },
         )
@@ -361,7 +360,8 @@ fn account_message_search_retains_cross_thread_membership_and_peers() {
     assert_eq!(first["items"][0]["threadId"], "second@chatroom");
     assert!(first.get("message_threads").is_none());
     let cursor = first["nextCursor"].as_str().unwrap().to_owned();
-    // Retained peers survive name-map removal and a search-matching edit.
+    // Retained peers on unfiltered account history survive name-map removal
+    // and edits, without touching late rows outside the retained view.
     db.execute_batch(&format!("UPDATE {first_table} SET message_content='edited' WHERE local_id=2;DELETE FROM {first_table} WHERE local_id=1;DELETE FROM Name2Id;INSERT INTO {first_table} VALUES(3,99,NULL,99,1,'late malformed row','',0,0);")).unwrap();
     let next = core
         .catalog_page(
@@ -370,7 +370,6 @@ fn account_message_search_retains_cross_thread_membership_and_peers() {
             None,
             &CatalogQuery {
                 limit: Some(2),
-                search: Some("match".into()),
                 cursor: Some(cursor.clone()),
                 ..Default::default()
             },
@@ -381,9 +380,9 @@ fn account_message_search_retains_cross_thread_membership_and_peers() {
     assert_eq!(next["items"][1]["deleted"], true);
     assert!(next["nextCursor"].is_null());
     for (account, subject, search) in [
-        ("a", Some("first-peer"), "match"),
-        ("a", None, "changed"),
-        ("b", None, "match"),
+        ("a", Some("first-peer"), None),
+        ("a", None, Some("changed")),
+        ("b", None, None),
     ] {
         assert!(core
             .catalog_page(
@@ -392,7 +391,7 @@ fn account_message_search_retains_cross_thread_membership_and_peers() {
                 subject,
                 &CatalogQuery {
                     cursor: Some(cursor.clone()),
-                    search: Some(search.into()),
+                    search: search.map(str::to_owned),
                     ..Default::default()
                 }
             )

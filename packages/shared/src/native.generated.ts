@@ -3650,7 +3650,14 @@ sourceGeneration: string,
  * Event cursor that was current when the list was first read. Resume the event stream from it
  * to catch changes made after the read.
  */
-asOfEventCursor?: string, };
+asOfEventCursor?: string,
+/**
+ * For streaming message search, `true` when all older matching history has been scanned and
+ * `false` when older history remains (pass `nextCursor` with the same query to scan older
+ * messages, even if this page returned fewer than `limit` items after reaching the scan
+ * budget). Omitted on non-streaming list routes.
+ */
+scanComplete?: boolean, };
 export type NativeOperation = {
 /**
  * Operation ID.
