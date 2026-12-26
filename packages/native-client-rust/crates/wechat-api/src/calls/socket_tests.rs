@@ -1281,6 +1281,16 @@ async fn call_socket_tickets_are_single_use_scoped_and_revoked_with_bearer() {
     ));
 }
 
+async fn set_upright_h265_wire_profile(f: &Fixture) {
+    let sink = f.backend.sink.lock().unwrap().clone().unwrap();
+    sink.set_video_wire_profile(
+        wechat_core::call_types::CallVideoCodec::H265,
+        wechat_calls::session::DirectVideoTxOrientation::Upright,
+    )
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 #[expect(clippy::too_many_lines)]
 async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyframe_requests() {
@@ -1321,6 +1331,7 @@ async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyfr
         e["type"] == "call.state" && e["call"]["state"] == "connected"
     })
     .await;
+    set_upright_h265_wire_profile(&f).await;
 
     let mut media = f
         .socket(&format!("/v1/accounts/one/calls/{call_id}/media"), OWNER)
@@ -1344,7 +1355,8 @@ async fn video_call_negotiates_passthrough_and_roundtrips_binary_video_and_keyfr
         .any(|t| t["media"] == "video"
             && t["id"] == VIDEO_SEND_TRACK_ID
             && t["format"]["codec"] == "h265"
-            && t["format"]["mode"] == "passthrough"));
+            && t["format"]["mode"] == "passthrough"
+            && t["format"]["rotationDegrees"] == 0));
     assert!(ready_event["receiveTracks"]
         .as_array()
         .unwrap()
@@ -1689,6 +1701,7 @@ async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
         v["type"] == "call.state" && v["call"]["state"] == "connected"
     })
     .await;
+    set_upright_h265_wire_profile(&f).await;
 
     // v3 media.attach rejecting v4-only mediaSync field.
     let mut bad_v3 = f
@@ -1728,7 +1741,9 @@ async fn protocol_v4_clear_video_and_shared_clock_attach_validation() {
         .unwrap()
         .iter()
         .find(|t| t["id"] == VIDEO_SEND_TRACK_ID);
-    assert!(send_video.is_none_or(|t| t["format"].get("rotationDegrees").is_none()));
+    assert!(send_video.unwrap()["format"]
+        .get("rotationDegrees")
+        .is_none());
     // call.clear_video advances video generation without toggling camera off and
     // sends video.keyframe_requested on the media socket.
     command(
