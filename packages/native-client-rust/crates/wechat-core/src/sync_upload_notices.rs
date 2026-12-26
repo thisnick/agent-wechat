@@ -210,6 +210,15 @@ impl Core {
                 // Only the notice's own sender can replace or clear a projected
                 // row at `notice_id`; keep the other sender's projection intact
                 // and let this real uploaded file continue to save normally.
+                // Still remember the handled notice for this sender (when the
+                // file row is not yet saved) so a late real notice from this
+                // sender in a later batch is dropped instead of saved beside
+                // the finished file.
+                let file_row =
+                    wechat_profile::find_projected_message(location, keys, peer, sid, options)?;
+                if file_row.is_none() {
+                    self.remember_handled_notice(step.account, peer, file.notice, sender);
+                }
                 return Ok(UploadStep::Continue);
             }
             if let Some(notice_superseded) = self.prepare_supersede_unsafe_projection(

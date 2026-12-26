@@ -1253,12 +1253,41 @@ async fn uploaded_file_from_other_group_sender_preserves_projected_notice_id() {
     assert_eq!(file_row["type"], 49);
     assert_eq!(file_row["appMessageType"], 6);
 
-    // Member A's projection is still active and undoable.
+    // Member A's projection is still active and undoable while no real message
+    // for serverId 5305 has arrived.
     let undone = core
         .undo_unsafe_projection("one", &p_member_a.projection_id)
         .await
         .unwrap();
     assert!(undone.deleted);
+
+    // If Member B's real upload notice (5305) later arrives in a subsequent
+    // batch, `remember_handled_notice` causes `reconcile_notice` to drop it
+    // instead of saving a stale upload notice beside the finished file 5306.
+    let late_notice_xml = b"member_b:\n<msg><appmsg><title>b-file.pdf</title><type>74</type>\
+                            <appattach><totallen>1024</totallen><fileext>pdf</fileext></appattach>\
+                            </appmsg></msg>";
+    apply_real_commands(
+        &core,
+        "real-group-late-notice-5305",
+        vec![add(
+            49,
+            "room@chatroom",
+            "synthetic_self",
+            late_notice_xml,
+            5305,
+            1_700_000_632,
+        )],
+    );
+    let after_late = core
+        .messages("one", "room@chatroom", Some(20), None)
+        .unwrap();
+    let after_items = after_late["items"].as_array().unwrap();
+    assert!(
+        after_items.iter().all(|m| m["serverId"] != "5305"),
+        "late upload notice 5305 from member B must be dropped as already handled"
+    );
+    assert!(after_items.iter().any(|m| m["serverId"] == "5306"));
 }
 
 #[tokio::test]
