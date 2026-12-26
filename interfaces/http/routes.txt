@@ -62,6 +62,7 @@ request FavoriteNoteInput.text | string, nullable | Plain text for the note. Whe
 request FavoriteQuery | object, rejects unknown fields | Filters and paging for the Favorites list.
 request FavoriteQuery.cursor | string, nullable | `nextCursor` from the previous page of the same filters.
 request FavoriteQuery.limit | integer, nullable, min 0, format uint | Page size, from 1 to 200. The default is 50.
+request FavoriteQuery.starred | boolean, nullable | Only starred favorites (`true`), or only unstarred favorites (`false`). Items whose star status is unknown (`starred: null`) are left out.
 request FavoriteQuery.tag | integer, nullable, min 0, format uint32 | Only favorites with this tag ID, from `GET /favorite-tags`.
 request FavoriteQuery.type | string, nullable, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | Only favorites of this type, such as `link` or `chat_history`. `other` is refused.
 request FavoriteTagUpdate | object, rejects unknown fields | A tag's new name.

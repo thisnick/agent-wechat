@@ -22,6 +22,9 @@ pub enum FavoriteCommand {
         /// Only favorites with this tag, by name or ID.
         #[arg(long)]
         tag: Option<String>,
+        /// Only starred favorites. Items whose star status is unknown are left out.
+        #[arg(long)]
+        starred: bool,
         /// How many favorites to show, from 1 to 200 (default 50).
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=200))]
         limit: Option<u32>,
@@ -121,6 +124,7 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
         FavoriteCommand::List {
             favorite_type,
             tag,
+            starred,
             limit,
             cursor,
         } => {
@@ -134,6 +138,7 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                     &[
                         ("type", favorite_type),
                         ("tag", tag),
+                        ("starred", starred.then(|| "true".to_owned())),
                         ("limit", limit.map(|n| n.to_string())),
                         ("cursor", cursor),
                     ],

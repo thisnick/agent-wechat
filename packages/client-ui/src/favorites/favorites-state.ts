@@ -42,6 +42,7 @@ export async function fetchFavoritePages(
   options: {
     type?: FavoriteType;
     tag?: number;
+    starred?: boolean;
     pages: number;
     limit?: number;
     isStale?: () => boolean;
@@ -60,6 +61,7 @@ export async function fetchFavoritePages(
     const page = await client.favorites(account, {
       type: options.type,
       tag: options.tag,
+      starred: options.starred,
       cursor,
       limit,
     });
