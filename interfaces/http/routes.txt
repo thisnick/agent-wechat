@@ -2033,8 +2033,8 @@ response NativeMessage.reminder.threadName | string, nullable | Display name of 
 response NativeMessage.security | object, nullable | The result of WeChat's safety check of the message, such as a shared link that WeChat wants shown folded. It can arrive after the message. Omitted when WeChat sent none.
 response NativeMessage.security.blockRange | integer, nullable, format int32 | WeChat's `block-range` value. Omitted when WeChat sent none.
 response NativeMessage.security.foldReduce | integer, nullable, format int32 | WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded. Omitted when WeChat sent none.
-response NativeMessage.security.riskFileFlag | integer, nullable, format int32 | WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Omitted when WeChat sent none.
-response NativeMessage.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Omitted when there is none.
+response NativeMessage.security.riskFileFlag | integer, nullable, format int32 | WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen live; omitted when WeChat sent none.
+response NativeMessage.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Only empty values have been seen live; omitted when empty or absent.
 response NativeMessage.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessage.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeMessage.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -2342,8 +2342,8 @@ response NativeMessagePage.items[]<NativeMessage>.reminder.threadName | string, 
 response NativeMessagePage.items[]<NativeMessage>.security | object, nullable | The result of WeChat's safety check of the message, such as a shared link that WeChat wants shown folded. It can arrive after the message. Omitted when WeChat sent none.
 response NativeMessagePage.items[]<NativeMessage>.security.blockRange | integer, nullable, format int32 | WeChat's `block-range` value. Omitted when WeChat sent none.
 response NativeMessagePage.items[]<NativeMessage>.security.foldReduce | integer, nullable, format int32 | WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded. Omitted when WeChat sent none.
-response NativeMessagePage.items[]<NativeMessage>.security.riskFileFlag | integer, nullable, format int32 | WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Omitted when WeChat sent none.
-response NativeMessagePage.items[]<NativeMessage>.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Omitted when there is none.
+response NativeMessagePage.items[]<NativeMessage>.security.riskFileFlag | integer, nullable, format int32 | WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen live; omitted when WeChat sent none.
+response NativeMessagePage.items[]<NativeMessage>.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Only empty values have been seen live; omitted when empty or absent.
 response NativeMessagePage.items[]<NativeMessage>.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessagePage.items[]<NativeMessage>.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeMessagePage.items[]<NativeMessage>.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -2995,8 +2995,8 @@ response NativeTransferPage.items[].message.reminder.threadName | string, nullab
 response NativeTransferPage.items[].message.security | object, nullable | The result of WeChat's safety check of the message, such as a shared link that WeChat wants shown folded. It can arrive after the message. Omitted when WeChat sent none.
 response NativeTransferPage.items[].message.security.blockRange | integer, nullable, format int32 | WeChat's `block-range` value. Omitted when WeChat sent none.
 response NativeTransferPage.items[].message.security.foldReduce | integer, nullable, format int32 | WeChat's `fold-reduce` value. It is 1 for a shared link that WeChat wants shown folded. Omitted when WeChat sent none.
-response NativeTransferPage.items[].message.security.riskFileFlag | integer, nullable, format int32 | WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Omitted when WeChat sent none.
-response NativeTransferPage.items[].message.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Omitted when there is none.
+response NativeTransferPage.items[].message.security.riskFileFlag | integer, nullable, format int32 | WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen live; omitted when WeChat sent none.
+response NativeTransferPage.items[].message.security.riskWarningUrl | string, nullable | Page with WeChat's warning about the message. Only empty values have been seen live; omitted when empty or absent.
 response NativeTransferPage.items[].message.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeTransferPage.items[].message.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeTransferPage.items[].message.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.

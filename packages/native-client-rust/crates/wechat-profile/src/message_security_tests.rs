@@ -162,13 +162,19 @@ fn resource_packed_info_writes_field_1_and_preserves_field_2_basename() {
 
     // File resource packed_info allows empty or field-1-only MessageSecInfo.
     let file_packed = with_resource_security(b"", FOLDED).unwrap();
-    assert_eq!(file_packed, [&[0x0a, FOLDED_INNER.len() as u8][..], FOLDED_INNER].concat());
+    assert_eq!(
+        file_packed,
+        [&[0x0a, FOLDED_INNER.len() as u8][..], FOLDED_INNER].concat()
+    );
     validate_file_resource_packed(b"").unwrap();
     validate_file_resource_packed(&file_packed).unwrap();
     assert!(validate_file_resource_packed(&combined).is_err());
 
     // Damaged field 1 on resource packed_info is rejected.
-    assert!(extract_resource_basename(b"\x0a\x02\x3a\x00\x12\x22\x0a\x200123456789abcdef0123456789abcdef").is_err());
+    assert!(extract_resource_basename(
+        b"\x0a\x02\x3a\x00\x12\x22\x0a\x200123456789abcdef0123456789abcdef"
+    )
+    .is_err());
     assert!(updated_resource_packed(b"\x0a\x02\x3a\x00", FOLDED_INNER).is_err());
 }
 
@@ -217,21 +223,39 @@ fn message_saved_security_reads_valid_column_and_ignores_missing_or_damaged() {
     assert_eq!(make(Some(b"\x42\x02\x3a\x00")).saved_security(), None);
 }
 
-#[test]
-fn apply_updates_link_rows_mirrors_message_resource_db_and_skips_system_rows() {
-    let peer = "peer_chat";
+fn open_message_fixture(
+    peer: &str,
+) -> (
+    tempfile::TempDir,
+    rusqlite::Connection,
+    String,
+    ProfileLocation,
+    KeyFile,
+    WriteOptions,
+) {
     let table = format!("Msg_{:x}", Md5::digest(peer.as_bytes()));
     let directory = tempfile::tempdir().unwrap();
     let msg_dir = directory.path().join("account/db_storage/message");
-    let res_dir = directory.path().join("account/db_storage/message_resource");
     std::fs::create_dir_all(&msg_dir).unwrap();
-    std::fs::create_dir_all(&res_dir).unwrap();
-
     let db = rusqlite::Connection::open(msg_dir.join("message_0.db")).unwrap();
     db.execute_batch(include_str!("layout/message_0.db.sql"))
         .unwrap();
     db.execute_batch(&include_str!("layout/conversation.sql").replace("__MESSAGE_TABLE__", &table))
         .unwrap();
+    let location = ProfileLocation::new(directory.path().join("account")).unwrap();
+    let keys = KeyFile::empty("account");
+    let options = WriteOptions {
+        exclusive_ownership_confirmed: true,
+        allow_plaintext: true,
+        durable_intent_id: "synthetic".into(),
+    };
+    (directory, db, table, location, keys, options)
+}
+
+#[test]
+fn apply_updates_link_rows_mirrors_message_resource_db_and_skips_system_rows() {
+    let peer = "peer_chat";
+    let (directory, db, table, location, keys, options) = open_message_fixture(peer);
     let link_local_type: i64 = (5_i64 << 32) | 49;
     let file_local_type: i64 = (6_i64 << 32) | 49;
     for (server_id, kind, time, packed) in [
@@ -250,34 +274,29 @@ fn apply_updates_link_rows_mirrors_message_resource_db_and_skips_system_rows() {
         .unwrap();
     }
 
+    let res_dir = directory.path().join("account/db_storage/message_resource");
+    std::fs::create_dir_all(&res_dir).unwrap();
     let res = rusqlite::Connection::open(res_dir.join("message_resource.db")).unwrap();
     res.execute_batch(include_str!("layout/message_resource.db.sql"))
         .unwrap();
-    res.execute(
-        "INSERT INTO ChatName2Id(user_name) VALUES(?1)",
-        rusqlite::params![peer],
-    )
-    .unwrap();
+    res.execute("INSERT INTO ChatName2Id(user_name) VALUES(?1)", [peer])
+        .unwrap();
     let chat_id = res.last_insert_rowid();
     // Row 2 has an existing MessageResourceInfo entry with a field-2 basename; row 1 has none.
     let base = "abcdef0123456789abcdef0123456789";
     let mut existing_res_packed = vec![0x12, 0x22, 0x0a, 0x20];
     existing_res_packed.extend_from_slice(base.as_bytes());
-    res.execute(
-        "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
-         message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
-         VALUES(?1,1,?2,200,2,8,0,?3)",
-        rusqlite::params![chat_id, file_local_type, existing_res_packed],
-    )
-    .unwrap();
-
-    let location = ProfileLocation::new(directory.path().join("account")).unwrap();
-    let keys = KeyFile::empty("account");
-    let options = WriteOptions {
-        exclusive_ownership_confirmed: true,
-        allow_plaintext: true,
-        durable_intent_id: "synthetic".into(),
+    let insert_resource = || {
+        res.execute(
+            "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
+             message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
+             VALUES(?1,1,?2,200,2,8,0,?3)",
+            rusqlite::params![chat_id, file_local_type, existing_res_packed],
+        )
+        .unwrap();
     };
+    insert_resource();
+
     let source = |local_id: &str| SourceMessageId {
         database: "message/message_0.db".into(),
         table: table.clone(),
@@ -311,28 +330,37 @@ fn apply_updates_link_rows_mirrors_message_resource_db_and_skips_system_rows() {
     expected_res_packed.extend_from_slice(FOLDED_INNER);
     expected_res_packed.extend_from_slice(&existing_res_packed);
     assert_eq!(updated_res_packed, expected_res_packed);
-    assert_eq!(extract_resource_basename(&updated_res_packed).unwrap(), base);
+    assert_eq!(
+        extract_resource_basename(&updated_res_packed).unwrap(),
+        base
+    );
 
     // Mismatched peer/table is rejected; system/recalled/missing rows are untouched.
     assert!(matches!(
-        apply_message_security(&location, &keys, "other_peer", &source("1"), &folded(), &options),
+        apply_message_security(
+            &location,
+            &keys,
+            "other_peer",
+            &source("1"),
+            &folded(),
+            &options
+        ),
         Err(ProfileError::InvalidQuery)
     ));
     for local_id in ["3", "4", "5"] {
-        assert!(
-            !apply_message_security(&location, &keys, peer, &source(local_id), &folded(), &options)
-                .unwrap()
-        );
+        assert!(!apply_message_security(
+            &location,
+            &keys,
+            peer,
+            &source(local_id),
+            &folded(),
+            &options
+        )
+        .unwrap());
     }
 
-    // Two stock-alias MessageResourceInfo rows are both updated; three rows are rejected.
-    res.execute(
-        "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
-         message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
-         VALUES(?1,1,?2,200,2,8,0,?3)",
-        rusqlite::params![chat_id, file_local_type, existing_res_packed],
-    )
-    .unwrap();
+    // Two stock-alias MessageResourceInfo rows are both updated; three rows abort both DBs.
+    insert_resource();
     let unfolded = MessageSecurity {
         fold_reduce: Some(0),
         ..Default::default()
@@ -353,15 +381,61 @@ fn apply_updates_link_rows_mirrors_message_resource_db_and_skips_system_rows() {
     assert_eq!(alias_blobs[0], alias_blobs[1]);
     assert_eq!(extract_resource_basename(&alias_blobs[0]).unwrap(), base);
 
-    res.execute(
-        "INSERT INTO MessageResourceInfo(chat_id,sender_id,message_local_type,\
-         message_create_time,message_local_id,message_svr_id,message_origin_source,packed_info) \
-         VALUES(?1,1,?2,200,2,8,0,?3)",
-        rusqlite::params![chat_id, file_local_type, existing_res_packed],
-    )
-    .unwrap();
+    insert_resource();
     assert!(matches!(
         apply_message_security(&location, &keys, peer, &source("2"), &folded(), &options),
         Err(ProfileError::InvalidMetadata)
     ));
+    let msg2_packed: Vec<u8> = db
+        .query_row(
+            &format!("SELECT packed_info_data FROM {table} WHERE local_id=2"),
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let mut expected_unfolded = folded();
+    expected_unfolded.fold_reduce = Some(0);
+    assert_eq!(security(&msg2_packed).unwrap(), Some(expected_unfolded));
+}
+
+#[test]
+fn apply_message_security_handles_missing_resource_db_and_missing_chat_entry() {
+    let peer = "peer_without_resource";
+    let (directory, db, table, location, keys, options) = open_message_fixture(peer);
+    db.execute(
+        &format!(
+            "INSERT INTO {table}(server_id,local_type,create_time,packed_info_data) \
+             VALUES(77,1,100,X'')"
+        ),
+        [],
+    )
+    .unwrap();
+    let source = SourceMessageId {
+        database: "message/message_0.db".into(),
+        table: table.clone(),
+        local_id: "1".into(),
+    };
+
+    // Absent message_resource.db still updates message_0.db.
+    assert!(apply_message_security(&location, &keys, peer, &source, &folded(), &options).unwrap());
+
+    // Present message_resource.db without a ChatName2Id entry for `peer` updates message_0.db
+    // without inserting into ChatName2Id or MessageResourceInfo.
+    let res = rusqlite::Connection::open(
+        directory
+            .path()
+            .join("account/db_storage/message/message_resource.db"),
+    )
+    .unwrap();
+    res.execute_batch(include_str!("layout/message_resource.db.sql"))
+        .unwrap();
+    let cleared = MessageSecurity {
+        fold_reduce: Some(0),
+        ..Default::default()
+    };
+    assert!(apply_message_security(&location, &keys, peer, &source, &cleared, &options).unwrap());
+    let chats: i64 = res
+        .query_row("SELECT COUNT(*) FROM ChatName2Id", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(chats, 0);
 }

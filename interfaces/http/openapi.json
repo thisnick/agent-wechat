@@ -5714,7 +5714,7 @@
             ]
           },
           "riskFileFlag": {
-            "description": "WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Omitted when WeChat\nsent none.",
+            "description": "WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen\nlive; omitted when WeChat sent none.",
             "format": "int32",
             "type": [
               "integer",
@@ -5722,7 +5722,7 @@
             ]
           },
           "riskWarningUrl": {
-            "description": "Page with WeChat's warning about the message. Omitted when there is none.",
+            "description": "Page with WeChat's warning about the message. Only empty values have been seen live;\nomitted when empty or absent.",
             "type": [
               "string",
               "null"

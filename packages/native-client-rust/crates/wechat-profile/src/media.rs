@@ -2,6 +2,9 @@
 //! resource tables have independent transactions; callers retain a durable intent
 //! and retry the same payload rather than treating them as one atomic commit.
 use crate::{
+    message_security::{
+        extract_resource_basename, validate_file_resource_packed, with_resource_security,
+    },
     projection::{check_known_table, identity, map_id, ownership},
     writer::{find_database, open_write},
     *,
@@ -1048,10 +1051,7 @@ pub fn cache_image_projection(
         return Err(ProfileError::InvalidMetadata);
     }
     let (base, packed) = if let Some(packed) = rows.pop() {
-        (
-            crate::message_security::extract_resource_basename(&packed)?,
-            packed,
-        )
+        (extract_resource_basename(&packed)?, packed)
     } else {
         let base = format!(
             "{:x}",
@@ -1065,7 +1065,7 @@ pub fn cache_image_projection(
         );
         let mut packed = vec![18, 34, 10, 32];
         packed.extend(base.as_bytes());
-        let packed = crate::message_security::with_resource_security(&packed, &binding.packed_info)?;
+        let packed = with_resource_security(&packed, &binding.packed_info)?;
         (base, packed)
     };
     drop(c);
@@ -1700,7 +1700,7 @@ pub fn cache_file_projection_payload(
     }
     let existing = resource_snapshot(location, keys, &binding, chat, options)?;
     if let Some((packed, details)) = &existing {
-        crate::message_security::validate_file_resource_packed(packed)?;
+        validate_file_resource_packed(packed)?;
         if details.len() > 1 {
             return Err(ProfileError::InvalidMetadata);
         }
@@ -1743,7 +1743,7 @@ pub fn cache_file_projection_payload(
     )?;
     let resource_packed = match &existing {
         Some((packed, _)) => packed.clone(),
-        None => crate::message_security::with_resource_security(&[], &binding.packed_info)?,
+        None => with_resource_security(&[], &binding.packed_info)?,
     };
     result.changed |= apply_media_resource_variants(
         location,
@@ -1831,10 +1831,7 @@ pub fn cache_video_projection_payload(
     }
     let existing = resource_snapshot(location, keys, &binding, chat, options)?;
     let (base, packed) = if let Some((packed, _)) = existing.as_ref() {
-        (
-            crate::message_security::extract_resource_basename(packed)?,
-            packed.clone(),
-        )
+        (extract_resource_basename(packed)?, packed.clone())
     } else {
         // Basename generation is our allocation policy; its representation and
         // joins are the native format, independently checked against stock rows.
@@ -1849,7 +1846,7 @@ pub fn cache_video_projection_payload(
             )
         );
         let packed = protobuf_bytes(2, &protobuf_bytes(1, base.as_bytes()));
-        let packed = crate::message_security::with_resource_security(&packed, &binding.packed_info)?;
+        let packed = with_resource_security(&packed, &binding.packed_info)?;
         (base, packed)
     };
     let filename = format!("{base}{}", quality.suffix());

@@ -294,13 +294,18 @@ pub fn apply_message_result(
     result: MessageResult<'_>,
     options: &WriteOptions,
 ) -> Result<bool> {
-    let outcome = change_packed_info(location, keys, source, options, |packed| {
-        updated(packed, result)
-    })?;
+    let outcome = change_packed_info_with(
+        location,
+        keys,
+        source,
+        options,
+        |packed| updated(packed, result),
+        |_| Ok(()),
+    )?;
     Ok(outcome.is_some())
 }
 
-/// What [`change_packed_info`] observed and wrote for an eligible message row.
+/// What [`change_packed_info_with`] observed and wrote for an eligible message row.
 pub(crate) struct PackedInfoUpdate {
     pub(crate) local_id: i64,
     pub(crate) create_time: Option<i64>,
@@ -310,15 +315,18 @@ pub(crate) struct PackedInfoUpdate {
 }
 
 /// Replace `packed_info_data` of the message `source` with what `change` makes
-/// of it, in one transaction that reads the column first. Returns `None`, and
-/// writes nothing, when the row is gone or holds a system or recall notice.
-pub(crate) fn change_packed_info(
+/// of it, running `before_commit` while the message transaction is still open
+/// so secondary-database validation can abort before anything commits. Returns
+/// `None`, and writes nothing, when the row is gone or holds a system or recall
+/// notice.
+pub(crate) fn change_packed_info_with<T>(
     location: &ProfileLocation,
     keys: &KeyFile,
     source: &SourceMessageId,
     options: &WriteOptions,
     change: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-) -> Result<Option<PackedInfoUpdate>> {
+    before_commit: impl FnOnce(&PackedInfoUpdate) -> Result<T>,
+) -> Result<Option<(PackedInfoUpdate, T)>> {
     ownership(location, keys, options)?;
     let local = source.local_id.parse::<i64>().ok();
     let Some(local) = local.filter(|id| *id > 0 && id.to_string() == source.local_id) else {
@@ -374,20 +382,22 @@ pub(crate) fn change_packed_info(
     let packed = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
     let changed = change(&packed)?;
     let wrote = changed != packed;
-    if wrote {
-        tx.execute(
-            &format!("UPDATE {table} SET packed_info_data=?2 WHERE local_id=?1"),
-            rusqlite::params![local, changed],
-        )?;
-        tx.commit()?;
-    }
-    Ok(Some(PackedInfoUpdate {
+    let outcome = PackedInfoUpdate {
         local_id: local,
         create_time,
         server_id,
         wrote,
         packed: changed,
-    }))
+    };
+    let prepared = before_commit(&outcome)?;
+    if outcome.wrote {
+        tx.execute(
+            &format!("UPDATE {table} SET packed_info_data=?2 WHERE local_id=?1"),
+            rusqlite::params![local, outcome.packed],
+        )?;
+        tx.commit()?;
+    }
+    Ok(Some((outcome, prepared)))
 }
 
 #[cfg(test)]

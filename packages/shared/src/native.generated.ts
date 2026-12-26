@@ -5097,12 +5097,13 @@ foldReduce?: number,
  */
 blockRange?: number,
 /**
- * WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Omitted when WeChat
- * sent none.
+ * WeChat's `risk-file-flag` value, set for a file WeChat flags as risky. Only 0 has been seen
+ * live; omitted when WeChat sent none.
  */
 riskFileFlag?: number,
 /**
- * Page with WeChat's warning about the message. Omitted when there is none.
+ * Page with WeChat's warning about the message. Only empty values have been seen live;
+ * omitted when empty or absent.
  */
 riskWarningUrl?: string, };
 export type TranscriptStatus = "done" | "failed";

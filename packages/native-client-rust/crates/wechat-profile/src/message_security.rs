@@ -5,7 +5,7 @@
 //! reads risk flags and warning URLs.
 use crate::{
     message_results::{
-        bytes_field, change_packed_info, embedded, number_field, packed_bytes, replace,
+        bytes_field, change_packed_info_with, embedded, number_field, packed_bytes, replace,
         PackedInfoUpdate,
     },
     projection::{check_known_table, identity, proto_chunks, proto_var, MAX_PROTO_BYTES},
@@ -219,28 +219,55 @@ pub(crate) fn extract_resource_basename(packed: &[u8]) -> Result<String> {
     Ok(bases.remove(0))
 }
 
-/// Mirror merged `MessageSecInfo` bytes into any existing `MessageResourceInfo`
-/// row(s) in `message_resource.db` (field 1 of `packed_info`), matching the
-/// official Linux client. Never inserts a row when none exists.
-fn sync_resource_security(
+struct PreparedResourceSync {
+    connection: rusqlite::Connection,
+    updates: Vec<(i64, Vec<u8>)>,
+}
+
+impl PreparedResourceSync {
+    fn commit(mut self) -> Result<()> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for (message_id, changed) in self.updates {
+            tx.execute(
+                "UPDATE MessageResourceInfo SET packed_info=?2 WHERE message_id=?1",
+                params![message_id, changed],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+/// Validate `message_resource.db` and compute field-1 `MessageResourceInfo`
+/// updates before the message shard commits. Avoids taking a write lock on
+/// `message_resource.db` when no matching row exists or needs updating, and
+/// never inserts a row when absent.
+fn prepare_resource_security(
     location: &ProfileLocation,
     keys: &KeyFile,
     peer: &str,
     update: &PackedInfoUpdate,
-    sec_bytes: &[u8],
     options: &WriteOptions,
-) -> Result<()> {
+) -> Result<Option<PreparedResourceSync>> {
     let (Some(create_time), Some(server_id)) = (update.create_time, update.server_id) else {
-        return Ok(());
+        return Ok(None);
     };
+    if !proto_chunks(&update.packed)?
+        .iter()
+        .any(|chunk| chunk.field == SECURITY)
+    {
+        return Ok(None);
+    }
+    let sec_bytes = embedded(&update.packed, SECURITY)?;
     let Some(db) = find_database_if_present(location, "message_resource.db")? else {
-        return Ok(());
+        return Ok(None);
     };
-    let mut resources = open_write(location, &db, keys, options.allow_plaintext)?;
+    let resources = open_write(location, &db, keys, options.allow_plaintext)?;
     check_known_table(&resources, "MessageResourceInfo")?;
     check_known_table(&resources, "ChatName2Id")?;
-    let tx = resources.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let chat_id: Option<i64> = tx
+    let chat_id: Option<i64> = resources
         .query_row(
             "SELECT rowid FROM ChatName2Id WHERE user_name=?1",
             [peer],
@@ -248,9 +275,9 @@ fn sync_resource_security(
         )
         .optional()?;
     let Some(chat_id) = chat_id else {
-        return Ok(());
+        return Ok(None);
     };
-    let rows: Vec<(i64, Value)> = tx
+    let rows: Vec<(i64, Value)> = resources
         .prepare(
             "SELECT message_id,packed_info FROM MessageResourceInfo \
              WHERE chat_id=?1 AND message_create_time=?2 \
@@ -262,27 +289,26 @@ fn sync_resource_security(
         )?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     if rows.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     if rows.len() > 2 {
         return Err(ProfileError::InvalidMetadata);
     }
-    let mut wrote = false;
+    let mut updates = Vec::new();
     for (message_id, packed) in rows {
         let existing = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
-        let changed = updated_resource_packed(&existing, sec_bytes)?;
+        let changed = updated_resource_packed(&existing, &sec_bytes)?;
         if changed != existing {
-            tx.execute(
-                "UPDATE MessageResourceInfo SET packed_info=?2 WHERE message_id=?1",
-                params![message_id, changed],
-            )?;
-            wrote = true;
+            updates.push((message_id, changed));
         }
     }
-    if wrote {
-        tx.commit()?;
+    if updates.is_empty() {
+        return Ok(None);
     }
-    Ok(())
+    Ok(Some(PreparedResourceSync {
+        connection: resources,
+        updates,
+    }))
 }
 
 impl Message {
@@ -301,10 +327,19 @@ impl Message {
 /// `change` doesn't have stay as they are.
 ///
 /// Changes only `packed_info_data` on the message row (and `packed_info` field
-/// 1 on matching `MessageResourceInfo` rows when present). Returns `true` when
-/// the message row's `packed_info_data` changed, and `false` (writing nothing
-/// to the message row) when the row is gone, holds a system or recall notice,
-/// or already carries the same values.
+/// 1 on matching `MessageResourceInfo` rows when present). Both databases are
+/// validated before either commits, so a schema, row-count, or metadata error
+/// leaves both untouched. `source.database` and `message_resource.db` commit
+/// in separate transactions: if a crash interrupts between the two commits,
+/// replaying the same call sees the message row already updated (returning
+/// `Ok(false)`) while still mirroring any remaining `MessageResourceInfo` rows.
+///
+/// Returns `true` when the message row's `packed_info_data` changed, and
+/// `false` (writing nothing to the message row) when the row is gone, holds a
+/// system or recall notice, or already carries the same values.
+///
+/// Caller obligations: hold exclusive profile ownership (checked via
+/// `options`) and keep a durable operational receipt for crash replay.
 pub fn apply_message_security(
     location: &ProfileLocation,
     keys: &KeyFile,
@@ -317,18 +352,19 @@ pub fn apply_message_security(
     if source.table != format!("Msg_{:x}", Md5::digest(peer.as_bytes())) {
         return Err(ProfileError::InvalidQuery);
     }
-    let Some(outcome) = change_packed_info(location, keys, source, options, |packed| {
-        updated(packed, change)
-    })?
+    let Some((outcome, prepared)) = change_packed_info_with(
+        location,
+        keys,
+        source,
+        options,
+        |packed| updated(packed, change),
+        |update| prepare_resource_security(location, keys, peer, update, options),
+    )?
     else {
         return Ok(false);
     };
-    if proto_chunks(&outcome.packed)?
-        .iter()
-        .any(|chunk| chunk.field == SECURITY)
-    {
-        let sec_bytes = embedded(&outcome.packed, SECURITY)?;
-        sync_resource_security(location, keys, peer, &outcome, &sec_bytes, options)?;
+    if let Some(pending) = prepared {
+        pending.commit()?;
     }
     Ok(outcome.wrote)
 }
