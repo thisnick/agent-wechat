@@ -624,6 +624,72 @@ impl Core {
         Ok(())
     }
 
+    /// Prepare unsafe-projection replacement before an incoming message writes or checks
+    /// existing profile rows.
+    fn prepare_message_unsafe_supersede(
+        &self,
+        step: SyncStep<'_>,
+        target: ProfileTarget<'_>,
+        message: &AddMessage,
+        sid: &str,
+        has_recall: bool,
+        own_username: &str,
+    ) -> Result<Option<crate::runtime::unsafe_projections::UnsafeProjectionRecord>> {
+        if message.content.len() <= 4 * 1024 * 1024
+            && (has_recall || message.server_sequence.is_some())
+        {
+            self.prepare_supersede_unsafe_projection(
+                step.account,
+                step.receipt,
+                (target.location, target.keys, target.options),
+                &message.peer,
+                sid,
+                Some(own_username),
+            )
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Apply a recall marker directly when the message is already stored in the profile.
+    fn finish_recalled_existing_message(
+        &self,
+        step: SyncStep<'_>,
+        target: ProfileTarget<'_>,
+        message: &AddMessage,
+        sid: &str,
+        recall: Option<&RecallMarker>,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
+    ) -> Result<bool> {
+        let Some(marker) = recall.filter(|marker| !marker.awaits_sync_command()) else {
+            return Ok(false);
+        };
+        let Some(existing_id) = wechat_profile::find_projected_message(
+            target.location,
+            target.keys,
+            &message.peer,
+            sid,
+            target.options,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.project_recall_marker(step.account, marker, step.receipt)?;
+        if let Some(record) = superseded {
+            let id = crate::message_id(&existing_id)?;
+            self.finish_supersede_unsafe_projection(
+                step.account,
+                step.receipt,
+                step.origin,
+                record,
+                Some(&id),
+                message.outgoing,
+            )?;
+        }
+        self.store.put_runtime(step.account, step.receipt, b"1")?;
+        Ok(true)
+    }
+
     /// Command 5: save a message row and everything that follows from it.
     pub(super) fn apply_message_command(
         &self,
@@ -633,9 +699,7 @@ impl Core {
         mut message: AddMessage,
         download_media: bool,
     ) -> Result<()> {
-        let SyncStep {
-            account, receipt, ..
-        } = step;
+        let SyncStep { account, .. } = step;
         let ProfileTarget {
             location,
             keys,
@@ -653,42 +717,23 @@ impl Core {
             .as_deref()
             .context(codes::MISSING_MESSAGE_SERVER_IDENTITY)?;
         let recall = self.store.recall_marker(account, &message.peer, sid)?;
-        let superseded = if message.content.len() <= 4 * 1024 * 1024
-            && (recall.is_some() || message.server_sequence.is_some())
-        {
-            self.prepare_supersede_unsafe_projection(
-                account,
-                receipt,
-                (location, keys, options),
-                &message.peer,
-                sid,
-                Some(&state.own_username),
-            )?
-        } else {
-            None
-        };
-        if let Some(marker) = recall
-            .as_ref()
-            .filter(|marker| !marker.awaits_sync_command())
-        {
-            if let Some(existing_id) =
-                wechat_profile::find_projected_message(location, keys, &message.peer, sid, options)?
-            {
-                self.project_recall_marker(account, marker, receipt)?;
-                if let Some(record) = superseded.as_ref() {
-                    let id = crate::message_id(&existing_id)?;
-                    self.finish_supersede_unsafe_projection(
-                        account,
-                        receipt,
-                        step.origin,
-                        record,
-                        Some(&id),
-                        message.outgoing,
-                    )?;
-                }
-                self.store.put_runtime(account, receipt, b"1")?;
-                return Ok(());
-            }
+        let superseded = self.prepare_message_unsafe_supersede(
+            step,
+            target,
+            &message,
+            sid,
+            recall.is_some(),
+            &state.own_username,
+        )?;
+        if self.finish_recalled_existing_message(
+            step,
+            target,
+            &message,
+            sid,
+            recall.as_ref(),
+            superseded.as_ref(),
+        )? {
+            return Ok(());
         }
         let incoming_voice = if message.message_type == 34 {
             std::str::from_utf8(&message.content)
