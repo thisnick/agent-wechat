@@ -6,6 +6,7 @@ use crate::{
     contract::Control,
     test_hub::{TestHub, HUB_TOKEN, SETTLE_TIMEOUT},
 };
+use serde_json::Value;
 use std::time::{Duration, Instant};
 use wechat_core::{FavoriteList, FavoriteStatus, MomentPage};
 
@@ -15,12 +16,65 @@ fn rpc_count(hub: &TestHub, op: &str) -> u64 {
         .unwrap_or(0)
 }
 
-async fn wait_for_seeded_favorites(hub: &TestHub, expected: usize) -> FavoriteList {
+async fn favorites_sync_event_count(hub: &TestHub) -> usize {
+    let events: Value = hub
+        .client
+        .get(format!("{}/events", hub.base))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    events["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "favorites.sync")
+        .count()
+}
+
+async fn wait_for_favorites_sync_events(hub: &TestHub, target: usize) {
+    let deadline = Instant::now() + SETTLE_TIMEOUT;
+    loop {
+        if favorites_sync_event_count(hub).await >= target {
+            return;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "favorites.sync event count did not reach {target}"
+        );
+        tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
+    }
+}
+
+async fn wait_for_seeded_favorites(hub: &TestHub, previous_sync_events: usize) -> FavoriteList {
+    // Trigger ONE background favorites sync via an unfiltered list call, then
+    // wait for its `favorites.sync` completion event and confirm via a strictly
+    // local search so polling never queues another background sync.
+    let _: FavoriteList = hub
+        .client
+        .get(format!("{}/favorites?limit=50", hub.base))
+        .bearer_auth(HUB_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    wait_for_favorites_sync_events(hub, previous_sync_events + 1).await;
+
     let deadline = Instant::now() + SETTLE_TIMEOUT;
     loop {
         let list: FavoriteList = hub
             .client
-            .get(format!("{}/favorites?limit=50", hub.base))
+            .get(format!("{}/favorites?search=Weekend&limit=50", hub.base))
             .bearer_auth(HUB_TOKEN)
             .send()
             .await
@@ -30,7 +84,9 @@ async fn wait_for_seeded_favorites(hub: &TestHub, expected: usize) -> FavoriteLi
             .json()
             .await
             .unwrap();
-        if list.items.len() >= expected
+        if list.synced == Some(true)
+            && list.pending_details_count == Some(0)
+            && !list.items.is_empty()
             && list
                 .items
                 .iter()
@@ -41,38 +97,12 @@ async fn wait_for_seeded_favorites(hub: &TestHub, expected: usize) -> FavoriteLi
         let remaining = deadline.saturating_duration_since(Instant::now());
         assert!(
             !remaining.is_zero(),
-            "seeded favorites did not finish syncing (have {})",
+            "seeded favorites did not finish syncing (synced={:?}, pending={:?}, hits={})",
+            list.synced,
+            list.pending_details_count,
             list.items.len()
         );
         tokio::time::sleep(remaining.min(Duration::from_millis(50))).await;
-    }
-}
-
-async fn wait_for_favorites_sync_idle(hub: &TestHub) {
-    let deadline = Instant::now() + SETTLE_TIMEOUT;
-    let mut stable = 0usize;
-    let mut last = (
-        rpc_count(hub, "favorites_info"),
-        rpc_count(hub, "favorites_sync"),
-        rpc_count(hub, "favorites_batch_get"),
-    );
-    loop {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let current = (
-            rpc_count(hub, "favorites_info"),
-            rpc_count(hub, "favorites_sync"),
-            rpc_count(hub, "favorites_batch_get"),
-        );
-        if current == last {
-            stable += 1;
-            if stable >= 6 {
-                return;
-            }
-        } else {
-            stable = 0;
-            last = current;
-        }
-        assert!(Instant::now() < deadline, "favorites sync did not go idle");
     }
 }
 
@@ -80,17 +110,22 @@ async fn wait_for_favorites_sync_idle(hub: &TestHub) {
 async fn favorites_and_moments_search_read_local_dbs_with_zero_upstream_rpcs() {
     let hub = TestHub::start("simulator-local-search-", "personal").await;
 
-    // 1. Seed Favorites and wait for the initial sync to populate favorite.db.
+    // Wait for the initial post-connect Favorites sync to finish completely
+    // before seeding so slow runners never overlap the login sync with ours.
+    wait_for_favorites_sync_events(&hub, 1).await;
+    let sync_events_before_seed = favorites_sync_event_count(&hub).await;
+
+    // 1. Seed Favorites (`notify: false` so push notifications do not race with
+    //    our post-setup zero-RPC assertion) and wait for the single sync run.
     hub.engine
         .control(Control::SeedFavorites {
             account: "personal".into(),
-            notify: true,
+            notify: false,
             include_media: false,
         })
         .unwrap();
-    let seeded_favs = wait_for_seeded_favorites(&hub, 6).await;
-    assert!(seeded_favs.items.len() >= 6);
-    wait_for_favorites_sync_idle(&hub).await;
+    let seeded_favs = wait_for_seeded_favorites(&hub, sync_events_before_seed).await;
+    assert!(!seeded_favs.items.is_empty());
 
     // 2. Seed synthetic Moments posts and fetch page 1 once so sns.db holds them.
     let moment_a = hub

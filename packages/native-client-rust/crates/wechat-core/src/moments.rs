@@ -665,6 +665,9 @@ impl Core {
         if let Some(below) = extra {
             wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
         }
+        if let Err(error) = self.prune_cleared_deleted_listed(account) {
+            eprintln!("[wechat-moments] stale-list deletion cleanup skipped: {error:#}");
+        }
         // Only a page whose every post, pinned ones included, was stored may be answered with
         // "unchanged" later: a post kept instead (one that failed to store or
         // could not be decoded) may be the newest, and no "unchanged" reply

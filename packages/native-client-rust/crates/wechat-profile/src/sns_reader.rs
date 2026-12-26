@@ -463,11 +463,15 @@ impl ProfileReader {
         Ok(out)
     }
 
-    /// Read up to `limit` (1 to [`MAX_STORED_MOMENT_BATCH`]) stored rows
-    /// directly from `SnsTimeLine`, newest first by unsigned 64-bit post ID
-    /// (`ORDER BY (tid < 0) DESC, tid DESC`). Optionally scopes to `author`
-    /// (`user_name = ?`) and continues strictly below `before` in unsigned
-    /// 64-bit order. Returns an empty list when `sns/sns.db` is absent.
+    /// Read up to `limit` (1 to [`MAX_STORED_MOMENT_BATCH`]) stored listed rows
+    /// from `SnsTimeLine`, newest first by unsigned 64-bit post ID
+    /// (`ORDER BY (tid < 0) DESC, tid DESC`). Only rows currently listed in the
+    /// feed (`SnsMainTimeLineBreakFlag`) or an album
+    /// (`SnsUserTimeLineBreakFlagV2`) are returned, so posts removed from lists
+    /// by deletion or window replacement (as well as posts fetched only
+    /// individually by ID via CGI 210) are excluded. Optionally scopes to
+    /// `author` (`user_name = ?`) and continues strictly below `before` in
+    /// unsigned 64-bit order. Returns an empty list when `sns/sns.db` is absent.
     pub fn stored_timeline_rows(
         &self,
         author: Option<&str>,
@@ -483,66 +487,80 @@ impl ProfileReader {
         let Some(db) = self.sns()? else {
             return Ok(Vec::new());
         };
-        let mut conditions = Vec::new();
-        let mut values = Vec::new();
-        if let Some(user) = author {
-            values.push(Value::Text(user.to_owned()));
-            conditions.push(format!("t.user_name=?{}", values.len()));
-        }
-        if let Some(before) = before {
-            let signed = before as i64;
-            values.push(Value::Integer(signed));
-            let param = values.len();
-            if signed < 0 {
-                conditions.push(format!("(t.tid>=0 OR t.tid<?{param})"));
-            } else {
-                conditions.push(format!("(t.tid>=0 AND t.tid<?{param})"));
+        let mut by_tid: std::collections::BTreeMap<u64, StoredMomentRow> =
+            std::collections::BTreeMap::new();
+        for table in ["SnsMainTimeLineBreakFlag", "SnsUserTimeLineBreakFlagV2"] {
+            let mut conditions = Vec::new();
+            let mut values = Vec::new();
+            if let Some(before) = before {
+                let (_, high, low) = tid_parts(before);
+                values.extend([Value::Integer(high), Value::Integer(low)]);
+                conditions.push("(b.tid_heigh_bit,b.tid_low_bit)<(?1,?2)".to_owned());
             }
-        }
-        values.push(Value::Integer(limit as i64));
-        let limit_param = values.len();
-        let where_clause = if conditions.is_empty() {
-            "1".to_owned()
-        } else {
-            conditions.join(" AND ")
-        };
-        let sql = format!(
-            "SELECT t.tid,t.user_name,t.content FROM SnsTimeLine t \
-             WHERE {where_clause} \
-             ORDER BY (t.tid < 0) DESC, t.tid DESC \
-             LIMIT ?{limit_param}"
-        );
-        let mut query = db.prepare(&sql)?;
-        let rows = query
-            .query_map(rusqlite::params_from_iter(values), |row| {
-                Ok((
-                    row.get::<_, Option<i64>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                ))
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let out = rows
-            .into_iter()
-            .filter_map(|(tid, user_name, content)| {
-                Some(StoredMomentRow {
-                    tid: tid? as u64,
+            if let Some(user) = author {
+                values.push(Value::Text(user.to_owned()));
+                let p = values.len();
+                conditions.push(format!("t.user_name=?{p}"));
+                if table == "SnsUserTimeLineBreakFlagV2" {
+                    conditions.push(format!("b.user_name=?{p}"));
+                }
+            }
+            values.push(Value::Integer(limit as i64));
+            let limit_param = values.len();
+            let where_clause = if conditions.is_empty() {
+                "1".to_owned()
+            } else {
+                conditions.join(" AND ")
+            };
+            let distinct = if table == "SnsUserTimeLineBreakFlagV2" {
+                "DISTINCT "
+            } else {
+                ""
+            };
+            // Drive from each break-flag table's `(tid_heigh_bit DESC, tid_low_bit DESC)`
+            // index and join `SnsTimeLine` on its `PRIMARY KEY(tid)` so batches stay
+            // O(log N + limit) rather than O(N^2) with correlated EXISTS probes.
+            let sql = format!(
+                "SELECT {distinct}t.tid,t.user_name,t.content \
+                 FROM {table} b JOIN SnsTimeLine t ON t.tid=b.tid \
+                 WHERE {where_clause} \
+                 ORDER BY b.tid_heigh_bit DESC,b.tid_low_bit DESC \
+                 LIMIT ?{limit_param}"
+            );
+            let mut query = db.prepare(&sql)?;
+            let rows = query
+                .query_map(rusqlite::params_from_iter(values), |row| {
+                    Ok((
+                        row.get::<_, Option<i64>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for (tid, user_name, content) in rows {
+                let Some(tid) = tid.map(|v| v as u64) else {
+                    continue;
+                };
+                by_tid.entry(tid).or_insert_with(|| StoredMomentRow {
+                    tid,
                     user_name: user_name.unwrap_or_default(),
                     content: content.unwrap_or_default(),
-                })
-            })
-            .collect();
-        Ok(out)
+                });
+            }
+        }
+        Ok(by_tid.into_values().rev().take(limit).collect())
     }
 
     /// Lightweight coverage summary of stored Moments in `sns/sns.db`: count
-    /// of stored `SnsTimeLine` rows (scoped to `author` when given) and
-    /// whether the corresponding break-flag table records any gap
-    /// (`break_flag != 0`). When `terminal_tid` is supplied for a timeline
-    /// whose end has been reached (the official client leaves `break_flag = 1`
-    /// on the oldest row), a break flag on `terminal_tid` alone does not count
-    /// as a gap unless older rows exist below it in the break-flag table.
-    /// Returns `has_database: false` when `sns/sns.db` is absent.
+    /// of stored listed `SnsTimeLine` rows (scoped to `author` when given,
+    /// requiring a row in `SnsMainTimeLineBreakFlag` or
+    /// `SnsUserTimeLineBreakFlagV2`) and whether the corresponding break-flag
+    /// table records any gap (`break_flag != 0`). When `terminal_tid` is
+    /// supplied for a timeline whose end has been reached (the official client
+    /// leaves `break_flag = 1` on the oldest row), a break flag on
+    /// `terminal_tid` alone does not count as a gap unless older rows exist
+    /// below it in the break-flag table. Returns `has_database: false` when
+    /// `sns/sns.db` is absent.
     pub fn stored_moments_coverage(
         &self,
         author: Option<&str>,
@@ -556,11 +574,28 @@ impl ProfileReader {
         };
         let saved_count: i64 = match author {
             Some(user) => db.query_row(
-                "SELECT COUNT(*) FROM SnsTimeLine WHERE user_name=?1",
+                "SELECT COUNT(*) FROM (\
+                     SELECT b.tid FROM SnsMainTimeLineBreakFlag b \
+                     JOIN SnsTimeLine t ON t.tid=b.tid WHERE t.user_name=?1 \
+                     UNION \
+                     SELECT b.tid FROM SnsUserTimeLineBreakFlagV2 b \
+                     JOIN SnsTimeLine t ON t.tid=b.tid \
+                     WHERE b.user_name=?1 AND t.user_name=?1\
+                 )",
                 [user],
                 |row| row.get(0),
             )?,
-            None => db.query_row("SELECT COUNT(*) FROM SnsTimeLine", [], |row| row.get(0))?,
+            None => db.query_row(
+                "SELECT COUNT(*) FROM (\
+                     SELECT b.tid FROM SnsMainTimeLineBreakFlag b \
+                     JOIN SnsTimeLine t ON t.tid=b.tid \
+                     UNION \
+                     SELECT b.tid FROM SnsUserTimeLineBreakFlagV2 b \
+                     JOIN SnsTimeLine t ON t.tid=b.tid\
+                 )",
+                [],
+                |row| row.get(0),
+            )?,
         };
         let has_gaps = stored_timeline_has_gaps(&db, author, terminal_tid)?;
         Ok(StoredMomentsCoverage {

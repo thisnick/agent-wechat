@@ -869,4 +869,26 @@ fn stored_timeline_rows_orders_unsigned_tids_keeps_notice_muted_and_reports_cove
             .unwrap()
             .has_gaps
     );
+
+    // Deleting a feed-only post (BIG + 5, not in any album) removes it from
+    // `stored_timeline_rows` and reduces `saved_count`.
+    crate::apply_moments_sync(
+        &location,
+        &keys,
+        &[crate::MomentSyncWrite::DeletePost { tid: BIG + 5 }],
+        &options,
+    )
+    .unwrap();
+    let r3 = reader(&location, &keys);
+    let after_del: Vec<u64> = r3
+        .stored_timeline_rows(None, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.tid)
+        .collect();
+    assert_eq!(after_del, [u64::MAX, BIG, BIG - 1, 42]);
+    assert_eq!(
+        r3.stored_moments_coverage(None, None).unwrap().saved_count,
+        4
+    );
 }

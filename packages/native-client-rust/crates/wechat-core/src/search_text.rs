@@ -128,9 +128,12 @@ pub(crate) fn raw_xml_precheck_passes(raw_xml: &str, remaining_terms: &[&str]) -
 }
 
 /// Pre-resolved `contact.db` matches per search term, mapping each term index
-/// to the set of usernames whose username, display nickname, remark, alias,
-/// or pinyin (`quan_pin`, `pin_yin_initial`, `remark_quan_pin`,
+/// to the set of usernames whose display nickname, remark, alias, or pinyin
+/// (`quan_pin`, `pin_yin_initial`, `remark_quan_pin`,
 /// `remark_pin_yin_initial` with `pinyin` fallback) contains that term.
+/// Raw usernames themselves match only on exact whole-ID equality so common
+/// words such as `"chat"`, `"room"`, `"wx"`, or `"id"` do not falsely match
+/// `...@chatroom` or `wxid_...` identifiers.
 pub(crate) struct ContactTermMatches {
     by_term: Vec<HashSet<String>>,
 }
@@ -145,7 +148,6 @@ impl ContactTermMatches {
         let mut keys = Vec::with_capacity(8);
         for (username, row) in &pinyin_rows {
             keys.clear();
-            keys.push(normalize_text(username));
             if let Some(nick) = non_empty(row.nick_name.as_deref()) {
                 keys.push(normalize_text(nick));
             }
@@ -177,7 +179,6 @@ impl ContactTermMatches {
                 continue;
             }
             keys.clear();
-            keys.push(normalize_text(username));
             if let Some(alias) = non_empty(Some(alias)) {
                 keys.push(normalize_text(alias));
             }
@@ -187,7 +188,7 @@ impl ContactTermMatches {
     }
 
     /// True when `username` matches term `term_idx` via its `contact.db`
-    /// profile/pinyin or directly via the normalized username itself.
+    /// profile/pinyin, or equals `term` as a whole normalized username.
     pub(crate) fn matches_user(&self, term_idx: usize, term: &str, username: &str) -> bool {
         if username.is_empty() {
             return false;
@@ -195,7 +196,7 @@ impl ContactTermMatches {
         self.by_term
             .get(term_idx)
             .is_some_and(|set| set.contains(username))
-            || normalize_text(username).contains(term)
+            || normalize_text(username) == term
     }
 }
 

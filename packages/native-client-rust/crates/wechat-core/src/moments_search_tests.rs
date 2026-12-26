@@ -311,8 +311,8 @@ async fn moments_search_matches_all_fields_excludes_deleted_and_never_calls_wech
         [p3.as_str()]
     );
 
-    // Excludes deleted own posts, deleted comments, XML tags, CDN URLs, and stripped
-    // private article query params.
+    // Excludes deleted own posts, deleted comments, XML tags, CDN URLs, stripped
+    // private article query params, and raw account ID substrings.
     for excluded in [
         "unique_deleted_own_post",
         "deleted_secret_comment",
@@ -321,6 +321,11 @@ async fn moments_search_matches_all_fields_excludes_deleted_and_never_calls_wech
         "LocalExtraInfo",
         "secret_media_path",
         "secret_ticket",
+        "wx",
+        "wxid",
+        "commenter",
+        "chat",
+        "room",
     ] {
         assert!(
             ids(&f.search(None, excluded).await).is_empty(),
@@ -492,4 +497,345 @@ fn moments_query_rejects_invalid_search_and_forbidden_combinations() {
         .err()
         .unwrap();
     assert!(codes::INVALID_MOMENTS_REQUEST.is(&pinned_err));
+}
+
+fn settle_store_retention(store: &Store, now: i64) {
+    let mut after = 0;
+    for _ in 0..1000 {
+        let step = store.retention_step("one", now, after).unwrap();
+        after = step.runtime_after;
+        if !step.more {
+            return;
+        }
+    }
+    panic!("retention did not settle");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_search_excludes_sync_deleted_friend_posts_and_prunes_tombstone() {
+    let f = MomentsFixture::new();
+    f.core
+        .store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    f.core
+        .store
+        .mark_validated_if_active("one", &f.core.ownership_generation)
+        .unwrap();
+
+    let friend_live = BIG + 301;
+    let friend_feed_only = BIG + 302;
+    let friend_both = BIG + 305;
+    let id_only_live = BIG + 306;
+    f.store_feed(vec![
+        text_post(
+            friend_both,
+            "wxid_friend",
+            "Alice",
+            "lantern festival in both",
+        ),
+        text_post(
+            friend_feed_only,
+            "wxid_friend",
+            "Alice",
+            "lantern festival feed only",
+        ),
+        text_post(friend_live, "wxid_friend", "Alice", "lantern festival live"),
+    ]);
+    f.store_album(
+        "wxid_friend",
+        vec![text_post(
+            friend_both,
+            "wxid_friend",
+            "Alice",
+            "lantern festival in both",
+        )],
+    );
+    // Live post fetched only by ID (CGI 210, unlisted in break-flag tables) is excluded as documented.
+    let id_only_row = wechat_profile::stage_moment(
+        &text_post(id_only_live, "wxid_friend", "Alice", "lantern id only"),
+        true,
+    )
+    .unwrap();
+    wechat_profile::apply_moment(&f.location, &f.keys, &id_only_row, &f.write_options()).unwrap();
+    assert_eq!(ids(&f.search(None, "lantern").await).len(), 3);
+
+    // Apply Moments sync DeletePost for `friend_both` (feed + album) and `friend_feed_only` (feed only).
+    let delete_reply = wechat_protocol::moments::SyncReply {
+        commands: vec![
+            crate::moments_sync::tests::item(
+                wechat_protocol::moments::SYNC_CMD_ACTION_GROUP,
+                crate::moments_sync::tests::group(
+                    friend_both,
+                    11,
+                    "del-friend-both",
+                    0,
+                    0,
+                    1_790_000_900,
+                ),
+            ),
+            crate::moments_sync::tests::item(
+                wechat_protocol::moments::SYNC_CMD_ACTION_GROUP,
+                crate::moments_sync::tests::group(
+                    friend_feed_only,
+                    11,
+                    "del-friend-feed",
+                    0,
+                    0,
+                    1_790_000_901,
+                ),
+            ),
+        ],
+        ..Default::default()
+    };
+    f.core.stage_moments_reply("one", &delete_reply).unwrap();
+    f.core.apply_staged_moments("one").await.unwrap();
+
+    // Feed-only deletion writes NO sidecar tombstone; stale-album deletion keeps a non-expiring tombstone.
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{friend_feed_only}"))
+        .unwrap()
+        .is_none());
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{friend_both}"))
+        .unwrap()
+        .is_some());
+
+    // Advance retention past 30 days: stale-album tombstone survives with zero expiry gap.
+    let now = chrono::Utc::now().timestamp();
+    settle_store_retention(&f.core.store, now);
+    settle_store_retention(&f.core.store, now + 32 * 86_400);
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{friend_both}"))
+        .unwrap()
+        .is_some());
+
+    let live_id = friend_live.to_string();
+    assert_eq!(ids(&f.search(None, "lantern").await), [live_id.as_str()]);
+    assert_eq!(
+        ids(&f.search(Some("wxid_friend"), "lantern").await),
+        [live_id.as_str()]
+    );
+
+    // Reading `friend_both` by ID reports deleted=true while stored.
+    let read_deleted = f.core.moment_post("one", friend_both, false).await.unwrap();
+    assert!(read_deleted.deleted);
+    assert_eq!(read_deleted.post.username, "wxid_friend");
+
+    // Once a later album refresh sweeps `friend_both`, cleanup removes the tombstone and it stays excluded.
+    f.store_album(
+        "wxid_friend",
+        vec![text_post(
+            friend_live,
+            "wxid_friend",
+            "Alice",
+            "lantern festival live",
+        )],
+    );
+    f.core.prune_cleared_deleted_listed("one").unwrap();
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{friend_both}"))
+        .unwrap()
+        .is_none());
+    assert_eq!(ids(&f.search(None, "lantern").await), [live_id.as_str()]);
+    assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_search_excludes_own_deleted_posts_after_receipt_expires() {
+    let f = MomentsFixture::new();
+    let own_feed_expired = BIG + 303;
+    let own_album_expired = BIG + 304;
+    let own_live = BIG + 307;
+    f.store_feed(vec![
+        text_post(
+            own_feed_expired,
+            "wxid_self",
+            "Self",
+            "lantern festival own feed",
+        ),
+        text_post(
+            own_album_expired,
+            "wxid_self",
+            "Self",
+            "lantern festival own album",
+        ),
+        text_post(own_live, "wxid_self", "Self", "lantern festival own live"),
+    ]);
+    f.store_album(
+        "wxid_self",
+        vec![text_post(
+            own_album_expired,
+            "wxid_self",
+            "Self",
+            "lantern festival own album",
+        )],
+    );
+
+    for tid in [own_feed_expired, own_album_expired] {
+        f.core
+            .store
+            .put_runtime(
+                "one",
+                &format!("moment-deleted:{tid}"),
+                br#"{"deletedAt":1790000902,"createTime":1790000100}"#,
+            )
+            .unwrap();
+        wechat_profile::apply_moment_deleted(&f.location, &f.keys, tid, &f.write_options())
+            .unwrap();
+        f.core.sync_deleted_listed("one", tid).await.unwrap();
+    }
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{own_feed_expired}"))
+        .unwrap()
+        .is_none());
+    assert!(f
+        .core
+        .store
+        .runtime("one", &format!("moment-deleted-listed:{own_album_expired}"))
+        .unwrap()
+        .is_some());
+
+    // Advance retention 32 days: both 30-day `moment-deleted:` receipts expire.
+    let now = chrono::Utc::now().timestamp();
+    settle_store_retention(&f.core.store, now);
+    settle_store_retention(&f.core.store, now + 32 * 86_400);
+    for tid in [own_feed_expired, own_album_expired] {
+        assert!(f
+            .core
+            .store
+            .runtime("one", &format!("moment-deleted:{tid}"))
+            .unwrap()
+            .is_none());
+    }
+
+    // Neither deleted own post reappears in feed or own-album search.
+    let live_id = own_live.to_string();
+    assert_eq!(ids(&f.search(None, "lantern").await), [live_id.as_str()]);
+    assert_eq!(
+        ids(&f.search(Some("wxid_self"), "lantern").await),
+        [live_id.as_str()]
+    );
+    assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+#[ignore = "large-profile timing measurement; run explicitly with -- --ignored --nocapture"]
+fn bench_moments_search_large_profile_2000_rows_2000_contacts() {
+    let f = MomentsFixture::new();
+    // Seed 2,000 realistic synthetic contacts (mix of Chinese + Latin + stored pinyin).
+    let contact_db =
+        rusqlite::Connection::open(f.location.root().join("db_storage/contact/contact.db"))
+            .unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(contact_db.handle(), f.password.as_ptr().cast(), 32) },
+        0
+    );
+    contact_db
+        .execute_batch(
+            "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+        )
+        .unwrap();
+    let tx = contact_db.unchecked_transaction().unwrap();
+    for i in 1..=2_000i64 {
+        let user = format!("wxid_contact_{i:04}");
+        let nick = format!("朋友{i}");
+        let qp = format!("pengyou{i}");
+        let pyi = format!("PY{i}");
+        tx.execute(
+            "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,alias,\
+             quan_pin,pin_yin_initial,remark,remark_quan_pin,remark_pin_yin_initial) \
+             VALUES(?1,?2,1,1,0,?3,NULL,?4,?5,NULL,NULL,NULL)",
+            rusqlite::params![i, user, nick, qp, pyi],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(contact_db);
+
+    // Seed 2,000 realistic synthetic Moments posts in batches via official writer.
+    let mut all_posts = Vec::with_capacity(2_000);
+    for i in 0..2_000u64 {
+        let tid = BIG + 10_000 + i;
+        let author = format!("wxid_contact_{:04}", (i % 2_000) + 1);
+        let text = if i == 10 {
+            "rare_obsidian_token_999 周末徒步记录与照片整理"
+        } else if i % 40 == 0 {
+            "common_coffee_meeting 周末喝咖啡聊天记录，顺便整理下周项目安排"
+        } else {
+            "日常随手拍和城市漫步笔记，记录今天看到的风景和读书摘录，明天继续加油"
+        };
+        all_posts.push(text_post(tid, &author, "朋友", text));
+    }
+    // Insert in descending order in chunks of 200 to match official page storage.
+    all_posts.reverse();
+    for chunk in all_posts.chunks(200) {
+        let rows: Vec<_> = chunk
+            .iter()
+            .map(|obj| wechat_profile::stage_moment(obj, true).unwrap())
+            .collect();
+        let anchor = if chunk[0].id == all_posts[0].id {
+            0
+        } else {
+            chunk[0].id + 1
+        };
+        wechat_profile::apply_moments_page(
+            &f.location,
+            &f.keys,
+            &MomentTimeline::Feed,
+            anchor,
+            &rows,
+            &f.write_options(),
+        )
+        .unwrap();
+    }
+
+    let measure = |label: &str, query: &str, expected_hits: usize| {
+        let terms =
+            crate::search_text::parse_search_terms(query, codes::INVALID_MOMENTS_REQUEST).unwrap();
+        let mut samples_ms = Vec::with_capacity(5);
+        let mut last_stats = MomentSearchStats::default();
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            let (page, stats) = f
+                .core
+                .search_moments_with_budget(
+                    "one",
+                    &MomentTimeline::Feed,
+                    None,
+                    20,
+                    &terms,
+                    MAX_MOMENT_SEARCH_SCAN_ROWS,
+                )
+                .unwrap();
+            samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(page.items.len(), expected_hits);
+            last_stats = stats;
+        }
+        samples_ms.sort_by(|a, b| a.total_cmp(b));
+        eprintln!(
+            "moments_bench workload={label} median_ms={:.2} min_ms={:.2} max_ms={:.2} \
+             scanned_rows={} batches={} xml_parsed={}",
+            samples_ms[2],
+            samples_ms[0],
+            samples_ms[4],
+            last_stats.scanned_rows,
+            last_stats.batches,
+            last_stats.xml_parsed
+        );
+    };
+
+    measure("full_2000_miss", "absent_query_zzz", 0);
+    measure("full_2000_rare_hit", "rare_obsidian_token_999", 1);
+    measure("common_limit_20", "common_coffee_meeting", 20);
 }

@@ -41,7 +41,9 @@ pub(super) fn stored_page(
         // lists never show it.
         if let Some(post) = &row.post {
             let mine = own.as_deref() == Some(post.username.as_str());
-            if !(mine && core.has_deletion_receipt(account, row.tid)?) {
+            let deleted = (mine && core.has_deletion_receipt(account, row.tid)?)
+                || core.has_deleted_listed(account, row.tid)?;
+            if !deleted {
                 let card = cards.get(&row.tid);
                 let channels_post = channels.get(&row.tid);
                 let offered = files.get(&row.tid);

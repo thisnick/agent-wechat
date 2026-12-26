@@ -1262,8 +1262,8 @@ response MomentPage.items[].share.url | string, required, nullable | The page ad
 response MomentPage.items[].text | string, required | Post text; empty when the post has none.
 response MomentPage.next | string, required, nullable | The `before` value for the next page, or null at the end.
 response MomentPage.notice | string, required, nullable | The server's footer text for an album that ends on this page, such as a limit on what the author shows; null otherwise.
-response MomentPage.partial | boolean, nullable | Set on `search` responses: `true` when local Moments storage may be incomplete (`sns.db` is missing, has break-flag gaps, or has not reached the end of the feed or album). Omitted on unfiltered listings.
-response MomentPage.savedCount | integer, nullable, min 0, format uint64 | Set on `search` responses: how many visible posts are saved locally in `sns.db` within the requested scope. Omitted on unfiltered listings.
+response MomentPage.partial | boolean, nullable | Set on `search` responses: `true` when local Moments storage may be incomplete — always `true` when `author` is omitted; with `author`, `true` when `sns.db` is missing, has break-flag gaps, or has not reached the end of that album. Omitted on unfiltered listings.
+response MomentPage.savedCount | integer, nullable, min 0, format uint64 | Set on `search` responses: count of stored listed posts in `sns.db` within the requested scope (posts listed in `SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes any deleted post whose album row awaits refresh). Omitted on unfiltered listings.
 response MomentPage.scanComplete | boolean, nullable | Set on `search` responses: `true` when the scan exhausted stored posts or filled the page with an exact `next` cursor, `false` when it hit the per-page row scan budget so `next` continues scanning older stored posts. Omitted on unfiltered listings.
 response MomentPostJob | object | A Moments post job as the API returns it: its operation, typed.
 response MomentPostJob.accountId | string, required | The account posting.

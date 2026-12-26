@@ -8,7 +8,7 @@ use super::*;
 use crate::search_text::{
     all_terms_match_fields, push_opt_field, raw_xml_precheck_passes, ContactTermMatches,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use wechat_profile::{MomentCard, MomentCardKind, ProfileReader, StoredMomentRow};
 
 /// Maximum `SnsTimeLine` rows scanned per search page before returning
@@ -31,12 +31,13 @@ struct MatchedMoment {
 }
 
 /// Collect normalized searchable user fields of a parsed Moment post.
-/// XML tag names, media CDN URLs, private query parameters and deleted
-/// comments are never included.
+/// XML tag names, raw account IDs, media CDN URLs, private query parameters
+/// and deleted comments are never included as substring fields (authors and
+/// commenters match via `ContactTermMatches` on display names, pinyin and exact
+/// whole IDs).
 fn moment_searchable_fields(post: &MomentPost, share: Option<&crate::MomentShare>) -> Vec<String> {
     let mut fields = Vec::new();
     push_opt_field(&mut fields, Some(post.content_desc.as_str()));
-    push_opt_field(&mut fields, Some(post.username.as_str()));
     push_opt_field(&mut fields, Some(post.extra.nickname.as_str()));
     if let Some(share) = share {
         push_opt_field(&mut fields, Some(share.title.as_str()));
@@ -53,29 +54,28 @@ fn moment_searchable_fields(post: &MomentPost, share: Option<&crate::MomentShare
     for comment in post.extra.comments.iter().filter(|c| !c.deleted) {
         push_opt_field(&mut fields, Some(comment.content.as_str()));
         push_opt_field(&mut fields, Some(comment.nickname.as_str()));
-        push_opt_field(&mut fields, Some(comment.username.as_str()));
     }
     fields
 }
 
 /// Two-stage match for one stored `SnsTimeLine` row:
-/// 1a. Skip own posts with a local deletion receipt; resolve author against
-///     `contact.db` display names, remarks, aliases and pinyin.
+/// 1a. Skip any post known to be deleted (own receipt or stale-list deletion
+///     tombstone); resolve author against `contact.db` display names, remarks,
+///     aliases, pinyin and exact whole ID.
 /// 1b. Fast normalized raw-UTF8 pre-check on `SnsTimeLine.content` for
-///     remaining terms (bypassed for XML-special chars or author-satisfied terms).
+///     remaining terms (bypassed when `user_name` is empty or for XML-special
+///     chars / comments / split CDATA).
 /// 2. Parse `MomentPost` (and optional `MomentCard`) and verify every remaining
 ///    term against user-visible post, share, location, author and comment fields.
 fn match_moment_candidate(
-    core: &Core,
-    account: &str,
-    own: Option<&str>,
     row: &StoredMomentRow,
     terms: &[String],
     contacts: &ContactTermMatches,
+    deleted_tids: &HashSet<u64>,
     stats: &mut MomentSearchStats,
-) -> Result<Option<MatchedMoment>> {
-    if own == Some(row.user_name.as_str()) && core.has_deletion_receipt(account, row.tid)? {
-        return Ok(None);
+) -> Option<MatchedMoment> {
+    if deleted_tids.contains(&row.tid) {
+        return None;
     }
     let remaining: Vec<(usize, &str)> = terms
         .iter()
@@ -84,24 +84,18 @@ fn match_moment_candidate(
         .map(|(idx, term)| (idx, term.as_str()))
         .collect();
     if row.content.is_empty() {
-        return Ok(None);
+        return None;
     }
     if !remaining.is_empty() && !row.user_name.is_empty() {
         let remaining_strs: Vec<&str> = remaining.iter().map(|(_, t)| *t).collect();
         if !raw_xml_precheck_passes(&row.content, &remaining_strs) {
-            return Ok(None);
+            return None;
         }
     }
     stats.xml_parsed += 1;
     let Ok(post) = MomentPost::parse(&row.content) else {
-        return Ok(None);
+        return None;
     };
-    if row.user_name.is_empty()
-        && own == Some(post.username.as_str())
-        && core.has_deletion_receipt(account, row.tid)?
-    {
-        return Ok(None);
-    }
     let card = MomentCardKind::of_content_type(post.content_type)
         .and_then(|_| MomentCard::parse(&row.content).ok().flatten());
     if !remaining.is_empty() {
@@ -110,19 +104,27 @@ fn match_moment_candidate(
         let still_needed: Vec<&str> = remaining
             .iter()
             .filter(|(idx, term)| {
-                !(row.user_name.is_empty() && contacts.matches_user(*idx, term, &post.username))
+                let author_hit =
+                    row.user_name.is_empty() && contacts.matches_user(*idx, term, &post.username);
+                let commenter_hit = post
+                    .extra
+                    .comments
+                    .iter()
+                    .filter(|c| !c.deleted)
+                    .any(|c| contacts.matches_user(*idx, term, &c.username));
+                !(author_hit || commenter_hit)
             })
             .map(|(_, term)| *term)
             .collect();
         if !all_terms_match_fields(&still_needed, &fields) {
-            return Ok(None);
+            return None;
         }
     }
-    Ok(Some(MatchedMoment {
+    Some(MatchedMoment {
         tid: row.tid,
         post,
         card,
-    }))
+    })
 }
 
 /// Build full API `Moment` payloads for the matched rows on this page.
@@ -228,6 +230,7 @@ impl Core {
             ));
         }
         let contacts = ContactTermMatches::build(&reader, terms)?;
+        let deleted_tids = self.deleted_moment_ids(account)?;
 
         let mut stats = MomentSearchStats::default();
         let mut matched: Vec<MatchedMoment> = Vec::new();
@@ -249,15 +252,9 @@ impl Core {
             for row in batch.into_iter().take(take) {
                 stats.scanned_rows += 1;
                 last_scanned_tid = Some(row.tid);
-                if let Some(hit) = match_moment_candidate(
-                    self,
-                    account,
-                    own.as_deref(),
-                    &row,
-                    terms,
-                    &contacts,
-                    &mut stats,
-                )? {
+                if let Some(hit) =
+                    match_moment_candidate(&row, terms, &contacts, &deleted_tids, &mut stats)
+                {
                     if matched.len() == limit {
                         has_more_matches = true;
                         break;

@@ -326,7 +326,7 @@ async fn favorites_search_matches_all_fields_chinese_pinyin_and_never_xml_tags()
     assert_eq!(ids(&f.search("cm local").await), [2]);
     assert!(ids(&f.search("hg local").await).is_empty());
 
-    // NEVER match XML tag names or CDN URLs/keys
+    // NEVER match XML tag names, CDN URLs/keys, or raw username/chatroom ID substrings
     for noise in [
         "favitem",
         "weburlitem",
@@ -334,12 +334,19 @@ async fn favorites_search_matches_all_fields_chinese_pinyin_and_never_xml_tags()
         "cdn_dataurl",
         "secret_cdn_marker",
         "deadbeef_secret_key",
+        "chat",
+        "room",
+        "wx",
+        "wxid",
+        "fallback",
     ] {
         assert!(
             ids(&f.search(noise).await).is_empty(),
             "must not match {noise}"
         );
     }
+    // Exact whole WeChat ID still matches
+    assert_eq!(ids(&f.search("wxid_haogang").await), [1]);
 
     // Metadata on search response reports synced + pending count accurately
     let res = f.search("年度").await;
@@ -557,4 +564,105 @@ async fn favorites_search_reports_unsynced_when_fav_sync_key_is_absent() {
     assert_eq!(res.pending_details_count, Some(0));
     assert_eq!(res.synced, Some(false));
     assert_eq!(f.upstream.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+#[ignore = "large-profile timing measurement; run explicitly with -- --ignored --nocapture"]
+fn bench_favorites_search_large_profile_5000_rows_2000_contacts() {
+    let f = FavFixture::new();
+    // Seed 2,000 realistic synthetic contacts.
+    let contact_db =
+        rusqlite::Connection::open(f.location.root().join("db_storage/contact/contact.db"))
+            .unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(contact_db.handle(), f.password.as_ptr().cast(), 32) },
+        0
+    );
+    contact_db
+        .execute_batch(
+            "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+        )
+        .unwrap();
+    let tx = contact_db.unchecked_transaction().unwrap();
+    for i in 1..=2_000i64 {
+        let user = format!("wxid_contact_{i:04}");
+        let nick = format!("联系人{i}");
+        let qp = format!("lianxiren{i}");
+        let pyi = format!("LXR{i}");
+        tx.execute(
+            "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,alias,\
+             quan_pin,pin_yin_initial,remark,remark_quan_pin,remark_pin_yin_initial) \
+             VALUES(?1,?2,1,1,0,?3,NULL,?4,?5,NULL,NULL,NULL)",
+            rusqlite::params![i, user, nick, qp, pyi],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(contact_db);
+
+    // Seed 5,000 realistic synthetic Favorites rows in batches via official writer.
+    f.seed_tags(&[(1, "Work"), (2, "Travel")]);
+    let items_data: Vec<(u32, i32, u32, String)> = (1..=5_000u32)
+        .map(|i| {
+            let xml = if i == 10 {
+                "<favitem type=\"5\"><title>rare_obsidian_token_999 架构文档</title>\
+                 <desc>年度规划与复盘笔记</desc><weburlitem><link>https://example.com/arch</link>\
+                 </weburlitem></favitem>"
+                    .to_owned()
+            } else if i % 100 == 0 {
+                format!(
+                    "<favitem type=\"5\"><title>common_quarterly_notes #{i}</title>\
+                     <desc>季度项目总结和行动清单</desc></favitem>"
+                )
+            } else {
+                format!(
+                    "<favitem type=\"1\"><desc>普通收藏条目 #{i}：阅读摘录、待办事项和灵感记录，\
+                     等待后续整理归档</desc></favitem>"
+                )
+            };
+            (i, item_type::TEXT, 1_700_000_000 + i, xml)
+        })
+        .collect();
+    for chunk in items_data.chunks(500) {
+        let refs: Vec<(u32, i32, u32, Option<&str>)> = chunk
+            .iter()
+            .map(|(id, kind, ts, xml)| (*id, *kind, *ts, Some(xml.as_str())))
+            .collect();
+        f.seed_items(&refs);
+    }
+
+    let measure = |label: &str, query: &str, expected_hits: usize| {
+        let terms = parse_search_terms(query, codes::INVALID_REQUEST).unwrap();
+        let filter = FavoriteFilter {
+            limit: Some(20),
+            ..Default::default()
+        };
+        let mut samples_ms = Vec::with_capacity(5);
+        let mut last_stats = FavoriteSearchStats::default();
+        for _ in 0..5 {
+            let started = std::time::Instant::now();
+            let (page, stats) = f
+                .core
+                .search_favorites_with_budget("one", &filter, &terms, MAX_FAVORITE_SEARCH_SCAN_ROWS)
+                .unwrap();
+            samples_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(page.items.len(), expected_hits);
+            last_stats = stats;
+        }
+        samples_ms.sort_by(|a, b| a.total_cmp(b));
+        eprintln!(
+            "favorites_bench workload={label} median_ms={:.2} min_ms={:.2} max_ms={:.2} \
+             scanned_rows={} batches={} xml_parsed={}",
+            samples_ms[2],
+            samples_ms[0],
+            samples_ms[4],
+            last_stats.scanned_rows,
+            last_stats.batches,
+            last_stats.xml_parsed
+        );
+    };
+
+    measure("full_5000_miss", "absent_query_zzz", 0);
+    measure("full_5000_rare_hit", "rare_obsidian_token_999", 1);
+    measure("common_limit_20", "common_quarterly_notes", 20);
 }
