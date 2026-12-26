@@ -55,6 +55,8 @@ mod message_reminders;
 pub(crate) mod message_results;
 #[path = "text_status.rs"]
 mod text_status;
+#[path = "unsafe_projections.rs"]
+pub(crate) mod unsafe_projections;
 #[path = "unsafe_pushes.rs"]
 mod unsafe_pushes;
 #[path = "unsafe_rpc.rs"]

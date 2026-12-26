@@ -645,6 +645,21 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "unsafe_message_raw_unavailable",
     ),
     (
+        codes::UNSAFE_PROJECTION_CONFLICT,
+        409,
+        "unsafe_projection_conflict",
+    ),
+    (
+        codes::UNSAFE_PROJECTION_NOT_FOUND,
+        404,
+        "unsafe_projection_not_found",
+    ),
+    (
+        codes::UNSAFE_PROJECTION_SUPERSEDED,
+        409,
+        "unsafe_projection_superseded",
+    ),
+    (
         codes::UNSAFE_PROTOCOL_DISABLED,
         403,
         "unsafe_protocol_disabled",
@@ -677,6 +692,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "unsafe_rpc_scope_required",
     ),
     (codes::UNSAFE_RPC_UNCERTAIN, 502, "unsafe_rpc_uncertain"),
+    (
+        codes::UNSAFE_SAVE_SCOPE_REQUIRED,
+        403,
+        "unsafe_save_scope_required",
+    ),
     (
         codes::UNSUPPORTED_APPLICATION_MEDIA,
         409,

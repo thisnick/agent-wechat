@@ -614,14 +614,39 @@ impl Core {
             .as_deref()
             .context(codes::MISSING_MESSAGE_SERVER_IDENTITY)?;
         let recall = self.store.recall_marker(account, &message.peer, sid)?;
+        let superseded = if message.content.len() <= 4 * 1024 * 1024
+            && (recall.is_some() || message.server_sequence.is_some())
+        {
+            self.prepare_supersede_unsafe_projection(
+                account,
+                receipt,
+                (location, keys, options),
+                &message.peer,
+                sid,
+                Some(&state.own_username),
+            )?
+        } else {
+            None
+        };
         if let Some(marker) = recall
             .as_ref()
             .filter(|marker| !marker.awaits_sync_command())
         {
-            if wechat_profile::find_projected_message(location, keys, &message.peer, sid, options)?
-                .is_some()
+            if let Some(existing_id) =
+                wechat_profile::find_projected_message(location, keys, &message.peer, sid, options)?
             {
                 self.project_recall_marker(account, marker, receipt)?;
+                if let Some(record) = superseded.as_ref() {
+                    let id = crate::message_id(&existing_id)?;
+                    self.finish_supersede_unsafe_projection(
+                        account,
+                        receipt,
+                        step.origin,
+                        record,
+                        Some(&id),
+                        message.outgoing,
+                    )?;
+                }
                 self.store.put_runtime(account, receipt, b"1")?;
                 return Ok(());
             }
@@ -644,9 +669,14 @@ impl Core {
             group: None,
             wire_created_at,
         };
-        if let upload_reconcile::UploadStep::Finished =
-            self.reconcile_upload(step, target, upload_step, recall.is_some(), download_media)?
-        {
+        if let upload_reconcile::UploadStep::Finished = self.reconcile_upload(
+            step,
+            target,
+            upload_step,
+            recall.is_some(),
+            download_media,
+            superseded.as_ref(),
+        )? {
             return Ok(());
         }
         // Validate identities, size and sequence before mutating MessageGroupTimeInfo.
@@ -698,9 +728,24 @@ impl Core {
         }
         let row = self.store_message_row(step, target, incoming, stored_fields)?;
         if let Some(marker) = recall.as_ref() {
-            return self.commit_recalled_message(step, target, &message, marker, &row);
+            return self.commit_recalled_message(
+                step,
+                target,
+                &message,
+                marker,
+                &row,
+                superseded.as_ref(),
+            );
         }
-        self.settle_message(step, target, incoming, row, summary, download_media)
+        self.settle_message(
+            step,
+            target,
+            incoming,
+            row,
+            summary,
+            download_media,
+            superseded.as_ref(),
+        )
     }
 
     /// Choose the message's sort sequence. Returns `None` when the profile
@@ -1033,6 +1078,7 @@ impl Core {
         message: &AddMessage,
         marker: &RecallMarker,
         row: &StoredRow,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
     ) -> Result<()> {
         let SyncStep {
             account, receipt, ..
@@ -1061,10 +1107,21 @@ impl Core {
             options,
         )?;
         let id = crate::message_id(source)?;
+        if let Some(record) = superseded {
+            self.finish_supersede_unsafe_projection(
+                account,
+                receipt,
+                step.origin,
+                record,
+                Some(&id),
+                message.outgoing,
+            )?;
+        }
         self.commit_message(step, message, &id)
     }
 
     /// Update the session, queue follow-up work and announce a saved message.
+    #[allow(clippy::too_many_arguments)]
     fn settle_message(
         &self,
         step: SyncStep<'_>,
@@ -1073,6 +1130,7 @@ impl Core {
         row: StoredRow,
         summary: String,
         download_media: bool,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
     ) -> Result<()> {
         let SyncStep {
             account, origin, ..
@@ -1195,6 +1253,16 @@ impl Core {
                 message,
                 body,
                 &incoming.state.own_username,
+            )?;
+        }
+        if let Some(record) = superseded {
+            self.finish_supersede_unsafe_projection(
+                account,
+                step.receipt,
+                origin,
+                record,
+                Some(&id),
+                message.outgoing,
             )?;
         }
         let announcement = message_commit::Announcement {

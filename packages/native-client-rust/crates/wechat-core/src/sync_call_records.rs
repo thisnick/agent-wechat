@@ -147,6 +147,15 @@ impl Core {
         let options = self.write_options(account, receipt)?;
         self.ensure_biz_message_database_for_peer(account, receipt, &message.peer)?;
         let (location, keys) = self.profile_location_keys(account)?;
+        let own = self.profile_username(account)?;
+        let superseded = self.prepare_supersede_unsafe_projection(
+            account,
+            receipt,
+            (&location, &keys, &options),
+            &message.peer,
+            &row.server_id,
+            own.as_deref(),
+        )?;
         let phase = format!("{receipt}:message-started");
         let existing = wechat_profile::find_projected_message(
             &location,
@@ -216,6 +225,16 @@ impl Core {
             &options,
         )?;
         let id = crate::message_id(&source)?;
+        if let Some(record) = superseded.as_ref() {
+            self.finish_supersede_unsafe_projection(
+                account,
+                receipt,
+                origin,
+                record,
+                Some(&id),
+                message.outgoing,
+            )?;
+        }
         self.commit_message(step, message, &id)
     }
 
