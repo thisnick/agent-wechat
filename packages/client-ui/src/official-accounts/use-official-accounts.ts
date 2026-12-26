@@ -43,6 +43,7 @@ export type OfficialAccountsState = {
   mutatingAction: { accountId: string; kind: "star" | "unfollow" } | null;
   mutationError: { kind: "star" | "unfollow"; message: string } | null;
   followDialogOpen: boolean;
+  membershipVersion: number;
   setFollowDialogOpen: (open: boolean) => void;
   clearRefreshFeedback: () => void;
   clearMutationError: () => void;
@@ -130,6 +131,7 @@ export function useOfficialAccounts({
   const [mutatingAction, setMutatingAction] = useState<{ accountId: string; kind: "star" | "unfollow" } | null>(null);
   const [mutationError, setMutationError] = useState<{ accountId: string; kind: "star" | "unfollow"; message: string } | null>(null);
   const [followDialogOpen, setFollowDialogOpen] = useState(false);
+  const [membershipVersion, setMembershipVersion] = useState(0);
 
   const unmountedRef = useRef(false);
   useEffect(() => {
@@ -483,6 +485,7 @@ export function useOfficialAccounts({
       if (isStale()) return null;
       await fetchAccounts(account, generation, true);
       if (isStale()) return null;
+      setMembershipVersion((version) => version + 1);
       return canonical;
     },
     [account, fetchAccounts, session.client],
@@ -518,7 +521,9 @@ export function useOfficialAccounts({
         }
         if (isStale()) return false;
         await fetchAccounts(account, generation, true);
-        return !isStale();
+        if (isStale()) return false;
+        setMembershipVersion((version) => version + 1);
+        return true;
       } catch (err) {
         if (!isStale() && selectedIdRef.current === id) {
           setMutationError({ accountId: id, kind: "unfollow", message: readableError(err) });
@@ -605,6 +610,7 @@ export function useOfficialAccounts({
     mutatingAction,
     mutationError: mutationError?.accountId === selectedId ? { kind: mutationError.kind, message: mutationError.message } : null,
     followDialogOpen,
+    membershipVersion,
     setFollowDialogOpen,
     clearRefreshFeedback,
     clearMutationError,

@@ -1,7 +1,7 @@
 import { contactSelectionKey, useContactRequests, type ContactCardTarget, type RequestSelection } from "./contact-requests.tsx";
 import { ContactDetailDialog } from "./contact-detail-dialog.tsx";
 import { useContactLabels } from "./contact-labels-queries.ts";
-import { OmniSearch } from "./omni-search.tsx";
+import { OmniSearchHost, nextOmniContactSendEvent, type OmniContactSendEvent } from "./omni-search.tsx";
 import "./contact-requests.css";
 import "./contact-details.css";
 import "./contact-labels.css";
@@ -562,6 +562,7 @@ function Chats({
   const [query] = useState("");
   const [omniScope, setOmniScope] = useState<string | null>(null);
   const [requestSelection, setRequestSelection] = useState<RequestSelection | null>(null);
+  const [contactSendEvent, setContactSendEvent] = useState<OmniContactSendEvent | undefined>(undefined);
   const requests = useContactRequests(connection, state.account!);
   const callController = state.account ? connection.calls(state.account) : null;
   const callState = useSyncExternalStore(
@@ -604,6 +605,7 @@ function Chats({
   useEffect(() => {
     setOmniScope(null);
     setRequestSelection(null);
+    setContactSendEvent(undefined);
     setGroupCallPicker(null);
     setCallInviteOpen(false);
     setCallSplitChat(false);
@@ -1295,14 +1297,20 @@ function Chats({
           onCloseInvite={closeCallInvite}
         />
       )}
-      {omniScope !== null && (
-        <OmniSearch
+      {state.account && (
+        <OmniSearchHost
           key={state.account}
           connection={connection}
-          account={state.account!}
-          initialScope={omniScope}
+          account={state.account}
+          here={here}
+          scope={omniScope}
           suspended={requestSelection !== null}
+          contactSendEvent={contactSendEvent}
           requests={requests.items}
+          contacts={state.contacts}
+          officialAccounts={officialAccounts.accounts}
+          officialAccountsVersion={officialAccounts.membershipVersion}
+          onFollowOfficialAccount={officialAccounts.followAccount}
           close={() => setOmniScope(null)}
           review={setRequestSelection}
           open={(thread, message) => {
@@ -1325,6 +1333,13 @@ function Chats({
               : requestSelection
           }
           close={() => setRequestSelection(null)}
+          onSendOperation={(operation) => {
+            if ("discovery" in requestSelection && state.account) {
+              const targetAccount = state.account;
+              const recipientRef = requestSelection.discovery.recipientRef ?? undefined;
+              setContactSendEvent((current) => nextOmniContactSendEvent(current, targetAccount, operation, recipientRef));
+            }
+          }}
           changed={() => {
             requests.refresh();
             if (section === "contacts") void contactLabels.reload();
