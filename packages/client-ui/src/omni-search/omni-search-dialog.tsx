@@ -1,6 +1,6 @@
 import { Command } from "cmdk";
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NativeContact, NativeContactRequest, NativeContactSearch, OfficialAccountSearchResult } from "@agent-wechat/shared";
+import { isClawBotChat, type NativeContact, type NativeContactRequest, type NativeContactSearch, type OfficialAccountSearchResult } from "@agent-wechat/shared";
 import { webAddress } from "../article-markdown.ts";
 import type { Connection } from "../connection.ts";
 import { requestLabel, type RequestSelection } from "../contact-requests.tsx";
@@ -222,7 +222,8 @@ export function OmniSearchDialog({
       review({ request: hit.request });
       return;
     }
-    if (hit.kind === "otherPeople") {
+    // A ClawBot is no friend, but has a chat to open and no contact card.
+    if (hit.kind === "otherPeople" && !isClawBotChat(hit.id)) {
       openContactDetails(hit);
       return;
     }

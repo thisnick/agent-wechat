@@ -333,6 +333,12 @@ The token needs `read` and `send` scope (plus `media` scope when forwarding medi
 
 Text, photos, videos, files, stickers, locations, links, quoted replies, forwarded chats, Channels cards and contact cards can be forwarded one by one. Voice notes, call records, payments, system notices, WeCom cards and recalled messages cannot be forwarded. Contact cards can be forwarded one by one, not combined. Forwarding a photo one by one keeps its original copy automatically when the source message has one; when only a standard copy is available, it forwards at standard quality.
 
+## Send to a ClawBot chat
+
+A WeChat ClawBot chat (its ID ends in `@weclaw`) is read and answered like a one-to-one chat. It takes plain text, images, videos, files up to 25 MB and voice notes. Texts, images, videos, files and quoted replies can also be forwarded to it one by one, and a quoted reply arrives as its text.
+
+Anything else fails with `clawbot_send_unsupported` before any of it is sent: quotes, mentions, stickers, cards, locations, photo sets and combined forwards.
+
 ## Accept or send back a transfer
 
 Accept a WeChat Pay transfer someone sent you, or send it back to them. This moves real money. You need the transfer message's full `id`. `wx transfers list --direction received` (`GET /transfers?direction=received`) lists the transfers waiting for you with their messages; `--direction sent` lists the ones you sent that haven't been accepted yet. You can also find the message with `wx messages list CHAT_ID --json`.

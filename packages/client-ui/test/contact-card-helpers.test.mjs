@@ -329,6 +329,11 @@ test("CardAvatarCache clears stale URLs, ref-counts LRU eviction, aborts infligh
   releaseE();
 });
 
+test("a ClawBot has no contact card to open or share", () => {
+  assert.equal(messageSenderCardTarget({ threadId: "bot@weclaw", senderId: "bot@weclaw", direction: "incoming" }, "self"), null);
+  assert.equal(isShareableContact({ id: "bot@weclaw", relation: "friend" }), false);
+});
+
 test("messageSenderCardTarget supports incoming non-self avatars in both DM and group chats", () => {
   assert.deepEqual(messageSenderCardTarget({ threadId: "room@chatroom", senderId: "wxid_alice", direction: "incoming" }, "wxid_self"), {
     senderId: "wxid_alice",

@@ -131,7 +131,7 @@ test("marking the currently open chat unread survives expired-history reconcile 
 });
 
 test("supportsThreadUnreadMark matches backend rules for ordinary, group, WeCom, enterprise, and excluded chats", () => {
-  for (const id of ["wxid_friend", "room@chatroom", "filehelper", "peer@openim", "team@im.chatroom", "user@qy_u", "group@qy_g"]) {
+  for (const id of ["wxid_friend", "room@chatroom", "filehelper", "peer@openim", "team@im.chatroom", "user@qy_u", "group@qy_g", "bot@weclaw"]) {
     assert.equal(supportsThreadUnreadMark({ id, kind: "direct" }, "wxid_self"), true, id);
   }
   for (const thread of [
@@ -140,7 +140,6 @@ test("supportsThreadUnreadMark matches backend rules for ordinary, group, WeCom,
     { id: "phacct_photo", kind: "direct" },
     { id: "mini@app", kind: "direct" },
     { id: "support@kefu.openim", kind: "direct" },
-    { id: "bot@weclaw", kind: "direct" },
     { id: "brandsessionholder", kind: "system" },
     { id: "@placeholder_foldgroup", kind: "system" },
     { id: "notifymessage", kind: "system" },

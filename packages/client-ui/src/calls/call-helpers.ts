@@ -1,4 +1,4 @@
-import type { CallTrack } from "@agent-wechat/shared";
+import { isClawBotChat, type CallTrack } from "@agent-wechat/shared";
 import type { CallCapabilities, CallView } from "./call-controller.ts";
 import type { CallAudioLevels } from "./media-backend.ts";
 
@@ -53,7 +53,7 @@ export function canCallThread(
   ownUsername: string | null | undefined,
   capabilities: CallCapabilities,
 ): { voice: boolean; video: boolean; isGroup: boolean } {
-  if (!threadId || threadId === "filehelper" || (ownUsername && threadId === ownUsername)) {
+  if (!threadId || isClawBotChat(threadId) || threadId === "filehelper" || (ownUsername && threadId === ownUsername)) {
     return { voice: false, video: false, isGroup: false };
   }
   const isGroup = threadId.endsWith("@chatroom");

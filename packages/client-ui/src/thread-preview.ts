@@ -1,4 +1,4 @@
-import type { NativeThread, NativeThreadAvatarMember, NativeMessage, NativeThreadMessage } from "@agent-wechat/shared";
+import { isClawBotChat, type NativeThread, type NativeThreadAvatarMember, type NativeMessage, type NativeThreadMessage } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { messagePresentation, recallText } from "./message-presentation.ts";
 import { formatSummaryPreview, isKnownSummaryKind } from "./message-summary-text.ts";
@@ -10,6 +10,7 @@ export function conversationName(
   members: NativeThreadAvatarMember[] | undefined,
   ownUsername?: string | null,
 ): string {
+  if (isClawBotChat(id)) return displayName && displayName !== id ? displayName : t("threadPreview.clawBot");
   if (!id.endsWith("@chatroom")) return displayName || (id === "filehelper" ? t("threadPreview.fileTransfer") : id);
   const savedName = displayName?.trim();
   if (savedName && savedName !== id) return savedName;

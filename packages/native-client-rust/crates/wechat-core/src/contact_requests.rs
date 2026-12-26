@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use wechat_profile::{ContactRequestMessage, ContactRequestProjection, StagedContactRequest};
 use wechat_protocol::{AcceptContactRequest, ContactRequestTarget, ContactRpc, SendContactRequest};
 
+#[path = "contact_clawbot.rs"]
+mod clawbot;
 #[cfg(test)]
 #[path = "contact_mutation_tests.rs"]
 mod contact_mutation_tests;
@@ -33,7 +35,7 @@ pub use mutation::ContactUpdate;
 use mutation::{Attempt, Receipts};
 pub use notes::ContactRemarkImage;
 pub(crate) use wecom::is_wecom;
-pub(super) use wecom_edits::wecom_chat_setting;
+pub(super) use wecom_edits::contact_chat_setting;
 pub(crate) use wecom_edits::ContactFlag;
 
 #[derive(Clone, Default, Serialize, Deserialize)]

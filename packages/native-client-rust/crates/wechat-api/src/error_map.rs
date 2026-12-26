@@ -145,6 +145,7 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("article_unavailable", StatusCode::BAD_GATEWAY),
     ("article_upstream_rejected", StatusCode::BAD_GATEWAY),
     ("chat_history_item_not_found", StatusCode::NOT_FOUND),
+    ("clawbot_send_unsupported", StatusCode::BAD_REQUEST),
     ("contact_card_avatar_unavailable", StatusCode::NOT_FOUND),
     ("contact_discovery_rejected", StatusCode::BAD_GATEWAY),
     // WeChat refused to change the group's administrators or join approval; nothing changed.

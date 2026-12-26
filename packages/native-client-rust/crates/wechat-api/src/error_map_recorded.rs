@@ -122,6 +122,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "chat_history_item_required",
     ),
     (
+        codes::CLAWBOT_SEND_UNSUPPORTED,
+        400,
+        "clawbot_send_unsupported",
+    ),
+    (
         codes::COMPLETED_UPLOAD_RETRY_NOT_ADMITTED,
         409,
         "completed_upload_retry_not_admitted",

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { messagePresentation, recallText, textMessageLink } from "../src/message-presentation.ts";
+import { messagePresentation, recallText, textMessageLink, textUnavailable } from "../src/message-presentation.ts";
 import { formatSummaryPreview } from "../src/message-summary-text.ts";
 
 test("application text shares display as text and only whole safe URLs become links", () => {
@@ -16,6 +16,13 @@ test("application text shares display as text and only whole safe URLs become li
   for (const body of [null, "", "   "]) assert.equal(messagePresentation({ ...message, body }), "unsupported");
   assert.equal(messagePresentation({ ...message, recall: {} }), "recalled");
   assert.equal(textMessageLink({ ...message, recall: {} }), null);
+});
+
+test("a text share whose text could not be read is told apart from an unknown kind", () => {
+  const message = { type: 49, appMessageType: 1, body: null };
+  assert.equal(textUnavailable(message), true);
+  assert.equal(textUnavailable({ ...message, body: "Shared text" }), false);
+  assert.equal(textUnavailable({ ...message, appMessageType: 2001 }), false);
 });
 
 test("Channels cards, upload notices, and announcements have bounded presentation", () => {

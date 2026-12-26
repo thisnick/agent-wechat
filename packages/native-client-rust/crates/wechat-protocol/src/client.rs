@@ -24,7 +24,7 @@ mod prelogin;
 #[path = "revoke.rs"]
 mod revoke;
 #[path = "status_notify.rs"]
-mod status_notify;
+pub(crate) mod status_notify;
 use crate::errors::{Service, ServiceRejected};
 pub use crate::wire::{
     AddMessage, AppAttachChunk, AppAttachRequest, AvatarBytes, ContactLookup, ContactRecord,

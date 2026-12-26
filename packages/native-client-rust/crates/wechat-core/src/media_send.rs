@@ -228,6 +228,7 @@ impl Core {
                 continue;
             }
             self.progress_media(account, id, index as u64, Some(plan.voice.len() as u64))?;
+            let uploaded = self.upload_clawbot_voice(account, id, plan, index, state)?;
             self.phase_media(account, id, "submitting")?;
             plan.voice[index].status = "submitting".into();
             self.save_send_plan(account, id, plan)?;
@@ -238,9 +239,15 @@ impl Core {
                     destination: &plan.request.thread_id,
                     client_id: &part.client_id,
                     created_at: plan.created_at,
-                    body: MediaBody::Voice {
-                        encoded: &part.encoded,
-                        duration_ms: part.duration_ms,
+                    body: match &uploaded {
+                        Some(upload) => MediaBody::UploadedVoice {
+                            upload,
+                            duration_ms: part.duration_ms,
+                        },
+                        None => MediaBody::Voice {
+                            encoded: &part.encoded,
+                            duration_ms: part.duration_ms,
+                        },
                     },
                     group: None,
                     // If audio longer than 60 seconds is split into several voice notes,
@@ -287,6 +294,34 @@ impl Core {
                 client_id_matches: Some(true),
             },
         )
+    }
+
+    /// Upload one voice note to the CDN for a ClawBot chat, whose send service
+    /// takes a file ID. Other chats take the voice in the send itself.
+    fn upload_clawbot_voice(
+        &self,
+        account: &str,
+        id: &str,
+        plan: &SendPlan,
+        index: usize,
+        state: &mut wechat_protocol::AccountState,
+    ) -> Result<Option<UploadedMedia>> {
+        if !wechat_protocol::byp_sync::is_clawbot_chat(&plan.request.thread_id) {
+            return Ok(None);
+        }
+        self.phase_media(account, id, "uploading")?;
+        let cdn = self
+            .account_upstream(account)?
+            .media_transport_route(state, None)?;
+        self.save_state(account, state)?;
+        let prepared = wechat_protocol::media::PreparedUpload::prepare(
+            &plan.voice[index].encoded,
+            MediaQuality::Voice,
+            "voice.silk",
+            &plan.request.thread_id,
+        )?;
+        // One small request; the job's own progress counts voice notes.
+        cdn.upload(&prepared, &|_, _| Ok(())).map(Some)
     }
 
     /// Upload a file to the CDN, unless an earlier run completed the upload.

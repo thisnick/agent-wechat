@@ -384,6 +384,7 @@ pub(super) fn plaintext_limit(quality: MediaQuality) -> usize {
         MediaQuality::Original
         | MediaQuality::Standard
         | MediaQuality::Thumbnail
+        | MediaQuality::Voice
         | MediaQuality::File => MAX_CDN_TRANSFER_BYTES,
     }
 }

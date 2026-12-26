@@ -82,7 +82,8 @@ pub enum ContactMutation {
         /// Saved label ID.
         label_id: u32,
     },
-    /// Pin, mute or fold a WeCom contact's chat (CGI 806), or star or block a
+    /// Pin, mute or fold a WeCom contact's chat (CGI 806), pin or mute a
+    /// ClawBot chat (CGI 12607), or star or block a
     /// contact, ordinary (CGI 681) or WeCom (CGI 806). Ordinary chats are
     /// pinned, muted and folded through the group route's oplog requests
     /// instead.

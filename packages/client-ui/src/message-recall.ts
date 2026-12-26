@@ -1,4 +1,4 @@
-import { NativeApiError, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
+import { isClawBotChat, NativeApiError, type NativeMessage, type NativeOperation, type NativeWeChatClient } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { patRecallClosed } from "./pats.ts";
 import { pause, readableError } from "./session.ts";
@@ -6,6 +6,7 @@ import { pause, readableError } from "./session.ts";
 export function canRecall(message: NativeMessage): boolean {
   return (
     message.direction === "outgoing" &&
+    !isClawBotChat(message.threadId) &&
     message.type > 0 &&
     message.type < 10000 &&
     !message.recall &&

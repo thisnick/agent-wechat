@@ -40,6 +40,7 @@ impl Core {
             codes::INVALID_IDEMPOTENCY_KEY
         );
         validate_destination(&request.thread_id)?;
+        crate::runtime::clawbot_send::ensure_supported(&request.thread_id, false)?;
         if let Some(quote) = &request.quote {
             quote.validate()?;
         }

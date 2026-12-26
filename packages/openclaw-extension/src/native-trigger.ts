@@ -1,5 +1,5 @@
 // Which received messages can start a model turn, before sender and group policy.
-import { WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
+import { isClawBotChat, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
 
 /** Whether the message mentions this account, from exact metadata only. */
 export function nativeWasMentioned(message: NativeMessage): boolean {
@@ -20,11 +20,12 @@ export const NON_TRIGGER_APP_SUBTYPES: ReadonlySet<number> = new Set([
   WECHAT_APP_SUBTYPE.TRANSFER_VARIANT,
   WECHAT_APP_SUBTYPE.PAT,
 ]);
-/** A message of a kind that can start a turn. */
+/** A message of a kind that can start a turn. A ClawBot answers every message, so answering one would never end. */
 export function nativeTriggerEligible(message: NativeMessage): boolean {
   return (
     message.direction === "incoming" &&
     !!message.senderId &&
+    !isClawBotChat(message.threadId) &&
     [1, 3, 34, 42, 43, 47, 48, 49, 66, 67].includes(message.type) &&
     !(message.type === WECHAT_MESSAGE_TYPE.APP && NON_TRIGGER_APP_SUBTYPES.has(message.appMessageType ?? 0)) &&
     !(message.summary && ["transfer", "red_packet", "split_bill", "file_upload"].includes(message.summary.kind)) &&

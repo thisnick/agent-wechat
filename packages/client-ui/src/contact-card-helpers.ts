@@ -1,4 +1,11 @@
-import type { MessageSummary, NativeContact, NativeSendIntent, NativeThread, NativeWeChatClient } from "@agent-wechat/shared";
+import {
+  isClawBotChat,
+  type MessageSummary,
+  type NativeContact,
+  type NativeSendIntent,
+  type NativeThread,
+  type NativeWeChatClient,
+} from "@agent-wechat/shared";
 import { isDefiniteAdmissionRefusal } from "./admission-errors.ts";
 
 export type ContactCardSummary = Extract<MessageSummary, { kind: "contact_card" }>;
@@ -120,7 +127,8 @@ export function isShareableContactId(username: string | null | undefined): boole
     trimmed.endsWith("@im.chatroom") ||
     trimmed.endsWith("@openim") ||
     trimmed.endsWith("@kefu.openim") ||
-    trimmed.endsWith("@stranger")
+    trimmed.endsWith("@stranger") ||
+    isClawBotChat(trimmed)
   ) {
     return false;
   }
@@ -169,7 +177,7 @@ export type MessageSenderCardTarget = {
   groupId?: string;
 };
 
-/** Resolve the contact-card target for clicking a message's sender avatar, or null if unavailable. */
+/** Resolve the contact-card target for clicking a message's sender avatar, or null if unavailable. A ClawBot has no card: nothing on it applies. */
 export function messageSenderCardTarget(
   message: {
     threadId: string;
@@ -181,7 +189,7 @@ export function messageSenderCardTarget(
 ): MessageSenderCardTarget | null {
   if (message.direction !== "incoming") return null;
   const threadId = message.threadId.trim();
-  if (!threadId) return null;
+  if (!threadId || isClawBotChat(threadId)) return null;
   const isGroup =
     thread?.kind === "group" ||
     thread?.classification?.category === "group" ||

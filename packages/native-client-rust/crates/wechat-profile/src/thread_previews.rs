@@ -54,7 +54,7 @@ impl ProfileReader {
             let flag = num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok());
             let ordinary = if name.ends_with("@chatroom") {
                 joined_group(&fields, flag)
-            } else if openim_chat(&name, &fields) {
+            } else if openim_chat(&name, &fields) || clawbot_chat(&name) {
                 // A WeCom chat keeps its pin in the same bit, whether or not
                 // the person is a saved contact.
                 true
@@ -108,7 +108,9 @@ impl ProfileReader {
             {
                 flag.filter(|flag| flag & 1 != 0)
                     .map(|flag| flag & 0x200 != 0)
-            } else if openim_chat(&name, &fields) {
+            } else if openim_chat(&name, &fields)
+                || clawbot_chat(&name) && contact_not_deleted(&fields)
+            {
                 flag.map(|flag| flag & 0x200 != 0)
             } else {
                 None
@@ -275,6 +277,12 @@ pub(crate) fn joined_group(fields: &RawFields, flag: Option<u32>) -> bool {
 /// met in a group (6).
 fn openim_chat(name: &str, fields: &RawFields) -> bool {
     name.ends_with("@openim") && matches!(num(fields, "local_type"), Some(5 | 6))
+}
+
+/// A WeChat ClawBot chat. Its record keeps the pin and mute in the same bits as
+/// a friend's, whether or not it says the chat is a friend.
+pub(crate) fn clawbot_chat(name: &str) -> bool {
+    name.ends_with("@weclaw")
 }
 
 /// `contact.flag` bit of a folded group.

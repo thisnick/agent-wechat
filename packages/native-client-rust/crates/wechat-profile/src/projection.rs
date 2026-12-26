@@ -280,7 +280,8 @@ pub fn apply_contact_pin_patch(
     let ordinary = if username.ends_with("@chatroom") {
         crate::reader::thread_previews::joined_group(&fields, Some(flag))
     } else {
-        crate::reader::thread_previews::ordinary_direct_chat(username, &fields, Some(flag))
+        crate::reader::thread_previews::clawbot_chat(username)
+            || crate::reader::thread_previews::ordinary_direct_chat(username, &fields, Some(flag))
             || crate::reader::thread_previews::followed_official_account_chat(
                 username,
                 &fields,

@@ -369,18 +369,22 @@ async fn unknown_and_unsupported_chats_are_refused_before_anything_changes() {
         "notifymessage",
         "synthetic@app",
         "synthetic@kefu.openim",
-        "synthetic@weclaw",
     ] {
         lab.empty_chat(thread);
         let refused = lab.mark(thread).await.unwrap_err();
         assert!(codes::ORDINARY_THREAD_REQUIRED.is_in(&refused), "{thread}");
         assert_eq!(lab.row(thread)["markedUnread"], false);
     }
-    for thread in ["filehelper", "room@chatroom", "synthetic@openim"] {
+    for thread in [
+        "filehelper",
+        "room@chatroom",
+        "synthetic@openim",
+        "synthetic@weclaw",
+    ] {
         lab.empty_chat(thread);
         lab.mark(thread).await.unwrap();
     }
-    assert_eq!(lab.upstream.take().len(), 3);
+    assert_eq!(lab.upstream.take().len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -113,6 +113,10 @@ pub enum SyncWork {
     OpenImSyncReset,
     /// A WeChat Work sync request failed or was rejected.
     OpenImSyncFailed,
+    /// A page of ClawBot messages received and staged.
+    ClawBotSyncBatch,
+    /// A ClawBot sync request failed or was rejected.
+    ClawBotSyncFailed,
     /// A WeChat Work contact sync hit its per-trigger page limit.
     OpenImSyncPageLimit,
     /// A WeChat Work lookup or label job failed or was unreadable.
@@ -164,6 +168,8 @@ impl SyncWork {
             Self::OpenImSyncBatch => "openimSyncBatch",
             Self::OpenImSyncReset => "openimSyncReset",
             Self::OpenImSyncFailed => "openimSyncFailed",
+            Self::ClawBotSyncBatch => "clawbotSyncBatch",
+            Self::ClawBotSyncFailed => "clawbotSyncFailed",
             Self::OpenImSyncPageLimit => "openimSyncPageLimit",
             Self::OpenImJobFailed => "openimJobFailed",
             Self::ContactLookupRetrying => "contactLookupRetrying",

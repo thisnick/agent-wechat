@@ -1,3 +1,4 @@
+import { isClawBotChat } from "@agent-wechat/shared";
 import { ChevronRight, Star } from "lucide-react";
 import { ConversationAvatar } from "./avatars.tsx";
 import { CallDetailActions } from "./calls/call-entry.tsx";
@@ -34,7 +35,7 @@ export function Details({
   const callController = state.account ? connection.calls(state.account) : null;
   const ownUsername = state.accounts.find((a) => a.id === state.account)?.ownUsername;
   const isGroup = threadId.endsWith("@chatroom") || isWeComGroupId(threadId);
-  const isDirectPerson = !isGroup && threadId !== "filehelper" && threadId !== ownUsername;
+  const isDirectPerson = !isGroup && !isClawBotChat(threadId) && threadId !== "filehelper" && threadId !== ownUsername;
   const contact = isDirectPerson ? state.contacts.find((c) => c.id === threadId) : undefined;
   const thread = state.threads.find((row) => row.id === threadId);
   const wecom = isDirectPerson && isWeComContact({ id: threadId, classification: contact?.classification ?? thread?.classification });

@@ -6,6 +6,7 @@ import { ConversationAvatar, HubAvatar } from "./avatars.tsx";
 import {
   canCombineMessage,
   canForwardMessage,
+  canForwardTo,
   forwardAttemptKey,
   forwardMessagePreviewText,
   shouldResetForwardKey,
@@ -141,7 +142,9 @@ export function ForwardMessagesDialog({
   const allCombinable = useMemo(() => messages.length > 0 && messages.every(canCombineMessage), [messages]);
   const [mode, setMode] = useState<MessageForwardMode>(() => (initialMode === "combine" && allCombinable ? "combine" : "separate"));
   const [query, setQuery] = useState("");
-  const [selectedDest, setSelectedDest] = useState<string | null>(null);
+  const [chosenDest, setSelectedDest] = useState<string | null>(null);
+  // Switching to a combined forward drops a chat that does not take one.
+  const selectedDest = chosenDest && canForwardTo(chosenDest, mode, messages) ? chosenDest : null;
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -166,6 +169,7 @@ export function ForwardMessagesDialog({
     const recent: DestinationOption[] = [];
     for (const thread of snap.threads) {
       seen.add(thread.id);
+      if (!canForwardTo(thread.id, mode, messages)) continue;
       const label = resolveName(thread.id);
       if (q && !label.toLowerCase().includes(q) && !thread.id.toLowerCase().includes(q) && !(thread.displayName ?? "").toLowerCase().includes(q)) {
         continue;
@@ -183,7 +187,7 @@ export function ForwardMessagesDialog({
     for (const contact of snap.contacts) {
       if (seen.has(contact.id)) continue;
       if (ownUsername && contact.id === ownUsername) continue;
-      if (!isShareableContact(contact)) continue;
+      if (!isShareableContact(contact) || !canForwardTo(contact.id, mode, messages)) continue;
       const label = contact.displayName?.trim() || contact.nickname?.trim() || contact.id;
       if (
         q &&
@@ -202,7 +206,7 @@ export function ForwardMessagesDialog({
       });
     }
     return { recentOptions: recent, contactOptions: contacts };
-  }, [snap.threads, snap.contacts, snap.accounts, account, query, resolveName]);
+  }, [snap.threads, snap.contacts, snap.accounts, account, query, resolveName, mode, messages]);
 
   async function confirmForward() {
     if (!selectedDest || busy || messageIds.length === 0) return;

@@ -13,7 +13,7 @@ import { formatLocale, t } from "./i18n.ts";
 import { LocationMessage } from "./location-message.tsx";
 import { MediaCard } from "./media.tsx";
 import { MessageActions } from "./message-actions.tsx";
-import { messagePresentation, recallText, textMessageLink } from "./message-presentation.ts";
+import { messagePresentation, recallText, textMessageLink, textUnavailable } from "./message-presentation.ts";
 import { MessageSummaryCard } from "./message-summary.tsx";
 import { MessageTranslationPanel } from "./message-translation.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
@@ -371,7 +371,7 @@ export function Message({
               )
             ) : (
               <div className="bubble unsupported-message">
-                <p>{t("main.wechatMessageTypeIsnT")}</p>
+                <p>{textUnavailable(m) ? t("main.textUnavailable") : t("main.wechatMessageTypeIsnT")}</p>
               </div>
             )}
           </div>

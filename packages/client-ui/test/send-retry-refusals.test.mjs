@@ -549,3 +549,25 @@ test("media and batch sends: 404 check -> first request lands -> sign out -> Ret
   assert.deepEqual([...batchLoaded], ["m-b1", "m-b2", "m-b3"]);
   assert.equal(batchSubmits, 2);
 });
+
+test("a text over 64 KiB is refused before it is sent", async (t) => {
+  const lengths = [];
+  const hub = new HubSession(
+    makeClient({
+      sendText: async (_account, _thread, text) => {
+        lengths.push(text.length);
+        return receipt();
+      },
+      send: async () => receipt(),
+    }),
+  );
+  t.after(() => hub.close());
+  await hub.activate("a");
+  await hub.select("peer");
+  const longest = "a".repeat(65536);
+  assert.equal(await hub.send(`${longest}a`), false);
+  assert.match(hub.snapshot().error, /too long/);
+  assert.equal(hub.snapshot().sends.length, 0);
+  assert.equal(await hub.send(longest), true);
+  assert.deepEqual(lengths, [65536]);
+});

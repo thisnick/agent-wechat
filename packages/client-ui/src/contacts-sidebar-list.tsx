@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Star, Tag } from "lucide-react";
-import type { NativeContact } from "@agent-wechat/shared";
+import { isClawBotChat, type NativeContact } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import type { RequestSelection } from "./contact-requests.tsx";
 import { HubAvatar } from "./avatars.tsx";
@@ -44,14 +44,16 @@ function ContactRow({
           <p className="preview">{secondary}</p>
         </div>
       </button>
-      <button
-        type="button"
-        className="contact-list-details icon-btn"
-        aria-label={t("contactsUi.detailsFor", { name: displayName })}
-        onClick={() => setRequestSelection({ contact: { id: contact.id, displayName } })}
-      >
-        <Icon name="panel" />
-      </button>
+      {!isClawBotChat(contact.id) && (
+        <button
+          type="button"
+          className="contact-list-details icon-btn"
+          aria-label={t("contactsUi.detailsFor", { name: displayName })}
+          onClick={() => setRequestSelection({ contact: { id: contact.id, displayName } })}
+        >
+          <Icon name="panel" />
+        </button>
+      )}
     </div>
   );
 }

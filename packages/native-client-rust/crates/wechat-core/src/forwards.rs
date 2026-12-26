@@ -17,6 +17,8 @@ use wechat_protocol::forward::{
     MAX_COMBINE_FORWARD_ITEMS, MAX_FORWARD_APP_MSG_XML_BYTES,
 };
 
+#[path = "forward_clawbot.rs"]
+mod clawbot;
 #[path = "forward_combine.rs"]
 mod combine;
 use combine::plan_combined_record;
@@ -1187,6 +1189,7 @@ impl Core {
             });
         }
 
+        clawbot::ensure_forward_supported(&request.destination, &steps, &messages)?;
         if !allow_media
             && steps.iter().any(|s| {
                 matches!(

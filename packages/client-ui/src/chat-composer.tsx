@@ -1,5 +1,5 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import type { QuoteSendReference } from "@agent-wechat/shared";
+import { isClawBotChat, type QuoteSendReference } from "@agent-wechat/shared";
 import { richText, t } from "./i18n.ts";
 import type { Connection } from "./connection.ts";
 import type { HubSession, SessionState } from "./session.ts";
@@ -108,6 +108,8 @@ export function ChatComposer({
   mentionProblems: Record<string, boolean>;
   setMentionProblems: Dispatch<SetStateAction<Record<string, boolean>>>;
 }) {
+  // The ClawBot send service takes text and media, not stickers, contact cards, locations or sets.
+  const clawBot = isClawBotChat(state.selected);
   const replyQuote = reply ? buildQuoteSendReference(reply) : undefined;
   const replyPlan = planComposerReply({
     hasReply: !!reply,
@@ -163,9 +165,13 @@ export function ChatComposer({
               focusMessage();
             }}
             quality={(original) => connection.attachmentDrafts.quality(state.account!, state.selected!, original ? "original" : "normal")}
-            asSet={(value) => {
-              if (state.account && state.selected) connection.attachmentDrafts.asSet(state.account, state.selected, value);
-            }}
+            asSet={
+              clawBot
+                ? undefined
+                : (value) => {
+                    if (state.account && state.selected) connection.attachmentDrafts.asSet(state.account, state.selected, value);
+                  }
+            }
           />
           {attachmentSendError?.target === draftKey && (
             <p className="attachment-error" role="alert">
@@ -274,7 +280,7 @@ export function ChatComposer({
           )}
           <div className="composer-bottom">
             <div className="composer-tools" role="group" aria-label={t("main.messageActions")}>
-              {state.account && state.capabilities.stickers === true && (
+              {state.account && !clawBot && state.capabilities.stickers === true && (
                 <StickerPicker
                   key={`sticker:${JSON.stringify([state.account, state.selected])}`}
                   connection={connection}
@@ -312,7 +318,7 @@ export function ChatComposer({
                 disabled={!inlineCapable || !active}
                 onClick={() => setMentionOpen((value) => value + 1)}
               />
-              {state.account && state.capabilities.contactCardSend === true && (
+              {state.account && !clawBot && state.capabilities.contactCardSend === true && (
                 <ContactCardPicker
                   key={`contact-card:${JSON.stringify([state.account, state.selected])}`}
                   connection={connection}
@@ -324,7 +330,7 @@ export function ChatComposer({
                   }}
                 />
               )}
-              {state.account && state.selected && state.capabilities.locationSend === true && (
+              {state.account && state.selected && !clawBot && state.capabilities.locationSend === true && (
                 <LocationPinStarter
                   key={`location-pin:${JSON.stringify([state.account, state.selected])}`}
                   connection={connection}

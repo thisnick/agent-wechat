@@ -81,8 +81,7 @@ pub struct ThreadUnreadMark {
 
 /// Whether the official client offers "Mark as Unread" for this chat and this
 /// daemon can send it: not the folded-chat and service holders, official and
-/// business accounts, customer-service chats and `@app` peers. `@weclaw` chats
-/// use a transport this daemon doesn't have.
+/// business accounts, customer-service chats and `@app` peers.
 fn supports_unread_mark(reader: &ProfileReader, thread: &str) -> Result<bool> {
     if matches!(
         thread,
@@ -106,10 +105,7 @@ fn supports_unread_mark(reader: &ProfileReader, thread: &str) -> Result<bool> {
     Ok(!matches!(
         peer.category,
         PeerCategory::Business | PeerCategory::OpenimCustomerService
-    ) && !matches!(
-        peer.namespace,
-        PeerNamespace::OpenimCustomerService | PeerNamespace::Weclaw
-    ))
+    ) && peer.namespace != PeerNamespace::OpenimCustomerService)
 }
 
 impl Core {

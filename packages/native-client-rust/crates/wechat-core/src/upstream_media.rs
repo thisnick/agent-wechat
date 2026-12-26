@@ -404,6 +404,11 @@ pub enum MediaBody<'a> {
         encoded: &'a [u8],
         duration_ms: u32,
     },
+    /// A voice note already on the CDN, for a ClawBot chat.
+    UploadedVoice {
+        upload: &'a UploadedMedia,
+        duration_ms: u32,
+    },
 }
 pub struct MediaSubmission<'a> {
     pub destination: &'a str,

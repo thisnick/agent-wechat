@@ -8,6 +8,14 @@ const wechat_protocol::MAX_CONTACT_REMARK_IMAGE_BYTES | usize | Largest remark i
 const wechat_protocol::MAX_GROUP_ANNOUNCEMENT_CHARS | usize | Longest announcement the Linux editor saves, in characters.
 const wechat_protocol::MAX_MESSAGE_BYTES | usize | MISSING DOC
 const wechat_protocol::ServiceRejected::SESSION_REJECTED | i32 | Code the session boundaries return when they no longer accept the account's credentials.
+const wechat_protocol::byp_contact::CONTACT_CGI | u16 | The command number of `bypgetcontact`.
+const wechat_protocol::byp_contact::CONTACT_LIMIT | usize | Most chats one `bypgetcontact` asks for.
+const wechat_protocol::byp_contact::OPLOG_CGI | u16 | The command number of `bypoplog`.
+const wechat_protocol::byp_send::CGI | u16 | The command number of `bypsend`.
+const wechat_protocol::byp_send::PATH | &str | The short-link path of `bypsend`.
+const wechat_protocol::byp_sync::CGI | u16 | The command number of `bypsync`.
+const wechat_protocol::byp_sync::CLAWBOT_SELECTOR | u32 | The selector that carries ClawBot chats.
+const wechat_protocol::byp_sync::PATH | &str | The short-link path of `bypsync`.
 const wechat_protocol::calls::app_session::AUTH_COMMAND | u16 | MISSING DOC
 const wechat_protocol::calls::app_session::AUTH_PATH | &str | MISSING DOC
 const wechat_protocol::calls::legacy::DEFAULT_LINUX_CAP_INFO | [u8; 36] | Default 36-byte legacy VoIP capability structure advertised in `VoipAck` and `VoipAnswer` (`VoipRelayData` type `3`), advertising both wideband SILK (`0x2`) and wideband Opus (`0x40000`) in `u32[4]`.
@@ -253,6 +261,8 @@ enum wechat_protocol::GroupPinChange | #[non_exhaustive] enum | One pin or unpin
 enum wechat_protocol::LoginStatus | enum | MISSING DOC
 enum wechat_protocol::Service | #[non_exhaustive] enum | The response boundary that reported a non-zero service code.
 enum wechat_protocol::SessionMark | enum | What a [`SessionMarkNotification`] tells the account's other devices.
+enum wechat_protocol::byp_contact::ChatSetting | enum | A ClawBot chat's setting that `bypoplog` changes.
+enum wechat_protocol::byp_send::ClawBotMessage | enum | What to send to a ClawBot chat.
 enum wechat_protocol::calls::audio_packet::LiveMediaError | #[non_exhaustive] enum | Why a `Live96` call failed, for the causes that callers handle differently.
 enum wechat_protocol::calls::audio_packet::TransmitScope | enum | The owner must establish a fresh media generation before authorizing sends. The legacy relay scope trades cross-direction audio nonce uniqueness for interoperability with peers that share media key material. It also permits authenticated receive nonce reuse and 16-bit modular receive windows on `Live96` (`0x96`) streams, with bounded active-window ciphertext replay filtering. Outbound 16-bit sequence wrapping remains disabled by default unless enabled via [`Live96::set_allow_legacy_wrap`].
 enum wechat_protocol::calls::host_policy::CallHostPolicy | enum | MISSING DOC
@@ -637,6 +647,17 @@ field wechat_protocol::business::Prelogin::request | alloc::vec::Vec<u8> | MISSI
 field wechat_protocol::business::PublicProfile::point | alloc::vec::Vec<u8> | MISSING DOC
 field wechat_protocol::business::PublicProfile::signature_pem | alloc::string::String | MISSING DOC
 field wechat_protocol::business::PublicProfile::version | u16 | MISSING DOC
+field wechat_protocol::byp_send::ClawBotMessage::File::0 | alloc::boxed::Box<wechat_protocol::media::UploadedMedia> | -
+field wechat_protocol::byp_send::ClawBotMessage::Image::0 | alloc::boxed::Box<wechat_protocol::media::UploadedImage> | -
+field wechat_protocol::byp_send::ClawBotMessage::Text::0 | alloc::string::String | -
+field wechat_protocol::byp_send::ClawBotMessage::Video::play_seconds | u32 | Its length in whole seconds, at least 1.
+field wechat_protocol::byp_send::ClawBotMessage::Video::upload | alloc::boxed::Box<wechat_protocol::media::UploadedVideo> | The uploaded video and thumbnail.
+field wechat_protocol::byp_send::ClawBotMessage::Voice::duration_ms | u32 | Its length in milliseconds, at least 1.
+field wechat_protocol::byp_send::ClawBotMessage::Voice::upload | alloc::boxed::Box<wechat_protocol::media::UploadedMedia> | The uploaded recording.
+field wechat_protocol::byp_sync::BypSyncPage::messages | alloc::vec::Vec<alloc::vec::Vec<u8>> | The ClawBot messages, encoded as NewSync's command 5 carries them.
+field wechat_protocol::byp_sync::BypSyncPage::more | bool | Whether the server has more for this selector.
+field wechat_protocol::byp_sync::BypSyncPage::position | alloc::vec::Vec<u8> | The position to send with the next request.
+field wechat_protocol::byp_sync::BypSyncPage::skipped | alloc::vec::Vec<alloc::vec::Vec<u8>> | The raw items that are no ClawBot message: other commands and chats, and items this build cannot read. One of them never holds up the page.
 field wechat_protocol::calls::app_frame::AppFrameParameters::app_config_version | u32 | MISSING DOC
 field wechat_protocol::calls::app_frame::AppFrameParameters::cloud_device_id | &'a [u8] | MISSING DOC
 field wechat_protocol::calls::app_frame::AppFrameParameters::host_client_version | u32 | MISSING DOC
@@ -2436,6 +2457,7 @@ fn wechat_protocol::AsyncAccountRequest::channels_media | async fn(&mut self, po
 fn wechat_protocol::AsyncAccountRequest::channels_page | async fn(&mut self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::channels_ticket | async fn(&mut self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once.
 fn wechat_protocol::AsyncAccountRequest::check_voice_trans | async fn(&mut self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio.
+fn wechat_protocol::AsyncAccountRequest::clawbot_sync | async fn(&mut self, position: &[u8]) -> anyhow::Result<wechat_protocol::byp_sync::BypSyncPage> | Read the ClawBot page after `position` (CGI 3673, `bypsync`).
 fn wechat_protocol::AsyncAccountRequest::clear_text_status | async fn(&mut self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967).
 fn wechat_protocol::AsyncAccountRequest::click_official_account_menu | async fn(&mut self, username: &str, button_id: u32, key: &str) -> anyhow::Result<()> | Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::AsyncAccountRequest::contact_rpc_raw | async fn(&mut self, request: &wechat_protocol::client::contact_requests::ContactRpc) -> anyhow::Result<alloc::vec::Vec<u8>> | Return protected authenticated contact reply bytes before interpretation.
@@ -2492,6 +2514,8 @@ fn wechat_protocol::AsyncAccountRequest::moments_timeline | async fn(&mut self, 
 fn wechat_protocol::AsyncAccountRequest::moments_user_page | async fn(&mut self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album.
 fn wechat_protocol::AsyncAccountRequest::moments_user_page_with_pinned | async fn(&mut self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<(wechat_protocol::moments::pages::UserPage, wechat_protocol::moments::pins::PinnedPage)> | Read one page of one person's Moments album with the pinned posts it carries.
 fn wechat_protocol::AsyncAccountRequest::mutate_custom_sticker | async fn(&mut self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved membership/placement intent and return the raw reply.
+fn wechat_protocol::AsyncAccountRequest::notify_clawbot_mark | async fn(&mut self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices a ClawBot chat was marked unread, or that its mark was taken away, once.
+fn wechat_protocol::AsyncAccountRequest::notify_clawbot_read | async fn(&mut self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices a ClawBot chat was read, once.
 fn wechat_protocol::AsyncAccountRequest::notify_moment_notices_read | async fn(&mut self, request: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices were read.
 fn wechat_protocol::AsyncAccountRequest::notify_read_session | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the server a conversation was read.
 fn wechat_protocol::AsyncAccountRequest::notify_session_mark | async fn(&mut self, request: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that a conversation was marked unread or read.
@@ -2513,6 +2537,7 @@ fn wechat_protocol::AsyncAccountRequest::resolve_web_a8key | async fn(&mut self,
 fn wechat_protocol::AsyncAccountRequest::search_contact | async fn(&mut self, query: &str) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactSearchResult> | Discover a contact by WeChat ID; does not establish friendship.
 fn wechat_protocol::AsyncAccountRequest::send_app_msg_guarded | async fn<F>(&mut self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one type-`49` application message over CGI `222` with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_app_msg_with_source | async fn(&mut self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Send one app message with AppMsg field 12 (msgsource), as a Group Note is sent, and read the server create time from the reply.
+fn wechat_protocol::AsyncAccountRequest::send_clawbot | async fn<F>(&mut self, destination: &str, client_id: &str, message: wechat_protocol::byp_send::ClawBotMessage, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Send one message to a ClawBot chat with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_contact_card_guarded | async fn<F>(&mut self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Submit one contact-card message (`Type` 42, 66, or 67) with a final check right before transport handoff.
 fn wechat_protocol::AsyncAccountRequest::send_contact_request | async fn(&mut self, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Submit a friend request once, without profile writeback.
 fn wechat_protocol::AsyncAccountRequest::send_file | async fn(&mut self, destination: &str, client_id: &str, created_at: u32, upload: &wechat_protocol::media::UploadedMedia, reservation: core::option::Option<&wechat_protocol::file_upload::FileUploadReservation>) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit an uploaded file.
@@ -2592,6 +2617,7 @@ fn wechat_protocol::NativeClient::channels_media | async fn(&self, post: &wechat
 fn wechat_protocol::NativeClient::channels_page | async fn(&self, post: &wechat_protocol::client::channels::ChannelsPost) -> anyhow::Result<wechat_protocol::client::channels::ChannelsPage> | Request the authenticated page address for a Channels post. Submitted once.
 fn wechat_protocol::NativeClient::channels_ticket | async fn(&self) -> anyhow::Result<wechat_protocol::client::channels::ChannelsTicket> | Request a new H5 ticket for Channels post lookups. Submitted once, without renewal or retry.
 fn wechat_protocol::NativeClient::check_voice_trans | async fn(&self, input: &wechat_protocol::voice_trans::VoiceTransInput) -> anyhow::Result<wechat_protocol::voice_trans::CheckVoiceReply> | Ask whether the service has the text of a voice note or wants its audio (`checkvoicetrans`).
+fn wechat_protocol::NativeClient::clawbot_sync | async fn(&self, position: &[u8]) -> anyhow::Result<wechat_protocol::byp_sync::BypSyncPage> | Read the ClawBot page after `position` (CGI 3673, `bypsync`).
 fn wechat_protocol::NativeClient::clear_text_status | async fn(&self, status_id: &str) -> anyhow::Result<()> | End the currently active 24-hour status (`textstatusdeleteselfhistory`, CGI 5967, `scene = 1`).
 fn wechat_protocol::NativeClient::click_official_account_menu | async fn(&self, username: &str, button_id: u32, key: &str) -> anyhow::Result<()> | Trigger a custom menu click button on an Official Account (`clickcommand`, CGI 359).
 fn wechat_protocol::NativeClient::complete_login_async | async fn(&self, attempt: &mut wechat_protocol::client::LoginAttempt) -> anyhow::Result<wechat_protocol::client::AccountState> | Asynchronously exchange an approved challenge for secret account credentials once using this client's [`crate::transport::ProtocolTransport`].
@@ -2653,6 +2679,8 @@ fn wechat_protocol::NativeClient::moments_timeline | async fn(&self, request: &w
 fn wechat_protocol::NativeClient::moments_user_page | async fn(&self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<wechat_protocol::moments::pages::UserPage> | Read one page of one person's Moments album, the account's own included.
 fn wechat_protocol::NativeClient::moments_user_page_with_pinned | async fn(&self, request: &wechat_protocol::moments::pages::UserPageRequest) -> anyhow::Result<(wechat_protocol::moments::pages::UserPage, wechat_protocol::moments::pins::PinnedPage)> | [`Self::moments_user_page`] together with the pinned posts the reply carries, which the official client reads from an album's first page.
 fn wechat_protocol::NativeClient::mutate_custom_sticker | async fn(&self, id: &str, action: &wechat_protocol::custom_stickers::CustomStickerMutation) -> anyhow::Result<alloc::vec::Vec<u8>> | Submit one journaled Saved mutation and return the original response even on service rejection. Retain it before decoding and then refresh the list. A transport error after submission leaves an uncertain outcome.
+fn wechat_protocol::NativeClient::notify_clawbot_mark | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices a ClawBot chat was marked unread, or that its mark was taken away, once.
+fn wechat_protocol::NativeClient::notify_clawbot_read | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices a ClawBot chat was read, once.
 fn wechat_protocol::NativeClient::notify_moment_notices_read | async fn(&self, notification: &wechat_protocol::client::status_notify::MomentNoticesReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell other devices of this account that Moments notices up to `notification.max_create_time` were read (`statusnotify`, opcode 7).
 fn wechat_protocol::NativeClient::notify_read_session | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionReadNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | MISSING DOC
 fn wechat_protocol::NativeClient::notify_session_mark | async fn(&self, notification: &wechat_protocol::client::status_notify::SessionMarkNotification) -> anyhow::Result<wechat_protocol::client::status_notify::SessionReadReply> | Tell the account's other devices that a conversation was marked unread, or read without naming a message. Sent once; the server does not echo the mark back to this session, so the caller records it locally.
@@ -2685,6 +2713,7 @@ fn wechat_protocol::NativeClient::search_contact | async fn(&self, query: &str) 
 fn wechat_protocol::NativeClient::send_app_msg | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Submit one type-`49` application message (such as a forwarded link, Channels card, or combine-and-forward `49/19` record) over CGI `222` (`/cgi-bin/micromsg-bin/sendappmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, params: &wechat_protocol::forward::AppMsgSendParams, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one type-`49` application message over CGI `222` with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_app_msg_with_source | async fn(&self, params: &wechat_protocol::forward::AppMsgSendParams, msg_source: core::option::Option<&str>) -> anyhow::Result<wechat_protocol::forward::AppMsgSendReply> | Submit one type-`49` application message over CGI `222` with AppMsg field `12` (msgsource), as the official client sends a Group Note, and read the server create time from the reply. No automatic renewal or retry is performed; a lost reply is an uncertain outcome.
+fn wechat_protocol::NativeClient::send_clawbot | async fn<F>(&self, destination: &str, client_id: &str, message: wechat_protocol::byp_send::ClawBotMessage, before_submit: F) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + wechat_protocol::transport::MaybeSend + 'static | Send one message to a ClawBot chat (CGI 3862, `bypsend`), checking `before_submit` right before transport handoff. No retry is performed.
 fn wechat_protocol::NativeClient::send_contact_card | async fn(&self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32) -> anyhow::Result<wechat_protocol::wire::TextSendResult> | Submit one contact-card message (`Type` 42, 66, or 67) over CGI `522` (`/cgi-bin/micromsg-bin/newsendmsg`). No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_contact_card_guarded | #[cfg(not(target_arch = \"wasm32\"))] async fn<F>(&self, destination: &str, content: &str, msg_type: u32, created_at: u32, client_message_id: u32, before_submit: F) -> anyhow::Result<wechat_protocol::wire::TextSendResult> where F: core::ops::function::FnOnce() -> anyhow::Result<()> + core::marker::Send + 'static | Submit one contact-card message with a final pre-submission guard invoked right before transport handoff. No automatic renewal or retry is performed.
 fn wechat_protocol::NativeClient::send_contact_request | async fn(&self, input: &wechat_protocol::client::contact_requests::SendContactRequest) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRequestReply> | Submit one request; the embedding application owns journals and profile writeback.
@@ -2754,6 +2783,14 @@ fn wechat_protocol::business::pack | fn(policy: wechat_protocol::business::Packe
 fn wechat_protocol::business::prelogin_packet | fn(prelogin: &wechat_protocol::business::Prelogin, cgi: u16, key_version: u16, cookie: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::business::profile_for_region | fn(region: u32) -> anyhow::Result<wechat_protocol::business::PublicProfile> | MISSING DOC
 fn wechat_protocol::business::split | fn(input: &[u8]) -> anyhow::Result<wechat_protocol::business::Envelope> | MISSING DOC
+fn wechat_protocol::byp_contact::contacts_request | fn(state: &wechat_protocol::client::AccountState, chats: &[alloc::string::String]) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The request for the records of up to [`CONTACT_LIMIT`] ClawBot chats.
+fn wechat_protocol::byp_contact::contacts_response | fn(raw: &[u8]) -> anyhow::Result<alloc::vec::Vec<wechat_protocol::wire::ContactRecord>> | The records in a reply. A refusal is an error.
+fn wechat_protocol::byp_contact::setting_request | fn(state: &wechat_protocol::client::AccountState, chat: &str, setting: wechat_protocol::byp_contact::ChatSetting, on: bool) -> anyhow::Result<wechat_protocol::client::contact_requests::ContactRpc> | The request that turns a ClawBot chat's setting on or off.
+fn wechat_protocol::byp_send::request | fn(state: &wechat_protocol::client::AccountState, destination: &str, client_id: &str, message: &wechat_protocol::byp_send::ClawBotMessage) -> anyhow::Result<alloc::vec::Vec<u8>> | The request that sends one message to `destination`.
+fn wechat_protocol::byp_send::response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::media_send::MediaSendResult> | Read a reply: a result code and the server's ID for the message. It repeats neither the chat nor the client ID, so the exchange itself ties it to its request.
+fn wechat_protocol::byp_sync::is_clawbot_chat | fn(id: &str) -> bool | Whether this chat is a WeChat ClawBot chat.
+fn wechat_protocol::byp_sync::request | fn(state: &wechat_protocol::client::AccountState, position: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | The request for the page after `position`, which is empty the first time.
+fn wechat_protocol::byp_sync::response | fn(raw: &[u8]) -> anyhow::Result<wechat_protocol::byp_sync::BypSyncPage> | Read a reply. A refusal, or a reply without a position, is an error and leaves the position unchanged.
 fn wechat_protocol::calls::app_frame::TaskFrame::decode | fn(raw: &[u8], expected_command: u32) -> anyhow::Result<Self> | MISSING DOC
 fn wechat_protocol::calls::app_frame::TaskFrame::encode | fn(&self) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::calls::app_frame::decode_transfer_reply | fn(session: &wechat_protocol::calls::app_session::AppSession, current: wechat_protocol::calls::app_session::AppAuthority, operation: wechat_protocol::calls::signaling::CallOperation, delegate: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | Parse an authenticated successful host11421 CommonResponse body. Every inner result remains independently checked, including delegate/task/app/Cloud. Return the Cloud operation body only after successful complete framing.
@@ -3492,6 +3529,8 @@ fn wechat_protocol::protobuf::scalar | fn(fields: &[wechat_protocol::protobuf::F
 fn wechat_protocol::protobuf::uint | fn(number: u32, value: u64) -> alloc::vec::Vec<u8> | MISSING DOC
 fn wechat_protocol::protobuf::unbuffer | fn(input: &[u8]) -> anyhow::Result<alloc::vec::Vec<u8>> | MISSING DOC
 fn wechat_protocol::protobuf::varint | fn(value: u64) -> alloc::vec::Vec<u8> | MISSING DOC
+fn wechat_protocol::push::Notification::is_clawbot_contact_notice | fn(&self) -> bool | True for a [`CLAWBOT_CONTACT_NOTICE`]: read the contact records of the ClawBot chats again (CGI 15915).
+fn wechat_protocol::push::Notification::is_clawbot_notice | fn(&self) -> bool | True for a [`CLAWBOT_NOTICE`]: read the ClawBot stream (CGI 3673).
 fn wechat_protocol::push::Notification::is_contact_notice | fn(&self) -> bool | True for a longlink 356 ReliableNotify whose biz bitmask has bit 11: run the contact drain (CGI 8674) with scene 3 and this notification's `selector` as the notify sequence, 0 when the notice carries none or it doesn't fit in 32 bits.
 fn wechat_protocol::push::Notification::is_favorites_notice | fn(&self) -> bool | True for a [`FAVORITES_NOTIFY_COMMAND`] notification.
 fn wechat_protocol::push::Notification::is_openim_contact_notice | fn(&self) -> bool | True for an [`OPENIM_CONTACT_NOTICE`]: run CGI 15031 with scene 3 and this notification's `selector` as the notify sequence.
@@ -3723,6 +3762,9 @@ impl core::clone::Clone for wechat_protocol::SyncCommand | impl | -
 impl core::clone::Clone for wechat_protocol::TextSendOptions | impl | -
 impl core::clone::Clone for wechat_protocol::TextSendResult | impl | -
 impl core::clone::Clone for wechat_protocol::VoiceChunk | impl | -
+impl core::clone::Clone for wechat_protocol::byp_contact::ChatSetting | impl | -
+impl core::clone::Clone for wechat_protocol::byp_send::ClawBotMessage | impl | -
+impl core::clone::Clone for wechat_protocol::byp_sync::BypSyncPage | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::clone::Clone for wechat_protocol::calls::app_session::AppSession | impl | -
 impl core::clone::Clone for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
@@ -4106,6 +4148,8 @@ impl core::cmp::Eq for wechat_protocol::SessionReadNotification | impl | -
 impl core::cmp::Eq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerId | impl | -
 impl core::cmp::Eq for wechat_protocol::StickerPackId | impl | -
+impl core::cmp::Eq for wechat_protocol::byp_contact::ChatSetting | impl | -
+impl core::cmp::Eq for wechat_protocol::byp_sync::BypSyncPage | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::Eq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4413,6 +4457,8 @@ impl core::cmp::PartialEq for wechat_protocol::SessionReadNotification | impl | 
 impl core::cmp::PartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerId | impl | -
 impl core::cmp::PartialEq for wechat_protocol::StickerPackId | impl | -
+impl core::cmp::PartialEq for wechat_protocol::byp_contact::ChatSetting | impl | -
+impl core::cmp::PartialEq for wechat_protocol::byp_sync::BypSyncPage | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::cmp::PartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -4850,6 +4896,8 @@ impl core::fmt::Debug for wechat_protocol::StickerId | impl | -
 impl core::fmt::Debug for wechat_protocol::StickerPackId | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendOptions | impl | -
 impl core::fmt::Debug for wechat_protocol::TextSendResult | impl | -
+impl core::fmt::Debug for wechat_protocol::byp_contact::ChatSetting | impl | -
+impl core::fmt::Debug for wechat_protocol::byp_sync::BypSyncPage | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::fmt::Debug for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -5196,6 +5244,7 @@ impl core::marker::Copy for wechat_protocol::OpenImServiceError | impl | -
 impl core::marker::Copy for wechat_protocol::Service | impl | -
 impl core::marker::Copy for wechat_protocol::ServiceRejected | impl | -
 impl core::marker::Copy for wechat_protocol::SessionMark | impl | -
+impl core::marker::Copy for wechat_protocol::byp_contact::ChatSetting | impl | -
 impl core::marker::Copy for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::marker::Copy for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::Copy for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -5322,6 +5371,8 @@ impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadNotificat
 impl core::marker::StructuralPartialEq for wechat_protocol::SessionReadReply | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerId | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::StickerPackId | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::byp_contact::ChatSetting | impl | -
+impl core::marker::StructuralPartialEq for wechat_protocol::byp_sync::BypSyncPage | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::app_session::AppAuthority | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::LiveMediaError | impl | -
 impl core::marker::StructuralPartialEq for wechat_protocol::calls::audio_packet::MediaContext | impl | -
@@ -6059,6 +6110,9 @@ impl wechat_protocol::transport::StreamTransport for wechat_protocol::transport:
 impl wechat_protocol::transport::TaskSpawner for wechat_protocol::transport::TokioSpawner | impl | -
 mod wechat_protocol | - | Connect to WeChat, authenticate, synchronize and submit messages with [`NativeClient`].
 mod wechat_protocol::business | - | Business encryption is separate from authenticated MMTLS records.
+mod wechat_protocol::byp_contact | - | The contact records of WeChat ClawBot (`@weclaw`) chats, `bypgetcontact` (CGI 15915), and the settings kept in them, `bypoplog` (CGI 12607). A record is an ordinary contact record: the chat's name, and its pin and mute as bits of the contact flag.
+mod wechat_protocol::byp_send | - | `bypsend` (CGI 3862), the send service of WeChat ClawBot (`@weclaw`) chats. Images, videos, files and voice notes are uploaded to the CDN first, as for an ordinary chat; the message then carries the file ID and key.
+mod wechat_protocol::byp_sync | - | `bypsync` (CGI 3673), the sync stream that carries WeChat ClawBot (`@weclaw`) chats. The official client runs it for a ReliableNotify with action 2. It has its own position, separate from the message SyncKey.
 mod wechat_protocol::calls | - | Call signaling codecs, authenticated host routes and media packet transforms.
 mod wechat_protocol::calls::app_frame | - | Selected call-app task framing. Only the explicitly negotiated crypto0 app session is supported. Host transport authentication and media AEAD are separate. These functions prepare/parse bytes; they do not send or retry an operation.
 mod wechat_protocol::calls::app_session | - | Generic call-app authentication messages and the negotiated unencrypted app session. Host MMTLS authentication remains required. No socket or credential persistence is performed here; app encryption is distinct from media AEAD.
@@ -6190,6 +6244,7 @@ struct wechat_protocol::business::Envelope | struct { public fields } | MISSING 
 struct wechat_protocol::business::PacketPolicy | struct<'a> { public fields } | MISSING DOC
 struct wechat_protocol::business::Prelogin | struct { private fields } | MISSING DOC
 struct wechat_protocol::business::PublicProfile | struct { public fields } | MISSING DOC
+struct wechat_protocol::byp_sync::BypSyncPage | struct { public fields } | One accepted page.
 struct wechat_protocol::calls::app_frame::AppFrameParameters | struct<'a> { public fields } | Selected SDK/device and host configuration. The app's cloud-device string is distinct from its fresh 32-byte auth device and the host account device ID.
 struct wechat_protocol::calls::app_frame::TaskFrame | struct { public fields } | A decoded app task header. Values may contain private identities, so no Debug.
 struct wechat_protocol::calls::app_session::AppAuthority | struct { public fields } | Accepted account/logout binding chosen by the account owner, not values recovered from an unauthenticated server message. It is not a session key.
@@ -6582,6 +6637,7 @@ variant wechat_protocol::Service::Channels | - | The H5 transfer proxy that carr
 variant wechat_protocol::Service::ChannelsAuthorization | - | H5 ticket request for Channels post lookups.
 variant wechat_protocol::Service::ChannelsDetail | - | The Channels post detail request carried by the proxy.
 variant wechat_protocol::Service::ChannelsPage | - | Authenticated page address for a Channels post.
+variant wechat_protocol::Service::ClawBot | - | WeChat ClawBot chats: message sync and contact records (`bypsync`, `bypgetcontact`).
 variant wechat_protocol::Service::Contact | - | Contact lookup.
 variant wechat_protocol::Service::ContactBootstrap | - | Initial contact catalog.
 variant wechat_protocol::Service::ContactSync | - | Contact catalog sync.
@@ -6614,6 +6670,13 @@ variant wechat_protocol::Service::VoiceTranscription | - | Voice-to-text transcr
 variant wechat_protocol::Service::WebView | - | Web page authorization (`geta8key` family).
 variant wechat_protocol::SessionMark::Read | - | The conversation was read, without naming a last message (opcode 1). The official client sends this form for a conversation that has no message with a server ID; use [`SessionReadNotification`] otherwise.
 variant wechat_protocol::SessionMark::Unread | - | The conversation was marked unread by hand (opcode 13).
+variant wechat_protocol::byp_contact::ChatSetting::Mute | - | Mute the chat's notifications.
+variant wechat_protocol::byp_contact::ChatSetting::Pin | - | Pin the chat.
+variant wechat_protocol::byp_send::ClawBotMessage::File | (alloc::boxed::Box<wechat_protocol::media::UploadedMedia>) | An ordinary file, up to the size that needs no upload reservation.
+variant wechat_protocol::byp_send::ClawBotMessage::Image | (alloc::boxed::Box<wechat_protocol::media::UploadedImage>) | An image whose copies share one upload.
+variant wechat_protocol::byp_send::ClawBotMessage::Text | (alloc::string::String) | Plain text, which must not be empty.
+variant wechat_protocol::byp_send::ClawBotMessage::Video | { public fields } | A video with its thumbnail.
+variant wechat_protocol::byp_send::ClawBotMessage::Voice | { public fields } | A SILK voice note uploaded as [`MediaQuality::Voice`].
 variant wechat_protocol::calls::audio_packet::LiveMediaError::AuthenticationFailed | - | The packet's authentication tag did not verify with this channel's key.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::CrossDirectionNonceReuse | - | A nonce was used by both directions, received after this channel sealed with it or sealed after the peer used it, and the transmit scope does not allow that overlap for the packet kind. The channel is now closed.
 variant wechat_protocol::calls::audio_packet::LiveMediaError::GenerationClosed | - | The channel was already closed, or the caller's `MediaEpoch` differs from the one the channel was created with. The channel is now closed.
@@ -6819,6 +6882,7 @@ variant wechat_protocol::media::MediaQuality::Original | - | MISSING DOC
 variant wechat_protocol::media::MediaQuality::Standard | - | MISSING DOC
 variant wechat_protocol::media::MediaQuality::Thumbnail | - | MISSING DOC
 variant wechat_protocol::media::MediaQuality::Video | - | MISSING DOC
+variant wechat_protocol::media::MediaQuality::Voice | - | A voice note.
 variant wechat_protocol::media_send::SendStatus::NeedsReview | - | MISSING DOC
 variant wechat_protocol::media_send::SendStatus::Rejected | - | MISSING DOC
 variant wechat_protocol::media_send::SendStatus::ServerAccepted | - | MISSING DOC

@@ -104,7 +104,7 @@ impl std::error::Error for RecallExpired {}
 
 /// An application message's subtype: the high half of its stored type, or the
 /// message's own XML where a row has only the plain type.
-fn subtype(message: &Message) -> Option<i32> {
+pub(crate) fn subtype(message: &Message) -> Option<i32> {
     if message.message_type != MESSAGE_TYPE {
         return None;
     }

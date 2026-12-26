@@ -1,5 +1,6 @@
 //! Check a media send request and its uploads before queueing a job.
 use super::*;
+use crate::runtime::clawbot_send;
 
 pub(super) fn validate_send_source_sizes(
     request: &MediaSendRequest,
@@ -114,6 +115,11 @@ impl Core {
             source.byte_length,
             standard.as_ref().map(|source| source.byte_length),
             thumbnail.as_ref().map(|source| source.byte_length),
+        )?;
+        clawbot_send::ensure_supported(
+            &request.thread_id,
+            request.quote.is_none()
+                && (request.kind != MediaKind::File || clawbot_send::file_fits(source.byte_length)),
         )?;
         let hash = media_request_hash(
             &request,
