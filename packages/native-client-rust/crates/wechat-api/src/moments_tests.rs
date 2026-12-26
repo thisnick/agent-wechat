@@ -812,3 +812,45 @@ async fn moments_status_and_feed_read_validate_body_and_stay_idempotent() {
         json!({"origin": "local", "upTo": 1_790_000_500, "cleared": true})
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moments_search_validates_inputs_supports_query_alias_and_works_signed_out() {
+    let (_temp, core, app) = setup();
+    let t = |n: u64| BIG + n;
+    attach_profile_with_posts(&core, &[t(4), t(3), t(2)]);
+
+    // Empty, whitespace, controls, >256 bytes, and refresh/pinned combinations fail with 400.
+    let too_long = format!("nobody/moments?search={}", "a".repeat(257));
+    for path in [
+        "nobody/moments?search=",
+        "nobody/moments?search=%20%20",
+        "nobody/moments?query=",
+        "nobody/moments?search=a%0Ab",
+        &too_long,
+        "nobody/moments?search=post&refresh=true",
+        "nobody/moments?author=wxid_friend&search=post&pinned=true",
+    ] {
+        let (status, body) = get(&app, path).await;
+        assert_eq!(
+            (status, code(&body)),
+            (400, "invalid_moments_request"),
+            "{path}"
+        );
+    }
+
+    // Account `one` is signed out (unfiltered GET /moments returns 409 auth_required),
+    // yet local search via `search=` and alias `query=` succeeds from sns.db!
+    let target = t(3).to_string();
+    for path in [
+        format!("one/moments?search={target}"),
+        format!("one/moments?query={target}"),
+    ] {
+        let (status, page) = get(&app, &path).await;
+        assert_eq!(status, 200, "{path}: {page}");
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["id"], target);
+        assert_eq!(page["scanComplete"], true);
+        assert_eq!(page["savedCount"], 3);
+        assert_eq!(page["partial"], true);
+    }
+}

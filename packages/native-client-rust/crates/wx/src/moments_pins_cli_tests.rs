@@ -67,4 +67,28 @@ async fn pins_are_patched_and_the_pinned_list_needs_an_author() {
     );
     assert!(command(&["list", "--pinned"]).is_err());
     assert!(command(&["pin"]).is_err());
+    assert!(command(&["list", "--search", "coffee", "--refresh"]).is_err());
+    assert!(command(&["list", "--author", "wxid_a", "--search", "coffee", "--pinned"]).is_err());
+    match command(&[
+        "list", "--author", "wxid_a", "--search", "coffee", "--limit", "10",
+    ])
+    .unwrap()
+    {
+        MomentsCommand::List {
+            author,
+            pinned,
+            search,
+            before,
+            limit,
+            refresh,
+        } => {
+            assert_eq!(author.as_deref(), Some("wxid_a"));
+            assert!(!pinned);
+            assert_eq!(search.as_deref(), Some("coffee"));
+            assert_eq!(before, None);
+            assert_eq!(limit, Some(10));
+            assert!(!refresh);
+        }
+        _ => panic!("expected moments list"),
+    }
 }
