@@ -1,6 +1,7 @@
 //! Pure-Rust call media stream analysis (RMS, FFT dominant tone, video RGB/luma/motion),
 //! WAV/raw video recording, and inspectable frame snapshots.
 
+mod video_export;
 mod video_recording;
 
 use crate::{
@@ -17,8 +18,10 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use video_export::FinishLimits;
+pub use video_export::{RecordingShutdown, ShutdownBudget};
+use video_recording::RawVideoWriter;
 pub use video_recording::RecordedVideoFrame;
-use video_recording::{FinishBudget, RawVideoWriter};
 use wechat_call_contracts::{
     call_types::{CallTrack, CallVideoCodec, CallVideoMode, CallView},
     pcm_envelope::{WireMediaFrame, FLAG_CODEC_CONFIG, FLAG_KEYFRAME},
@@ -921,10 +924,18 @@ impl CallRecorder {
     }
 
     pub fn finish(self) -> Result<RecordingReport> {
-        self.finish_with_budget(FinishBudget::default_from(Instant::now()))
+        self.finish_with_shutdown(&RecordingShutdown::new())
     }
 
-    fn finish_with_budget(mut self, budget: FinishBudget) -> Result<RecordingReport> {
+    pub fn finish_with_shutdown(self, shutdown: &RecordingShutdown) -> Result<RecordingReport> {
+        self.finish_with_shutdown_and_limits(shutdown, FinishLimits::default())
+    }
+
+    fn finish_with_shutdown_and_limits(
+        mut self,
+        shutdown: &RecordingShutdown,
+        limits: FinishLimits,
+    ) -> Result<RecordingReport> {
         let audio_tx = self
             .audio_tx
             .take()
@@ -940,8 +951,17 @@ impl CallRecorder {
                 self.finalized_audio_rx.insert(id, path);
             }
         }
-        for (id, writer) in std::mem::take(&mut self.video_rx_tracks) {
-            if let Ok(Some(path)) = writer.finish(&budget) {
+        let mut video_tracks: VecDeque<(u32, RawVideoWriter)> =
+            std::mem::take(&mut self.video_rx_tracks)
+                .into_iter()
+                .collect();
+        while let Some((id, writer)) = video_tracks.pop_front() {
+            let is_copyable = |w: &RawVideoWriter| {
+                w.has_frames() && matches!(w.codec, CallVideoCodec::H264 | CallVideoCodec::H265)
+            };
+            let any_copyable_remaining =
+                is_copyable(&writer) || video_tracks.iter().any(|(_, w)| is_copyable(w));
+            if let Ok(Some(path)) = writer.finish(shutdown, limits, any_copyable_remaining) {
                 self.finalized_video_rx.insert(id, path);
             }
         }
