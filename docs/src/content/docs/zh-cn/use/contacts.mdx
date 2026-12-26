@@ -1,7 +1,7 @@
 ---
 title: 查找并管理联系人
 description: 在微信中查找用户，发送和通过好友申请，重命名联系人，并设置隐私选项。
-sourceHash: "1011ab7d3f33"
+sourceHash: "4911ead8f6ca"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -171,7 +171,7 @@ DELETE /v1/accounts/ACCOUNT_ID/contact-requests/REQUEST_ID
 <Tabs syncKey="client">
 <TabItem label="App">
 
-打开好友的联系人名片，在**备注**中输入。停止输入或离开该栏后会自动保存。清空输入框即可删除备注。
+打开联系人名片，在**私密备注**下的备注栏中输入（企业微信联系人请在**备注**中输入）。停止输入或离开该栏后会自动保存。清空输入框即可删除备注。
 
 </TabItem>
 <TabItem label="CLI">
@@ -202,6 +202,11 @@ PATCH /v1/accounts/ACCOUNT_ID/contacts/CONTACT_ID
 为联系人保存一段私人描述和一张私人图片。微信会将它们保存在你的账号中，只有你能看到。它们适用于普通联系人，不适用于企业微信联系人。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+打开联系人名片，查看**私密备注**。选择**添加描述**即可输入私密备注（停止输入或离开该栏后自动保存；清空文字即可删除），或选择**添加图片**附上名片等照片。点击缩略图即可查看原大小图片，或使用**替换**和**移除**。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

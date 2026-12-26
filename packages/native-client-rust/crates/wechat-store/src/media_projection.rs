@@ -39,24 +39,68 @@ impl JobKind {
     }
 }
 
+/// Processing phase of a durable media job stored in `media_jobs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum JobPhase {
+pub enum JobPhase {
+    /// Waiting to be claimed for the first time.
     Queued,
+    /// Preparing sources or resolving CDN routes before upload.
     Preparing,
+    /// Downloading an incoming attachment.
     Downloading,
+    /// Reserving a large-file upload on WeChat.
     Reserving,
+    /// Uploading encrypted bytes to the CDN.
     Uploading,
+    /// Submitting the final message to WeChat.
     Submitting,
+    /// Verifying uploaded CDN objects before submitting the message.
     Readback,
+    /// Projecting an accepted send into the official profile.
     Projecting,
+    /// Explicitly rejected by WeChat.
     Rejected,
+    /// Terminal completed phase.
     Completed,
 }
 
 impl JobPhase {
-    fn of(phase: &str) -> Option<Self> {
+    /// Parse a stored `media_jobs.phase` value, or return `None` if unrecognized.
+    pub fn of(phase: &str) -> Option<Self> {
         serde_json::from_value(Value::String(phase.to_owned())).ok()
+    }
+
+    /// Whether a `send` job in this phase is known to be before WeChat could
+    /// have accepted the message (`queued`, `preparing`, or post-upload
+    /// `readback` prior to `submitting`).
+    pub fn is_before_submission(self) -> bool {
+        matches!(self, Self::Queued | Self::Preparing | Self::Readback)
+    }
+}
+
+/// Internal `data_json` keys tracking automatic batch retries without adding a
+/// schema migration or altering the public `MediaJob.result` payload.
+pub(super) const PENDING_AUTO_RETRY_KEY: &str = "pendingAutoRetry";
+pub(super) const AUTOMATIC_RETRIES_KEY: &str = "automaticRetries";
+pub(super) const RUN_AUTO_RETRIES_KEY: &str = "runAutoRetries";
+
+impl MediaJobRecord {
+    /// Total automatic retries started for this job across all runs.
+    pub fn automatic_retries(&self) -> u32 {
+        self.data[AUTOMATIC_RETRIES_KEY]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    }
+
+    /// Automatic retries started since the initial try or last manual retry.
+    pub fn run_automatic_retries(&self) -> u32 {
+        self.data[RUN_AUTO_RETRIES_KEY]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+            .min(self.automatic_retries())
     }
 }
 
@@ -152,26 +196,59 @@ impl Store {
     pub fn claim_media_job(&self, account: &str, id: &str) -> Result<bool> {
         self.control(account, |db| {
             let tx = db.transaction()?;
-            let prev: Option<String> = tx
+            let prev: Option<(String, String)> = tx
                 .query_row(
-                    "SELECT updated_at FROM media_jobs \
+                    "SELECT updated_at,data_json FROM media_jobs \
                      WHERE id=?1 AND state='queued' AND cancel_requested=0",
                     [id],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .optional()?;
-            let Some(prev) = prev else {
+            let Some((prev, raw_data)) = prev else {
                 return Ok(false);
             };
+            let mut data: Value = serde_json::from_str(&raw_data)?;
+            let auto_retry = data
+                .get(PENDING_AUTO_RETRY_KEY)
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let now = monotonic_now(&prev);
-            let changed = tx.execute(
-                "UPDATE media_jobs \
-                 SET state='running',\
-                     phase=CASE WHEN phase='queued' THEN 'preparing' ELSE phase END,\
-                     attempts=attempts+1,updated_at=?2 \
-                 WHERE id=?1 AND state='queued' AND cancel_requested=0",
-                params![id, now],
-            )? == 1;
+            let changed = if auto_retry {
+                if let Some(map) = data.as_object_mut() {
+                    map.remove(PENDING_AUTO_RETRY_KEY);
+                    let total = map
+                        .get(AUTOMATIC_RETRIES_KEY)
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    let run = map
+                        .get(RUN_AUTO_RETRIES_KEY)
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    map.insert(AUTOMATIC_RETRIES_KEY.into(), json!(total));
+                    map.insert(RUN_AUTO_RETRIES_KEY.into(), json!(run));
+                }
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET state='running',\
+                         phase=CASE WHEN phase='queued' THEN 'preparing' ELSE phase END,\
+                         data_json=?3,updated_at=?2 \
+                     WHERE id=?1 AND state='queued' AND cancel_requested=0",
+                    params![id, now, serde_json::to_string(&data)?],
+                )? == 1
+            } else {
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET state='running',\
+                         phase=CASE WHEN phase='queued' THEN 'preparing' ELSE phase END,\
+                         attempts=attempts+1,updated_at=?2 \
+                     WHERE id=?1 AND state='queued' AND cancel_requested=0",
+                    params![id, now],
+                )? == 1
+            };
             if changed {
                 job_event(&tx, account, &read_job(&tx, id)?)?;
             }
@@ -285,6 +362,10 @@ impl Store {
             let mut data = old.data.clone();
             if JobKind::of(&old.kind) == Some(JobKind::Send) {
                 clear_profile_projection(&mut data);
+            }
+            if let Some(map) = data.as_object_mut() {
+                map.remove(PENDING_AUTO_RETRY_KEY);
+                map.remove(RUN_AUTO_RETRIES_KEY);
             }
             let now = monotonic_now(&old.updated_at);
             tx.execute(

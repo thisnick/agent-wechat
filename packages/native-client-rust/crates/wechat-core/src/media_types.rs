@@ -267,8 +267,8 @@ pub struct MediaJob {
     /// Current step: `queued`, `preparing`, `downloading`, `reserving`, `uploading`, `submitting`,
     /// `readback`, `projecting` or `completed`.
     pub phase: String,
-    /// How many times the job has been started. A failed job can be retried only while this is
-    /// below 3.
+    /// How many times the job has been started, not counting a batch's automatic retries. A failed
+    /// job can be retried only while this is below 3.
     pub attempts: u32,
     /// True when a cancel has been requested for the job.
     pub cancel_requested: bool,

@@ -498,9 +498,9 @@ impl Core {
             }
         }
         op.updated_at = now();
-        // Keep the projection pending until the final write: a stop between
-        // the two writes leaves a row that repair finishes (it lists
-        // `projecting` rows whose projection is still pending).
+        // Keep the projection pending until the final write so older builds
+        // (which required `profileProjection = "pending"` on `projecting` rows)
+        // can also repair a stop between the two writes.
         let mut projecting = op.clone();
         projecting.result["profileProjection"] = json!("pending");
         self.store
