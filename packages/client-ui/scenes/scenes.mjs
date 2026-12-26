@@ -49,7 +49,7 @@ import { meScenes } from "./me-scenes.mjs";
 import { momentsScenes } from "./moments-scenes.mjs";
 import { officialAccountsScenes } from "./official-accounts-scenes.mjs";
 import { omniSearchScenes } from "./omni-search-scenes.mjs";
-import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
+import { expectNewestChatReadOnScreen, FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { historySearchScenes } from "./history-search-scenes.mjs";
 import { sendRetryScenes } from "./send-retry-scenes.mjs";
@@ -296,6 +296,7 @@ export const scenes = [
       for (const name of ["Mei Chen", "Daniel Park", "Weekend trip"]) await expect(row(page, name)).toBeVisible();
       await expect(page.getByRole("button", { name: /^DMs.*6 unread$/ })).toBeVisible();
     },
+    actions: expectNewestChatReadOnScreen,
   },
   {
     name: "chat-filters",
@@ -340,8 +341,9 @@ export const scenes = [
       const group = bar.getByRole("button", { name: /^Groups/ });
       const official = bar.getByRole("button", { name: /^Official.*3 unread$/ });
       const service = bar.getByRole("button", { name: /^Service.*12 unread$/ });
-      // The conversation initially open beside the list is marked read.
-      const all = bar.getByRole("button", { name: "All conversations 21 unread", exact: true });
+      // The conversation open beside the list is marked read; the compact window shows only the list, so its 3 stay.
+      const total = page.viewportSize().width === viewports.compact.width ? 24 : 21;
+      const all = bar.getByRole("button", { name: `All conversations ${total} unread`, exact: true });
       await expect(all).toHaveAttribute("aria-pressed", "true");
       const library = row(page, "City Library");
       const metro = row(page, "Metro Alerts");

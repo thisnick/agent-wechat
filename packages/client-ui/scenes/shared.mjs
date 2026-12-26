@@ -71,6 +71,12 @@ async function seedStandardWorld(sim) {
 /** A row of the chat or contact list, found by the conversation's name rather than its preview text. */
 export const row = (page, name) => page.locator(".chat-row").filter({ has: page.getByText(name, { exact: true }) });
 
+/** Asserts that the newest chat is read when it is open beside the list, and still unread when a narrow window shows only the list. */
+export async function expectNewestChatReadOnScreen({ page, expect }) {
+  const narrow = (page.viewportSize()?.width ?? 1280) <= 720;
+  await expect(row(page, "Weekend trip").locator(".count")).toHaveCount(narrow ? 1 : 0);
+}
+
 /** Asserts that a 1:1 chat header keeps its actions right-aligned without overlapping the identity button, and optionally checks avatar size. */
 export async function expectDirectHeaderLayout(page, expect, expectedAvatarWidth) {
   const layout = await page.evaluate(() => {
