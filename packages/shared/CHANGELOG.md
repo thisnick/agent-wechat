@@ -1,5 +1,21 @@
 # @agent-wechat/shared
 
+## 3.14.0
+
+### Minor Changes
+
+- [#1511](https://github.com/thisnick/agent-wechat/pull/1511) [`c1676fb`](https://github.com/thisnick/agent-wechat/commit/c1676fb5a3ce03c35c8570f3d10b0a5d6ed2e555) Thanks [@thisnick](https://github.com/thisnick)! - Add desktop UI support for group pinned messages (dismissible top strip, Conversation details Pinned messages list, Pin/Unpin in the message menu with confirmation and 5-pin replace-earliest prompt) and group administration (Owner/Admin member badges, Join approval toggle/status, and the owner-only Administrators dialog). Also promote the message overflow menu to the browser top layer with viewport-aware upward flipping so it is never covered by the composer on the last message or in a short window.
+
+- [#1515](https://github.com/thisnick/agent-wechat/pull/1515) [`752c5a4`](https://github.com/thisnick/agent-wechat/commit/752c5a45577e880bbb3d171cb8091f438720e67c) Thanks [@thisnick](https://github.com/thisnick)! - Expose read-only Mini Program card (`49/33` and `49/36`) link details in an optional `miniProgram` object (`appId`, `appUsername`, `pagePath`, and `hasShareToken`) on single-message reads (`GET /v1/accounts/{account}/messages/{id}` and `wx messages get`) without returning raw share tokens. `summary` stays identical between list and single-message reads, and `miniProgram` is omitted from message and chat lists, search, exports, events, quoted/combined cards, and OpenClaw inbound model text.
+
+- [#1516](https://github.com/thisnick/agent-wechat/pull/1516) [`3ae5f83`](https://github.com/thisnick/agent-wechat/commit/3ae5f834f043be82cfa783463374a8e453f9c482) Thanks [@thisnick](https://github.com/thisnick)! - Add desktop UI support for pinning your own Moments posts to the top of your album (overflow menu action, `Pinned` pill, pinned-first ordering in Feed view, dedicated Pinned section in Grid view, and read-only pinned display on friend albums) and starring Favorites (detail topbar `Star`/`Starred` toggle with honest unknown state, sidebar star indicator, and a **Starred** filter pill backed by a new `GET /v1/accounts/{account}/favorites?starred=true|false` query parameter, `wx favorites list --starred` CLI flag, and `favorites(..., { starred })` SDK option).
+
+- [#1490](https://github.com/thisnick/agent-wechat/pull/1490) [`c0f8c70`](https://github.com/thisnick/agent-wechat/commit/c0f8c7097f61dda255105064a946cf1d40686db3) Thanks [@thisnick](https://github.com/thisnick)! - Add support for viewing, setting, clearing, and listing active icons for your own 24-hour WeChat personal status across `wechat-protocol`, the daemon HTTP API (`/v1/accounts/{account}/profile/status` and `/icons`), `wx me status`, the TypeScript SDK, and the Me Hub UI with explicit visibility selection and audience preview (building on `#1457` by `@teest114514`).
+
+- [#1524](https://github.com/thisnick/agent-wechat/pull/1524) [`b918f78`](https://github.com/thisnick/agent-wechat/commit/b918f784f5a31ac4325c92d056279b2e2f566234) Thanks [@thisnick](https://github.com/thisnick)! - Add the opt-in `allowUnsafeProtocol` server configuration switch, the dedicated `unsafe-rpc` token scope (which refuses the owner token and `admin` directly as an accident guard), the hidden `POST /v1/accounts/{account}/unsafe/rpc` route and `wx unsafe rpc` CLI command for raw authenticated short-link requests with body-free idempotency receipts and zero body logging, simulator support, and an OpenClaw gateway facade block on `/unsafe/*`.
+
+  Rollback note: earlier releases reject unknown keys in `server/config.toml` (`deny_unknown_fields`). If you add `allowUnsafeProtocol` (even `= false`) to `server/config.toml`, remove that line before downgrading to a previous version.
+
 ## 3.13.0
 
 ### Minor Changes
