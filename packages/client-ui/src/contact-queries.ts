@@ -132,6 +132,8 @@ function snapshotFromContact(contact: NativeContact): ContactPrivacySnapshot | u
     privacy: contact.privacy ?? null,
     version: contact.privacyVersion,
     remark: contact.remark ?? null,
+    description: contact.description ?? null,
+    remarkImageRevision: contact.remarkImageRevision ?? null,
     remarkPending: contact.remarkPending === true,
     starred: contact.starred === true,
     blocked: contact.blocked === true,

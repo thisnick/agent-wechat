@@ -122,21 +122,23 @@ export type NotificationTarget = {
   threadId: string;
   /** The message that raised the alert, when the notification knows it. */
   messageId?: string;
+  /** Original message's WeChat server ID when this alert is for a due message reminder. */
+  reminderServerId?: string;
 };
 /** Where a clicked notification leads: the message when known, else its conversation. */
 export function notificationRoute(target: NotificationTarget): Route {
   const where = { server: target.serverId, account: target.accountId, thread: target.threadId };
   return target.messageId ? { name: "message", ...where, message: target.messageId } : { name: "chat", ...where };
 }
-/** Calls `open` with the route of each notification the user clicks on this hub. */
-export function desktopNotifications(connection: Connection, open: (route: Route) => void): () => void {
+/** Calls `open` with the route and target of each notification the user clicks on this hub. */
+export function desktopNotifications(connection: Connection, open: (route: Route, target: NotificationTarget) => void): () => void {
   let stopped = false;
   const take = async () => {
     // Name this window's connection so a target for another connection stays pending.
     if (!connection.desktopId) return;
     const target = await invoke<NotificationTarget | null>("notifications_take_target", { connectionId: connection.desktopId });
     if (!target || stopped || target.connectionId !== connection.desktopId) return;
-    open(notificationRoute(target));
+    open(notificationRoute(target), target);
   };
   const listening = listen("desktop-open-thread", () => {
     void take().catch(() => {});
@@ -332,7 +334,7 @@ async function saveDesktopBlob(url: string, name: string): Promise<void> {
   const response = await globalThis.fetch(url);
   await saveDesktopFile(await response.blob(), name);
 }
-export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
+export async function saveDesktopFile(blob: Blob, name: string): Promise<boolean> {
   const id = crypto.randomUUID();
   await invoke("http_body_begin", { id });
   try {
@@ -348,7 +350,7 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
     } finally {
       reader.releaseLock();
     }
-    await invoke("desktop_save_file", { id, name });
+    return await invoke<boolean>("desktop_save_file", { id, name });
   } finally {
     await invoke("http_cancel", { id });
   }

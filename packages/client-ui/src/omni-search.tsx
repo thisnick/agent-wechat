@@ -11,6 +11,7 @@ import {
 import type { Connection } from "./connection.ts";
 import { contactDiscoveryError } from "./contact-privacy.ts";
 import { t, formatLocale } from "./i18n.ts";
+import { isStaleCursorError } from "./history-search.ts";
 import { readableError } from "./session.ts";
 import { Icon } from "./ui.tsx";
 import { compareContactLabels, mergeOmniHits } from "./contact-sort.ts";
@@ -159,8 +160,10 @@ export function OmniSearch({
         });
         setPages((current) => ({ ...current, [source]: { nextCursor, loading: false, error: "" } }));
       } catch (error) {
-        if (!abort.signal.aborted)
+        if (!abort.signal.aborted) {
+          if (isStaleCursorError(error)) cursors.set(source, null);
           setPages((current) => ({ ...current, [source]: { nextCursor: cursors.get(source) ?? null, loading: false, error: readableError(error) } }));
+        }
       } finally {
         pending.delete(source);
       }
@@ -405,7 +408,7 @@ export function OmniSearch({
               )}
             </Command.Group>
           ))}
-        {!merged.length && !Object.values(pages).some((page) => page?.loading || page?.error) && !loading && (
+        {!merged.length && !Object.values(pages).some((page) => page?.loading || page?.error || page?.nextCursor) && !loading && (
           <Command.Empty>{t("main.noMatches")}</Command.Empty>
         )}
       </Command.List>

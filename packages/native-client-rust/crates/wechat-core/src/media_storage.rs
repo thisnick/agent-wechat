@@ -314,7 +314,11 @@ impl Core {
     /// The whole storage pass for one account. Safe to repeat and safe after
     /// logout: it only moves or deletes bytes this account already owns.
     pub fn maintain_media_storage(&self, account: &str) -> Result<serde_json::Value> {
-        let swept = self.store.sweep_media_files(account)?;
+        let swept = match self.store.sweep_media_files(account) {
+            Ok(swept) => swept,
+            Err(error) if codes::MEDIA_STORAGE_UNSAFE.is_in(&error) => 0,
+            Err(error) => return Err(error),
+        };
         let (mut moved, mut released, mut removed_previews) = (0, 0, 0);
         loop {
             let batch = self.move_embedded_payloads(account, 50)?;

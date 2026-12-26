@@ -1,5 +1,5 @@
-import type { Moment, NativeContact } from "@agent-wechat/shared";
-import { AlertCircle, Download, Heart, MapPin, MessageCircle, MoreHorizontal, Trash2 } from "lucide-react";
+import { NativeApiError, type Moment, type NativeContact } from "@agent-wechat/shared";
+import { AlertCircle, Heart, MapPin, MessageCircle, Pin } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
@@ -15,7 +15,7 @@ import {
   suggestMediaFilename,
 } from "../media-download.ts";
 import type { Account } from "../session.ts";
-import { useDismissableLayer } from "../use-dismissable-layer.ts";
+import { MomentCardMenu } from "./moment-card-menu.tsx";
 import type { MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { MomentCommentBar, MomentCommentPreview, MomentCommentThread } from "./moment-comments.tsx";
 import { MomentDeleteDialog } from "./moment-delete-dialog.tsx";
@@ -66,26 +66,26 @@ export function MomentPostCard({
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [likePending, setLikePending] = useState<boolean | null>(null);
   const [likeError, setLikeError] = useState("");
+  const [pinPending, setPinPending] = useState(false);
+  const [pinError, setPinError] = useState("");
+  const [pinPermissionDenied, setPinPermissionDenied] = useState(false);
   const [downloadingMedia, setDownloadingMedia] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   const [replyTarget, setReplyTarget] = useState<MomentCommentReplyTarget | null>(null);
   const replyInputRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
   const downloadAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const isOwnPost = Boolean(account?.ownUsername) && post.author === account?.ownUsername;
   const downloadAction = momentPostDownloadAction(post);
   const hasOverflowMenu = momentPostHasOverflowMenu(post, mode, isOwnPost);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       downloadAbortRef.current?.abort();
     };
   }, []);
-
-  useDismissableLayer(menuOpen, {
-    isInside: (target) => Boolean(menuRef.current?.contains(target)),
-    onDismiss: () => setMenuOpen(false),
-  });
 
   const authorName = resolveMomentAuthor(post.author, post.authorName, contacts, account);
   const timeText = mode === "detail" ? formatMomentDetailTime(post.createdAt) : formatMomentTime(post.createdAt);
@@ -116,6 +116,27 @@ export function MomentPostCard({
       setLikeError(momentErrorMessage(error));
     } finally {
       setLikePending(null);
+    }
+  }
+
+  async function togglePin() {
+    if (!isOwnPost || pinPending || pinPermissionDenied) return;
+    setPinPending(true);
+    setPinError("");
+    try {
+      const updated = await connection.session.client.setMomentPinned(accountId, post.id, !post.pinned);
+      if (!mountedRef.current) return;
+      onPostUpdated(updated);
+    } catch (error) {
+      if (!mountedRef.current) return;
+      if (error instanceof NativeApiError && error.status === 403) {
+        setPinPermissionDenied(true);
+        setPinError(t("moments.pinPermissionDenied"));
+      } else {
+        setPinError(momentErrorMessage(error));
+      }
+    } finally {
+      if (mountedRef.current) setPinPending(false);
     }
   }
 
@@ -189,7 +210,7 @@ export function MomentPostCard({
         : "");
 
   return (
-    <article className={`moments-card${mode === "detail" ? " is-detail" : ""}`} data-moment-id={post.id}>
+    <article className={`moments-card${mode === "detail" ? " is-detail" : ""}${post.pinned ? " is-pinned" : ""}`} data-moment-id={post.id}>
       <header className="moments-card-head">
         <button
           type="button"
@@ -212,64 +233,37 @@ export function MomentPostCard({
                 {emojiText(locationText)}
               </span>
             )}
+            {post.pinned && (
+              <span className="moments-pinned-pill">
+                <Pin size={11} strokeWidth={2} aria-hidden="true" />
+                <span>{t("moments.pinned")}</span>
+              </span>
+            )}
+            {pinPending && (
+              <span className="moments-pin-updating" role="status">
+                <Spinner size="xs" tone="accent" />
+                <span>{t("moments.pinUpdating")}</span>
+              </span>
+            )}
           </div>
         </div>
         {hasOverflowMenu && (
-          <div ref={menuRef} className="moments-card-menu-wrap">
-            <button
-              type="button"
-              className="moments-more-btn"
-              aria-label={t("moments.postActions")}
-              aria-expanded={menuOpen}
-              aria-haspopup="menu"
-              aria-busy={downloadingMedia || undefined}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              {downloadingMedia ? <Spinner size="xs" /> : <MoreHorizontal size={18} strokeWidth={1.8} />}
-            </button>
-            {menuOpen && (
-              <div className="moments-card-menu" role="menu">
-                {mode === "feed" && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenDetail(post.id);
-                    }}
-                  >
-                    {t("moments.viewPost")}
-                  </button>
-                )}
-                {downloadAction && (
-                  <button type="button" role="menuitem" disabled={downloadingMedia} onClick={() => void handleDownloadMedia()}>
-                    <Download size={14} strokeWidth={1.8} aria-hidden="true" />
-                    <span>
-                      {downloadAction.kind === "all"
-                        ? t("moments.downloadAll")
-                        : downloadAction.mediaKind === "video"
-                          ? t("moments.downloadVideo")
-                          : t("moments.downloadPhoto")}
-                    </span>
-                  </button>
-                )}
-                {isOwnPost && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="is-danger"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setConfirmDelete(true);
-                    }}
-                  >
-                    <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />
-                    <span>{t("moments.delete")}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          <MomentCardMenu
+            mode={mode}
+            isOwnPost={isOwnPost}
+            pinned={post.pinned}
+            pinPending={pinPending}
+            pinPermissionDenied={pinPermissionDenied}
+            downloadAction={downloadAction}
+            downloadingMedia={downloadingMedia}
+            open={menuOpen}
+            onToggleOpen={() => setMenuOpen((open) => !open)}
+            onClose={() => setMenuOpen(false)}
+            onViewDetail={() => onOpenDetail(post.id)}
+            onTogglePin={() => void togglePin()}
+            onDownloadMedia={() => void handleDownloadMedia()}
+            onDelete={() => setConfirmDelete(true)}
+          />
         )}
       </header>
 
@@ -337,10 +331,10 @@ export function MomentPostCard({
         {rightMeta && <span className="moments-engage-summary">{emojiText(rightMeta)}</span>}
       </div>
 
-      {(likeError || downloadError) && (
+      {(pinError || likeError || downloadError) && (
         <div className="moments-card-error" role="alert">
           <AlertCircle size={14} aria-hidden="true" />
-          <span>{downloadError || likeError}</span>
+          <span>{pinError || downloadError || likeError}</span>
         </div>
       )}
 

@@ -74,6 +74,8 @@ structure so the check can compare the two:
   `## 安装 \{#install}`, so links to `#install` work in every language. The
   backslash is needed in MDX.
 - Keep the imports and components (`<Aside>`, `<Steps>`, `<Tabs>`).
+- Keep `\<` and `\>` escaped where English escapes them, for example
+  `\<语言\>`. Without the backslashes, the page fails to build.
 
 ## Add a language
 
@@ -88,8 +90,8 @@ structure so the check can compare the two:
 <Aside title="Good to know">
 - `pnpm i18n check` runs in CI. It fails only for problems a reader would see:
   unknown keys, changed placeholders, missing plural forms, empty text, or a docs
-  page whose code, components, links or anchors differ from English. Missing and
-  out-of-date translations never fail it.
+  page whose code, components, tags, links or anchors differ from English. Missing
+  and out-of-date translations never fail it.
 - A translation a machine wrote is recorded as such; once a person edits it, it
   counts as theirs.
 </Aside>

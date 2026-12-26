@@ -153,7 +153,7 @@ Five optional tools read across every thread in the configured native WeChat acc
 | `wechat_archive_message` | `{ messageId }` | One message from any thread |
 | `wechat_archive_media` | `{ messageId, download?, quality? }` | Verified attachment status/path and image content from any thread |
 
-Message/page/media output shapes, bounds and download behavior match the default tools above. Archive attachment descriptors name `wechat_archive_media` as their retrieval tool. Thread queries match locally stored IDs and display names. Search uses the daemon's account-wide `GET /v1/accounts/{accountId}/messages?query=...` endpoint; its opaque cursor binds the account, query and thread selection and retains membership/order across local edits, deletions and new arrivals. Search reads the local profile with bounded snapshot capacity; it does not backfill remote history. An older daemon without that endpoint must be upgraded for account-wide search.
+Message/page/media output shapes, bounds and download behavior match the default tools above. Archive attachment descriptors name `wechat_archive_media` as their retrieval tool. Thread queries match locally stored IDs and display names. Search uses the daemon's account-wide `GET /v1/accounts/{accountId}/messages?query=...` endpoint, streaming newest first in fixed-size row/byte scan windows with a sealed keyset cursor bound to the account, query and thread selection (`scanComplete: false` with `nextCursor` when older history remains). Search reads the local profile without backfilling remote history. An older daemon without that endpoint must be upgraded for account-wide search.
 
 Configure access in OpenClaw's `~/.openclaw/openclaw.json`, merging into your existing named agent entries:
 

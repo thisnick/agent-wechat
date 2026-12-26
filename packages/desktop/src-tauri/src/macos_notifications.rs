@@ -37,6 +37,8 @@ pub const CALL_OPEN_ACTION: &str = "call-open";
 const CATEGORY: &str = "message";
 /// Category of alerts that offer Reply and Mark as Read.
 const REPLY_CATEGORY: &str = "message-reply";
+/// Category of due message reminder alerts (no extra actions; click opens the reminded message).
+const REMINDER_CATEGORY: &str = "reminder";
 /// Category of direct incoming-call alerts that offer Answer and Decline.
 const CALL_CATEGORY: &str = "call-incoming";
 /// Category of conference call alerts that offer Open without a Decline action.
@@ -51,6 +53,8 @@ pub enum AlertCategory {
     Message,
     /// Quotable message alert with inline Reply and Mark as Read.
     MessageReply,
+    /// Due message reminder alert with no extra actions.
+    Reminder,
     /// Direct incoming call alert with foreground Answer and background Decline.
     CallIncoming,
     /// Conference call invitation alert with a foreground Open action.
@@ -292,6 +296,7 @@ fn category(kind: AlertCategory) -> &'static str {
     match kind {
         AlertCategory::Message => CATEGORY,
         AlertCategory::MessageReply => REPLY_CATEGORY,
+        AlertCategory::Reminder => REMINDER_CATEGORY,
         AlertCategory::CallIncoming => CALL_CATEGORY,
         AlertCategory::CallConference => CALL_CONFERENCE_CATEGORY,
     }
@@ -355,6 +360,13 @@ fn categories() -> Retained<NSSet<UNNotificationCategory>> {
         &none,
         UNNotificationCategoryOptions::empty(),
     );
+    let no_actions = NSArray::<UNNotificationAction>::new();
+    let reminder = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+        &NSString::from_str(REMINDER_CATEGORY),
+        &no_actions,
+        &none,
+        UNNotificationCategoryOptions::empty(),
+    );
     let call_incoming =
         UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
             &NSString::from_str(CALL_CATEGORY),
@@ -369,7 +381,7 @@ fn categories() -> Retained<NSSet<UNNotificationCategory>> {
             &none,
             UNNotificationCategoryOptions::empty(),
         );
-    NSSet::from_retained_slice(&[plain, replying, call_incoming, call_conference])
+    NSSet::from_retained_slice(&[plain, replying, reminder, call_incoming, call_conference])
 }
 
 fn payload(content: &UNNotificationContent) -> Option<String> {
@@ -471,7 +483,7 @@ mod tests {
         action, category, will_present_options, Action, AlertCategory,
         UNNotificationPresentationOptions, CALL_ANSWER_ACTION, CALL_CATEGORY,
         CALL_CONFERENCE_CATEGORY, CALL_DECLINE_ACTION, CALL_OPEN_ACTION, CATEGORY,
-        MARK_READ_ACTION, REPLY_ACTION, REPLY_CATEGORY,
+        MARK_READ_ACTION, REMINDER_CATEGORY, REPLY_ACTION, REPLY_CATEGORY,
     };
 
     const DEFAULT: &str = "com.apple.UNNotificationDefaultActionIdentifier";
@@ -508,6 +520,7 @@ mod tests {
     fn alert_categories_match_expected_identifiers() {
         assert_eq!(category(AlertCategory::MessageReply), REPLY_CATEGORY);
         assert_eq!(category(AlertCategory::Message), CATEGORY);
+        assert_eq!(category(AlertCategory::Reminder), REMINDER_CATEGORY);
         assert_eq!(category(AlertCategory::CallIncoming), CALL_CATEGORY);
         assert_eq!(
             category(AlertCategory::CallConference),
@@ -532,5 +545,6 @@ mod tests {
         assert_eq!(will_present_options(CALL_CONFERENCE_CATEGORY, false), full);
         assert_eq!(will_present_options(CATEGORY, true), full);
         assert_eq!(will_present_options(REPLY_CATEGORY, true), full);
+        assert_eq!(will_present_options(REMINDER_CATEGORY, true), full);
     }
 }

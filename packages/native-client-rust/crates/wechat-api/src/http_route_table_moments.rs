@@ -15,7 +15,7 @@ pub(crate) const ROUTES: &[Route] = &[
         response: Body::Type("MomentPage"),
         status: 200,
         sdk: &[("response", "MomentPage")],
-        summary: "List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.",
+        summary: "List the feed, one person's album or the posts they pinned to it, newest first, or locally search saved posts in sns.db with search without contacting WeChat. Without search, the first page is read from WeChat and stored in the profile.",
     },
     Route {
         method: "POST",

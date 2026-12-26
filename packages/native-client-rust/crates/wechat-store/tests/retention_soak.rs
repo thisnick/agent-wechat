@@ -966,6 +966,7 @@ fn run_store_preview(
                     vacuum_skipped_reason: None,
                     media_files_removed,
                     vault_warning: None,
+                    media_warning: None,
                 },
             )
             .unwrap(),
@@ -1020,6 +1021,7 @@ fn preview_store_matches_retention_trim_without_touching_source() {
                 vacuum_skipped_reason,
                 media_files_removed: media_before.saturating_sub(media_after),
                 vault_warning: None,
+                media_warning: None,
             },
         )
     };

@@ -647,7 +647,7 @@ fn detect_image_media_type(bytes: &[u8]) -> Option<&'static str> {
 pub(crate) fn plain_system_notice(text: &str) -> Option<&str> {
     (!text.trim().is_empty()
         && text.len() <= 16 * 1024
-        && !text.contains(['<', '>'])
+        && !crate::system_notices::is_raw_markup(text)
         && !text
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')))
@@ -670,16 +670,17 @@ pub(crate) fn normalized_message(
         msg.content.text.as_deref().and_then(|text| {
             plain_system_notice(text)
                 .map(str::to_owned)
-                .or_else(|| crate::payments::stored_notice(text))
-                .or_else(|| crate::group_pin_notices::stored_notice(text, own))
+                .or_else(|| crate::system_notices::stored_notice(text, own))
         })
     } else {
         None
     };
-    if thread.as_ref().is_some_and(|s| s.ends_with("@chatroom")) {
+    if !system && thread.as_ref().is_some_and(|s| s.ends_with("@chatroom")) {
         if let (Some(sender), Some(body)) = (&msg.sender, &text) {
-            if let Some(rest) = body.strip_prefix(&format!("{sender}:\n")) {
-                text = Some(rest.to_owned());
+            if !sender.is_empty() {
+                if let Some(rest) = body.strip_prefix(&format!("{sender}:\n")) {
+                    text = Some(rest.to_owned());
+                }
             }
         }
     }
@@ -747,6 +748,16 @@ pub(crate) fn normalized_message(
     if let Some(summary) = summary {
         value["summary"] = serde_json::to_value(summary)?;
     }
+    if let Some(reminder) = app.as_ref().and_then(|a| a.reminder.as_ref()).filter(|r| {
+        crate::due_reminders::allows_reminder_target(
+            thread.as_deref(),
+            msg.outgoing,
+            msg.server_message_id.as_deref(),
+            r,
+        )
+    }) {
+        value["reminder"] = serde_json::to_value(reminder)?;
+    }
     if let Some(history) = chat_history.flatten() {
         value["chatHistory"] = serde_json::to_value(history)?;
     }
@@ -789,8 +800,22 @@ mod tests {
         let value = normalized_message("example", message.clone(), Some("self"), "1").unwrap();
         assert_eq!(value["body"], "Location sharing has ended.");
         assert!(value["senderId"].is_null() && value["direction"].is_null());
+        for plain in [
+            "You changed the group name to \"Sprint -> Q2\"",
+            "You changed the group name to \"Book <club>\"",
+            "\"<Ada>\" joined the group chat",
+        ] {
+            message.content.text = Some(plain.into());
+            let shown = normalized_message("example", message.clone(), Some("self"), "1").unwrap();
+            assert_eq!(shown["body"], plain);
+            assert!(shown["senderId"].is_null() && shown["direction"].is_null());
+        }
         for text in [
             "<sysmsg><private>transport</private></sysmsg>".into(),
+            "synthetic_room@chatroom:\n<sysmsg type=\"unknown\"><k>v</k></sysmsg>".into(),
+            "<?xml version=\"1.0\"?><sysmsg/>".into(),
+            "You recalled a message <a href=\"weixin://revoke_edit\">Edit</a>".into(),
+            "You invited Ada <_wc_custom_link_ href=\"x\">Undo</_wc_custom_link_>".into(),
             "invalid\0notice".into(),
             "x".repeat(16385),
         ] {

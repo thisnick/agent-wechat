@@ -15,6 +15,7 @@ import { MediaCard } from "./media.tsx";
 import { MessageActions } from "./message-actions.tsx";
 import { messagePresentation, recallText, textMessageLink } from "./message-presentation.ts";
 import { MessageSummaryCard } from "./message-summary.tsx";
+import { MessageTranslationPanel } from "./message-translation.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PatLine } from "./pat-line.tsx";
 import { patTargetOf } from "./pats.ts";
@@ -50,28 +51,50 @@ export function SearchResults({
   }, [search, query]);
   useEffect(() => () => search.close(), [search]);
   const current = state.query === query.trim();
+  const stoppedBeforeFirstPage = current && !state.loading && !state.error && state.stopped && !state.items.length && !state.nextCursor;
   return (
     <section aria-label={t("main.conversationSearchResults")} className="history-search">
       <div className="history-search-status">
         <span role="status">
           {!current || state.loading
             ? t("main.searchingHistoryAgentWechatHub")
-            : t(state.nextCursor ? "main.matchesInConversationMore" : "main.matchesInConversation", { count: state.items.length })}
+            : stoppedBeforeFirstPage
+              ? t("main.searchStopped")
+              : t(state.nextCursor ? "main.matchesInConversationMore" : "main.matchesInConversation", { count: state.items.length })}
         </span>
-        <button onClick={close}>{t("main.backChat")}</button>
+        <span className="history-search-actions">
+          {current && state.loading && (
+            <button type="button" onClick={() => search.stop()}>
+              {t("main.stopSearch")}
+            </button>
+          )}
+          <button type="button" onClick={close}>
+            {t("main.backChat")}
+          </button>
+        </span>
       </div>
       {current && state.error && (
         <ErrorNotice>
-          {state.error} <button onClick={() => void search.search(query)}>{t("main.retrySearch")}</button>
+          {state.error}{" "}
+          <button type="button" onClick={() => void (state.nextCursor ? search.more() : search.search(query))}>
+            {t("main.retrySearch")}
+          </button>
         </ErrorNotice>
       )}
       {current && state.items.map((message) => <Message key={message.id} message={message} connection={connection} name={name} />)}
-      {current && state.nextCursor && (
-        <button className="load-history" disabled={state.loading} onClick={() => void search.more()}>
+      {stoppedBeforeFirstPage && (
+        <button type="button" className="load-history" onClick={() => void search.search(query)}>
+          {t("main.retrySearch")}
+        </button>
+      )}
+      {current && state.nextCursor && (!state.loading || state.items.length > 0) && (
+        <button type="button" className="load-history" disabled={state.loading} onClick={() => void search.more()}>
           {t("main.loadMoreMatches")}
         </button>
       )}
-      {current && !state.loading && !state.error && !state.items.length && <p className="empty-chat">{t("main.noMatchesHistoryAvailableAgent")}</p>}
+      {current && !state.loading && !state.error && !state.stopped && !state.items.length && !state.nextCursor && (
+        <p className="empty-chat">{t("main.noMatchesHistoryAvailableAgent")}</p>
+      )}
     </section>
   );
 }
@@ -303,6 +326,7 @@ export function Message({
                     emojiText(m.body || (m.type >= 10000 ? t("main.systemMessage") : ""))
                   )}
                 </p>
+                <MessageTranslationPanel message={m} connection={connection} />
               </div>
             ) : presentation === "group_note" && m.summary?.kind === "group_note" ? (
               <GroupNoteBubble message={{ ...m, summary: m.summary }} connection={connection} />
@@ -321,6 +345,7 @@ export function Message({
                 <p data-partial-quote-message-id={presentation === "reply" && canPartialQuoteMessage(m) ? m.id : undefined}>
                   {emojiText(m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable")))}
                 </p>
+                {presentation === "reply" && <MessageTranslationPanel message={m} connection={connection} />}
               </div>
             ) : presentation === "link" && m.link ? (
               <SharedLink message={m} connection={connection} />

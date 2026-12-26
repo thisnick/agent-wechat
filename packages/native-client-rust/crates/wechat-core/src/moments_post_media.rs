@@ -17,7 +17,7 @@
 //! 1280×1280 and written as a JPEG starting at quality 70. The FFmpeg and
 //! FFprobe runs use the media module's hardened invocation, which reads MP4,
 //! MOV and 3GP containers only.
-use crate::media::video::{execute, probe};
+use crate::media::video::{execute, probe, Frames};
 use anyhow::{ensure, Result};
 use image::{DynamicImage, ImageDecoder, ImageFormat};
 use std::path::Path;
@@ -283,7 +283,7 @@ pub(crate) fn prepare_video(source: &Path) -> Result<PreparedVideo> {
     // file, as the chat video path does.
     wechat_media::inspect_video_reader(&mut std::fs::File::open(source)?, length)
         .map_err(|error| error.context(codes::MOMENT_POST_MEDIA_UNSUPPORTED))?;
-    let original = probe(source, false, deadline, &mut cancelled)
+    let original = probe(source, false, Frames::Packets, deadline, &mut cancelled)
         .map_err(|error| error.context(codes::MOMENT_POST_MEDIA_UNSUPPORTED))?;
     ensure!(
         original.duration > MIN_SECONDS && original.duration <= MAX_SECONDS,
@@ -318,7 +318,7 @@ pub(crate) fn prepare_video(source: &Path) -> Result<PreparedVideo> {
         .args(["-movflags", "+faststart", "-f", "mp4"])
         .arg(&output);
     execute(command, Some(&output), deadline, &mut cancelled)?;
-    let encoded = probe(&output, false, deadline, &mut cancelled)?;
+    let encoded = probe(&output, false, Frames::Decoded, deadline, &mut cancelled)?;
     ensure!(
         encoded.codec == "hevc"
             && encoded.width % 16 == 0

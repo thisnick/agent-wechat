@@ -71,6 +71,35 @@ test("location metadata binds prepared input without changing older message hash
   const cardChanged = nativeDispatchManifest({ ...params, message: { ...card, summary: { ...card.summary, nickname: "Bob" } } });
   assert.equal(cardFirst.newInputs[0].contentSha256, cardRotated.newInputs[0].contentSha256);
   assert.notEqual(cardFirst.newInputs[0].contentSha256, cardChanged.newInputs[0].contentSha256);
+
+  const mp = {
+    ...message,
+    type: 49,
+    appMessageType: 33,
+    body: "[Mini Program]\nExpress Demo\nParcel delivery status",
+    summary: {
+      kind: "mini_program" as const,
+      appName: "Express Demo",
+      title: "Parcel delivery status",
+      isProfileCard: false,
+    },
+  };
+  const mpList = nativeDispatchManifest({ ...params, message: mp });
+  const mpSingle = nativeDispatchManifest({
+    ...params,
+    message: {
+      ...mp,
+      miniProgram: {
+        appId: "wx0123456789abcdef",
+        appUsername: "gh_0123456789ab@app",
+        pagePath: "pages/detail/index.html?waybillCode=DEMO123",
+        hasShareToken: true,
+      },
+    },
+  });
+  const mpChanged = nativeDispatchManifest({ ...params, message: { ...mp, summary: { ...mp.summary, title: "Other" } } });
+  assert.equal(mpList.newInputs[0].contentSha256, mpSingle.newInputs[0].contentSha256);
+  assert.notEqual(mpList.newInputs[0].contentSha256, mpChanged.newInputs[0].contentSha256);
 });
 
 function fixture(t: any, options: { access?: boolean; policy?: "never" | "on_model_dispatch" } = {}) {

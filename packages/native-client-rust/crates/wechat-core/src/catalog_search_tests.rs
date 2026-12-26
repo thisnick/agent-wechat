@@ -186,3 +186,78 @@ fn groups_match_name_pinyin() {
     // Group pinyin does not leak into the contact search.
     assert!(found(&core, "contacts", "xmz").is_empty());
 }
+
+#[test]
+fn fold_search_text_folds_full_width_ascii_and_ideographic_spaces() {
+    assert_eq!(fold_search_text("ＰＤＦ　１２３"), "pdf 123");
+    assert_eq!(
+        catalog_search_terms(Some("季度报告　ＰＤＦ　１２３")),
+        vec!["季度报告", "pdf", "123"]
+    );
+    let item = serde_json::json!({"id": "m1", "body": "请查收季度报告 PDF 123"});
+    assert!(catalog_item_matches(
+        &item,
+        &[],
+        &catalog_search_terms(Some("季度报告　ＰＤＦ １２３"))
+    ));
+}
+
+#[test]
+fn full_width_contact_and_group_extra_keys_match_both_full_width_and_ascii_queries() {
+    let temp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let profile = temp.path().join("fixture-fw");
+    let password = [44u8; 32];
+    let (_, keys, _) = wechat_profile::initialize_profile(&profile, &password).unwrap();
+    let db = rusqlite::Connection::open(profile.join("db_storage/contact/contact.db")).unwrap();
+    assert_eq!(
+        unsafe { rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), 32) },
+        0
+    );
+    db.execute_batch(
+        "PRAGMA cipher_compatibility=4;PRAGMA cipher_page_size=4096;PRAGMA kdf_iter=256000;",
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,quan_pin,\
+         pin_yin_initial,description,extra_buffer) VALUES(1,'wxid_fw',1,1,0,'Alex','Alex','ALEX',\
+         'room Ａ１',?1)",
+        [vec![0xf2u8, 0x01, 0x01, b'1']],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO contact_label(label_id_,label_name_,sort_order_) VALUES(1,'ＶＩＰ',0)",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name,quan_pin,\
+         pin_yin_initial,remark,remark_quan_pin,remark_pin_yin_initial) \
+         VALUES(2,'g_fw@chatroom',2,2,0,'ＰＤＦ组','ＰＤＦ','P','ＲＥＭ工作','ＲＥＭ','R')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO chat_room(id,username,owner) VALUES(1,'g_fw@chatroom','wxid_fw')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+    let store = Arc::new(wechat_store::Store::open(&temp.path().join("data")).unwrap());
+    store.attach("a", &profile, true).unwrap();
+    let key_path = temp.path().join("keys.json");
+    keys.write_new(&key_path).unwrap();
+    store.set_keys_file("a", &key_path).unwrap();
+    let core = Core::new(store, None).unwrap();
+
+    for q in ["ＶＩＰ", "vip", "Ａ１", "a1"] {
+        assert_eq!(found(&core, "contacts", q), ["wxid_fw"], "contacts {q}");
+    }
+    for q in ["ＰＤＦ组", "pdf组", "ＲＥＭ", "rem"] {
+        assert_eq!(found(&core, "groups", q), ["g_fw@chatroom"], "groups {q}");
+    }
+}

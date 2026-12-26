@@ -164,8 +164,11 @@ pub struct OfficialAccountList {
 )]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OfficialAccountsQuery {
-    /// Optional case-insensitive text filter matched against name, alias, ID, signature and verification text.
-    #[serde(default)]
+    /// Optional local text filter matched case-insensitively (with full-width
+    /// folding and Chinese pinyin matching) against name, remark, alias, ID,
+    /// signature and verification text. Also accepts `search` and `query` as
+    /// aliases.
+    #[serde(default, alias = "search", alias = "query")]
     #[ts(optional)]
     pub q: Option<String>,
     /// Filter by Official Account kind (`subscription`, `service`, `other`).
@@ -216,6 +219,13 @@ pub struct OfficialAccountFeed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub next_cursor: Option<String>,
+    /// Populated when `search` is set: `true` if every saved push was scanned or
+    /// the page filled cleanly, `false` if the per-request scan limit was reached
+    /// before filling `limit` so `nextCursor` continues scanning older pushes.
+    /// Omitted when `search` is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_complete: Option<bool>,
 }
 
 /// Query parameters for reading the Official Accounts article feed.
@@ -228,6 +238,13 @@ pub struct OfficialAccountFeedQuery {
     #[serde(default)]
     #[ts(optional)]
     pub account_id: Option<String>,
+    /// Optional local text filter matched case-insensitively (with full-width
+    /// folding and publisher pinyin matching) against saved article titles,
+    /// digests, URLs and publisher metadata. Whitespace-separated terms use AND
+    /// semantics. Also accepts `q` and `query` as aliases.
+    #[serde(default, alias = "q", alias = "query")]
+    #[ts(optional)]
+    pub search: Option<String>,
     /// Maximum number of pushes to return (1 to 200; default 50).
     #[serde(default)]
     #[ts(optional)]

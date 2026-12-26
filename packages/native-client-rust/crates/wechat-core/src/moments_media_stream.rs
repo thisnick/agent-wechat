@@ -141,7 +141,7 @@ impl Core {
     ) -> Result<MomentMediaStream> {
         let id = parse_id(id)?;
         ensure!(
-            !self.moment_deleted(account, id).await?,
+            !self.moment_known_deleted(account, id).await?,
             codes::MOMENT_NOT_FOUND
         );
         if let Some(post) = self.stored_moment(account, id).await? {

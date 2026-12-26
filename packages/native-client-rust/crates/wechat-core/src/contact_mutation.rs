@@ -319,12 +319,23 @@ impl Core {
         self.write_options(account, "contact-admission")?;
         let (cipher, epoch) = self.authorized_contact_admission(account)?;
         let stamp = now();
+        let initial_projection =
+            if matches!(action, ContactMutation::ClickOfficialAccountMenu { .. }) {
+                "not_applicable"
+            } else {
+                "pending"
+            };
         let mut op = Operation {
             id: uuid::Uuid::new_v4().to_string(),
             account_id: account.into(),
             kind: "contact_mutation".into(),
             state: "queued".into(),
-            result: json!({"action":action.name(),"remoteOutcome":"not_attempted","profileProjection":"pending","retryable":false}),
+            result: json!({
+                "action": action.name(),
+                "remoteOutcome": "not_attempted",
+                "profileProjection": initial_projection,
+                "retryable": false,
+            }),
             created_at: stamp.clone(),
             updated_at: stamp,
         };
@@ -684,6 +695,9 @@ impl Core {
                 "needs_review"
             };
             op.state = phase.into();
+            if phase == "failed" {
+                op.result["profileProjection"] = json!("not_applicable");
+            }
             op.result["code"] = json!(code.unwrap_or("contact_operation_interrupted"));
             op.updated_at = now();
             self.store

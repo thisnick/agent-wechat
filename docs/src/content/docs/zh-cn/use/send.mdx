@@ -1,7 +1,7 @@
 ---
 title: 发送消息
 description: 发送文本、引用回复、@ 提醒和链接卡片，收款或退还转账，撤回你发出的消息，以及在朋友圈中发表、点赞或评论。
-sourceHash: "6949d347b3e3"
+sourceHash: "28ae515f7eb5"
 ---
 
 import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
@@ -327,7 +327,7 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 </TabItem>
 </Tabs>
 
-文本、图片、视频、文件、表情、位置、链接、引用回复、聊天记录、视频号卡片和联系人名片都可以逐条转发。语音留言、通话记录、付款、系统通知、企业微信名片和已撤回的消息无法转发。联系人名片只能逐条转发，不能合并转发。
+文本、图片、视频、文件、表情、位置、链接、引用回复、聊天记录、视频号卡片和联系人名片都可以逐条转发。语音留言、通话记录、付款、系统通知、企业微信名片和已撤回的消息无法转发。联系人名片只能逐条转发，不能合并转发。逐条转发照片时，如果源消息有原图，会自动保留原图；只有标准图可用时，则以标准画质转发。
 
 ## 收款或退还转账 \{#accept-or-send-back-a-transfer}
 
@@ -496,6 +496,11 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 封面可以是上传的图片，也可以是 `https://` 图片地址，格式为 JPEG、PNG 或 BMP（与发布照片时相同）。守护进程会自行下载地址中的图片，仅通过 HTTPS，且仅访问公网主机，然后将其作为照片上传。其他格式（如 WebP 或 GIF）的封面会在发送任何内容之前，使任务以 `moment_post_media_unsupported` 失败。
 
 <Tabs syncKey="client">
+<TabItem label="App">
+
+在**朋友圈 → 我的相册**中（或在你自己动态的详情页中），打开你某条动态的 `···` 菜单，然后选择**置顶到相册**或**从相册取消置顶**。置顶的动态会移到相册顶部，并带有**已置顶**标记。
+
+</TabItem>
 <TabItem label="CLI">
 
 ```bash

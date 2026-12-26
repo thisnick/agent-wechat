@@ -99,24 +99,40 @@ impl ActiveCallAlert {
     }
 }
 
+/// Fields needed to present one desktop message or due-reminder alert.
+pub struct MessageAlert<'a> {
+    pub title: &'a str,
+    pub subtitle: Option<&'a str>,
+    pub body: &'a str,
+    /// Thread that delivered the event (used for macOS Notification Center grouping).
+    pub delivery_thread_id: &'a str,
+    /// Destination opened when the user clicks the alert.
+    pub target: Target,
+    /// WeChat server ID of a quotable message, offered to macOS inline Reply.
+    pub server_id: Option<String>,
+    pub sound: bool,
+}
+
 #[cfg(windows)]
-pub async fn show(
-    app: &tauri::AppHandle,
-    title: &str,
-    subtitle: Option<&str>,
-    body: &str,
-    target: Option<Target>,
-    _server_id: Option<String>,
-    sound: bool,
-) -> Result<()> {
-    if let Some(subtitle) = subtitle {
-        return show_group(app, title, subtitle, body, target, sound);
+pub async fn show(app: &tauri::AppHandle, alert: MessageAlert<'_>) -> Result<()> {
+    let _ = (&alert.delivery_thread_id, &alert.server_id);
+    if let Some(subtitle) = alert.subtitle {
+        return show_group(
+            app,
+            alert.title,
+            subtitle,
+            alert.body,
+            Some(alert.target),
+            alert.sound,
+        );
     }
-    let mut notification = app.notification().builder().title(title).body(body);
-    if let Some(target) = target {
-        notification = notification.extra("target", target);
-    }
-    if sound {
+    let mut notification = app
+        .notification()
+        .builder()
+        .title(alert.title)
+        .body(alert.body)
+        .extra("target", alert.target);
+    if alert.sound {
         notification = notification.sound(SOUND_NAME);
     }
     notification.show()?;
@@ -231,41 +247,32 @@ fn show_group(
 /// `tauri dev`, it falls back to `mac-notification-sys`; those alerts do not open
 /// the chat when clicked.
 #[cfg(target_os = "macos")]
-pub async fn show(
-    app: &tauri::AppHandle,
-    title: &str,
-    subtitle: Option<&str>,
-    body: &str,
-    target: Option<Target>,
-    server_id: Option<String>,
-    sound: bool,
-) -> Result<()> {
-    if let Some(target) = target
-        .as_ref()
-        .filter(|_| crate::macos_notifications::available())
-    {
+pub async fn show(app: &tauri::AppHandle, alert: MessageAlert<'_>) -> Result<()> {
+    if crate::macos_notifications::available() {
         let payload = crate::notifications::Payload {
-            target: target.clone(),
-            server_id,
+            target: alert.target.clone(),
+            server_id: alert.server_id,
         };
-        let category = if payload.quotable() {
+        let category = if alert.target.is_reminder() {
+            crate::macos_notifications::AlertCategory::Reminder
+        } else if payload.quotable() {
             crate::macos_notifications::AlertCategory::MessageReply
         } else {
             crate::macos_notifications::AlertCategory::Message
         };
         crate::macos_notifications::post(&crate::macos_notifications::Alert {
-            request_id: &target.request_id(),
-            thread_key: &target.thread_key(),
-            title,
-            subtitle,
-            body,
-            sound: sound.then_some(SOUND_FILE),
+            request_id: &alert.target.request_id(),
+            thread_key: &alert.target.alert_thread_key(alert.delivery_thread_id),
+            title: alert.title,
+            subtitle: alert.subtitle,
+            body: alert.body,
+            sound: alert.sound.then_some(SOUND_FILE),
             payload: &serde_json::to_string(&payload)?,
             category,
         });
         return Ok(());
     }
-    show_fallback(app, title, subtitle, body, sound)
+    show_fallback(app, alert.title, alert.subtitle, alert.body, alert.sound)
 }
 
 /// Shows an incoming-call alert using the bundled ~24 s ringtone and call actions.
@@ -525,26 +532,20 @@ fn linux_call_notification(
 }
 
 #[cfg(target_os = "linux")]
-pub async fn show(
-    app: &tauri::AppHandle,
-    title: &str,
-    subtitle: Option<&str>,
-    body: &str,
-    target: Option<Target>,
-    _server_id: Option<String>,
-    sound: bool,
-) -> Result<()> {
+pub async fn show(app: &tauri::AppHandle, alert: MessageAlert<'_>) -> Result<()> {
     use tauri::Manager;
-    let path = sound
+    let _ = (&alert.delivery_thread_id, &alert.server_id);
+    let path = alert
+        .sound
         .then(|| resolve_linux_sound(app, "AgentWechatSoftPair.wav"))
         .flatten();
-    let mut notification = linux_notification(title, subtitle, body, path.as_deref());
-    if target.is_some() {
-        notification.action("default", "");
-    }
+    let mut notification =
+        linux_notification(alert.title, alert.subtitle, alert.body, path.as_deref());
+    notification.action("default", "");
     let handle = notification.show_async().await?;
     let cancel = app.state::<crate::Desktop>().notifications.cancel.clone();
     let clicked = app.clone();
+    let target = alert.target;
     // Retain the handle/connection until dismissal; GNOME closes notifications
     // when their sender disconnects. Cancellation releases listeners on Quit.
     tauri::async_runtime::spawn(async move {
@@ -552,9 +553,7 @@ pub async fn show(
             _ = cancel.cancelled() => {},
             _ = handle.wait_for_action_async(move |response| {
                 if matches!(response, notify_rust::NotificationResponse::Default) {
-                    if let Some(target) = target {
-                        crate::notifications::open_target(clicked, target);
-                    }
+                    crate::notifications::open_target(clicked, target);
                 }
             }) => {}
         }

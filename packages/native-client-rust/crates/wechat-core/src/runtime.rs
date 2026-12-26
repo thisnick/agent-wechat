@@ -436,14 +436,10 @@ mod pat_tests;
 mod recall_send_author;
 #[path = "send_submit.rs"]
 mod send_submit;
+use send_submit::SendReceipt;
 #[cfg(test)]
 #[path = "sync_call_records_tests.rs"]
 mod sync_call_records_tests;
-struct SendReceipt {
-    accepted: bool,
-    correlated: bool,
-    server_message_id: Option<String>,
-}
 #[derive(Serialize, Deserialize)]
 struct IdentityBinding {
     relative: String,
@@ -1908,12 +1904,7 @@ impl Core {
                             check
                         }),
                     );
-                    Ok(reply.map(|result| SendReceipt {
-                        accepted: result.accepted,
-                        correlated: result.returned_destination_matches
-                            && result.returned_client_id_matches,
-                        server_message_id: result.server_message_id,
-                    }))
+                    Ok(reply.map(SendReceipt::from))
                 })?
             } else {
                 native
@@ -1924,12 +1915,7 @@ impl Core {
                         payload.created_at,
                         payload.client_id,
                     )
-                    .map(|result| SendReceipt {
-                        accepted: result.accepted,
-                        correlated: result.returned_destination_matches
-                            && result.returned_client_id_matches,
-                        server_message_id: result.server_message_id,
-                    })
+                    .map(SendReceipt::from)
             };
             // A logout may suppress credential installation during this RPC,
             // but cannot erase an authenticated, accepted send receipt.
@@ -1960,13 +1946,9 @@ impl Core {
                     result.server_message_id.as_deref(),
                     None,
                 )?,
-                Ok(result) if !result.accepted => core.store.update_send(
-                    &account,
-                    &id,
-                    "failed",
-                    None,
-                    Some("service_rejected"),
-                )?,
+                Ok(result) if !result.accepted => {
+                    core.store.reject_send(&account, &id, result.service_code)?
+                }
                 Err(_) if admission_revoked.load(Ordering::Acquire) => core.store.update_send(
                     &account,
                     &id,
