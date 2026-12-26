@@ -85,7 +85,7 @@ Warnings:\n\
         long_about = "UNSUPPORTED — ADVANCED USE ONLY.\n\n\
 Stream, inspect, acknowledge, or replay unrecognized non-call pushes captured while allowUnsafeProtocol = true.\n\n\
 Boundaries and warnings:\n\
-- Raw pushes stay sealed solely in the account sidecar (agent/control.sqlite) and are never written to the official profile.\n\
+- Raw pushes stay sealed solely in the account sidecar store and are never written to the official profile.\n\
 - User handlers only observe pushes agent-wechat does not handle; they can never replace, delay, or veto built-in processing.\n\
 - When a later release of agent-wechat learns to handle a push or card subtype, built-in processing takes over automatically and that push no longer reaches user handlers.\n\
 - Audio and video call signaling is excluded completely.\n\
