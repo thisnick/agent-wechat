@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { isNativeTombstone, type NativeContact, type NativeGroup, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
-import { favoriteDisplaySubtitle, favoriteDisplayTitle } from "../favorites/favorites-helpers.ts";
-import { t } from "../i18n.ts";
-import { formatMomentLocation, momentUnixSeconds, resolveMomentAuthor } from "../moments/moment-helpers.ts";
 import { readableError } from "../session.ts";
+import { fetchLocalSourcePage } from "./omni-local-fetch.ts";
 import {
   LOCAL_SEARCH_DEBOUNCE_MS,
   SECTION_SOURCES,
@@ -15,17 +12,6 @@ import {
   type OmniScope,
   type SourcePageState,
 } from "./omni-search-types.ts";
-
-function toIsoDate(value: string | number | bigint | null | undefined): string | undefined {
-  if (value === null || value === undefined || value === "") return undefined;
-  if (typeof value === "number" || typeof value === "bigint") {
-    const seconds = Number(value);
-    if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
-    return new Date(seconds * 1000).toISOString();
-  }
-  const date = new Date(/^\d+$/.test(value) ? Number(value) * 1000 : value);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
-}
 
 function sourcesForRequest(scope: OmniScope, search: string): LocalSearchSource[] {
   if (scope === "all") {
@@ -62,9 +48,9 @@ export type OmniLocalSearchState = {
  * Progressive strictly-local search across saved Contacts, Groups, Followed Official Accounts,
  * Other people, Messages, Favorites, Moments, and Saved Articles.
  *
- * Debounces typing at 150 ms, pauses while IME composition is active, aborts stale requests
- * immediately, and never calls unfiltered `/favorites` or `/moments` (so local search never
- * triggers a WeChat network fetch).
+ * Debounces typing at 150 ms without flashing empty states, ignores trailing whitespace
+ * changes, pauses cleanly during IME composition, aborts stale requests immediately, and
+ * never calls unfiltered `/favorites` or `/moments`.
  */
 export function useOmniLocalSearch({
   connection,
@@ -79,31 +65,37 @@ export function useOmniLocalSearch({
   scope: OmniScope;
   composing: boolean;
 }): OmniLocalSearchState {
+  const search = query.trim();
   const [hits, setHits] = useState<LocalHit[]>([]);
   const [pages, setPages] = useState<Partial<Record<LocalSearchSource, SourcePageState>>>({});
+  const [debouncing, setDebouncing] = useState(false);
   const [favoritesCoverage, setFavoritesCoverage] = useState<FavoritesCoverage | null>(null);
   const [momentsCoverage, setMomentsCoverage] = useState<MomentsCoverage | null>(null);
   const readMoreRef = useRef<(source: LocalSearchSource) => void>(() => {});
-  const previousRef = useRef<{ account: string; scope: OmniScope; query: string } | null>(null);
+  const previousRef = useRef<{ account: string; scope: OmniScope; search: string } | null>(null);
 
   useEffect(() => {
-    if (composing) return;
+    if (composing) {
+      setDebouncing(false);
+      setPages((current) => {
+        if (!Object.values(current).some((page) => page?.loading)) return current;
+        const next: Partial<Record<LocalSearchSource, SourcePageState>> = {};
+        for (const [key, page] of Object.entries(current) as [LocalSearchSource, SourcePageState | undefined][]) {
+          if (page) next[key] = page.loading ? { ...page, loading: false } : page;
+        }
+        return next;
+      });
+      return;
+    }
 
-    const search = query.trim();
     const prev = previousRef.current;
-    const isTypingUpdate = prev !== null && prev.account === account && prev.scope === scope && prev.query !== query && search.length > 0;
-    previousRef.current = { account, scope, query };
+    const isTypingUpdate = prev !== null && prev.account === account && prev.scope === scope && prev.search !== search && search.length > 0;
+    previousRef.current = { account, scope, search };
 
     const abort = new AbortController();
-    const client = connection.session.client;
     const pending = new Set<LocalSearchSource>();
     const cursors = new Map<LocalSearchSource, string | null>();
     const sources = sourcesForRequest(scope, search);
-
-    setHits([]);
-    setPages({});
-    setFavoritesCoverage(null);
-    setMomentsCoverage(null);
 
     async function read(source: LocalSearchSource, cursor?: string) {
       if (pending.has(source) || abort.signal.aborted) return;
@@ -117,151 +109,26 @@ export function useOmniLocalSearch({
           scanComplete: current[source]?.scanComplete,
         },
       }));
-      const limit = pageLimitFor(scope, source);
       try {
-        let rows: LocalHit[] = [];
-        let nextCursor: string | null = null;
-        let scanComplete: boolean | undefined;
-
-        if (source === "groups") {
-          const page = await client.groups(account, { query: search, limit, cursor }, abort.signal);
-          rows = page.items
-            .filter((group): group is NativeGroup => !isNativeTombstone(group))
-            .map((group) => ({
-              id: group.id,
-              name: group.displayName ?? group.id,
-              subtitle: t("contactsUi.group"),
-              kind: "groups",
-              source,
-            }));
-          nextCursor = page.nextCursor ?? null;
-        } else if (source === "officialAccounts") {
-          const page = await client.officialAccounts(account, { ...(search ? { q: search } : {}), limit, cursor }, abort.signal);
-          rows = page.items.map((oa) => ({
-            id: oa.id,
-            name: oa.displayName,
-            subtitle: oa.signature?.trim() || oa.alias?.trim() || undefined,
-            kind: "officialAccounts",
-            source,
-            officialAccount: oa,
-          }));
-          nextCursor = page.nextCursor ?? null;
-        } else if (source === "messages") {
-          const page = await client.searchMessages(account, { query: search, limit, cursor }, abort.signal);
-          const snapshot = connection.session.snapshot();
-          rows = page.items
-            .filter((msg): msg is NativeMessage => !isNativeTombstone(msg))
-            .map((msg) => ({
-              id: msg.id,
-              thread: msg.threadId,
-              kind: "messages",
-              source,
-              name:
-                snapshot.account === account
-                  ? (snapshot.threads.find((thread) => thread.id === msg.threadId)?.displayName ??
-                    snapshot.contacts.find((contact) => contact.id === msg.threadId)?.displayName ??
-                    msg.threadId)
-                  : msg.threadId,
-              subtitle: msg.body ?? "",
-              createdAt: toIsoDate(msg.createdAt),
-            }));
-          nextCursor = page.nextCursor ?? null;
-          if ("scanComplete" in page && typeof page.scanComplete === "boolean") {
-            scanComplete = page.scanComplete;
-          }
-        } else if (source === "favorites") {
-          const page = await client.favorites(account, { search, limit, cursor }, abort.signal);
-          rows = page.items.map((fav) => ({
-            id: String(fav.id),
-            name: favoriteDisplayTitle(fav),
-            subtitle: favoriteDisplaySubtitle(fav) || undefined,
-            kind: "favorites",
-            source,
-            createdAt: toIsoDate(fav.updatedAt ?? fav.createdAt),
-            favorite: fav,
-          }));
-          nextCursor = page.nextCursor ?? null;
-          scanComplete = page.scanComplete;
-          if (!abort.signal.aborted && (typeof page.synced === "boolean" || typeof page.pendingDetailsCount === "number")) {
-            setFavoritesCoverage({
-              synced: page.synced ?? true,
-              pendingDetailsCount: page.pendingDetailsCount ?? 0,
-            });
-          }
-        } else if (source === "moments") {
-          const page = await client.moments(account, { search, limit, ...(cursor ? { before: cursor } : {}) }, abort.signal);
-          const snapshot = connection.session.snapshot();
-          const contacts = snapshot.account === account ? snapshot.contacts : [];
-          rows = page.items.map((moment) => {
-            const author = resolveMomentAuthor(moment.author, moment.authorName, contacts);
-            const firstComment = moment.comments.find((c) => c.text.trim())?.text.trim();
-            const location = formatMomentLocation(moment.location);
-            const snippet = moment.text.trim() || moment.share?.title?.trim() || firstComment || location || "";
-            return {
-              id: moment.id,
-              name: author,
-              subtitle: snippet || undefined,
-              kind: "moments",
-              source,
-              createdAt: toIsoDate(momentUnixSeconds(moment.createdAt)),
-              moment,
-            };
-          });
-          nextCursor = page.next;
-          scanComplete = page.scanComplete;
-          if (!abort.signal.aborted && (typeof page.savedCount === "number" || typeof page.partial === "boolean")) {
-            setMomentsCoverage({
-              savedCount: page.savedCount ?? 0,
-              partial: page.partial ?? false,
-            });
-          }
-        } else if (source === "articles") {
-          const page = await client.officialAccountsFeed(account, { ...(search ? { search } : {}), limit, cursor }, abort.signal);
-          rows = page.items.flatMap((push) =>
-            push.articles.map((item) => {
-              const title = item.title.trim() || item.digest?.trim() || t("officialAccounts.articlePosition", { index: item.index + 1 });
-              const digest = item.digest?.trim();
-              return {
-                id: `${push.messageId}:${item.index}`,
-                name: title,
-                subtitle: digest && digest !== title ? digest : undefined,
-                kind: "articles",
-                source,
-                createdAt: toIsoDate(push.createdAt),
-                article: {
-                  accountId: push.accountId,
-                  accountName: push.accountName,
-                  messageId: push.messageId,
-                  item,
-                },
-              };
-            }),
-          );
-          nextCursor = page.nextCursor ?? null;
-          scanComplete = page.scanComplete;
-        } else {
-          const relation = source === "contacts" ? "friend" : source;
-          const page = await client.contacts(account, { query: search, limit, relation, cursor }, abort.signal);
-          rows = page.items
-            .filter((contact): contact is NativeContact => !isNativeTombstone(contact) && contact.relation === relation)
-            .map((contact) => ({
-              id: contact.id,
-              name: contact.displayName ?? contact.id,
-              source,
-              kind: source === "contacts" ? "contacts" : "otherPeople",
-              subtitle: t(source === "contacts" ? "contactsUi.saved" : source === "non_contact" ? "contactsUi.notFriendsYet" : "contactsUi.fromLocalHistory"),
-            }));
-          nextCursor = page.nextCursor ?? null;
-        }
-
+        const result = await fetchLocalSourcePage({
+          connection,
+          account,
+          source,
+          search,
+          limit: pageLimitFor(scope, source),
+          cursor,
+          signal: abort.signal,
+        });
         if (abort.signal.aborted) return;
-        cursors.set(source, nextCursor);
+        cursors.set(source, result.nextCursor);
+        if (result.favoritesCoverage) setFavoritesCoverage(result.favoritesCoverage);
+        if (result.momentsCoverage) setMomentsCoverage(result.momentsCoverage);
         setHits((current) => {
           const retained = cursor ? current : current.filter((hit) => hit.source !== source);
           const seen = new Set(retained.filter((hit) => hit.source === source).map((hit) => hit.id));
           return [
             ...retained,
-            ...rows.filter((hit) => {
+            ...result.rows.filter((hit) => {
               if (seen.has(hit.id)) return false;
               seen.add(hit.id);
               return true;
@@ -270,7 +137,7 @@ export function useOmniLocalSearch({
         });
         setPages((current) => ({
           ...current,
-          [source]: { nextCursor, loading: false, error: "", scanComplete },
+          [source]: { nextCursor: result.nextCursor, loading: false, error: "", scanComplete: result.scanComplete },
         }));
       } catch (error) {
         if (!abort.signal.aborted) {
@@ -294,18 +161,30 @@ export function useOmniLocalSearch({
     };
 
     const start = () => {
+      setDebouncing(false);
+      setHits([]);
+      setPages({});
+      setFavoritesCoverage(null);
+      setMomentsCoverage(null);
       for (const source of sources) void read(source);
     };
-    const timer = isTypingUpdate ? setTimeout(start, LOCAL_SEARCH_DEBOUNCE_MS) : null;
-    if (!timer) start();
 
+    if (isTypingUpdate && sources.length > 0) {
+      setDebouncing(true);
+      const timer = setTimeout(start, LOCAL_SEARCH_DEBOUNCE_MS);
+      return () => {
+        clearTimeout(timer);
+        abort.abort();
+      };
+    }
+
+    start();
     return () => {
-      if (timer) clearTimeout(timer);
       abort.abort();
     };
-  }, [connection, account, query, scope, composing]);
+  }, [connection, account, search, scope, composing]);
 
-  const anyLoading = Object.values(pages).some((page) => page?.loading);
+  const anyLoading = debouncing || Object.values(pages).some((page) => page?.loading);
 
   return {
     hits,

@@ -83,11 +83,13 @@ export function OmniLocalSections({
         const allHits = sectionHits(kind);
         const capped = scope === "all" && allHits.length > ALL_SCOPE_SECTION_CAP;
         const renderedHits = scope === "all" ? allHits.slice(0, ALL_SCOPE_SECTION_CAP) : allHits;
-        const showSeeAll = scope === "all" && (capped || sectionHasMore(kind));
         const showSyncingBadge = kind === "favorites" && (favoritesCoverage?.pendingDetailsCount ?? 0) > 0;
         const isLoading = sectionLoading(kind);
         const hasMore = sectionHasMore(kind);
         const scanOlder = sectionNeedsScanOlder(kind);
+        const hasNextCursor = SECTION_SOURCES[kind].some((source) => Boolean(pages[source]?.nextCursor));
+        const showSeeAll = scope === "all" && allHits.length > 0 && (capped || hasMore);
+        const showAllScopeScanOlder = scope === "all" && allHits.length === 0 && hasNextCursor;
 
         return (
           <div key={kind} className={`omni-group-wrap${showSeeAll || showSyncingBadge ? " has-head-extras" : ""}`}>
@@ -99,9 +101,6 @@ export function OmniLocalSections({
                     type="button"
                     className="omni-see-all"
                     aria-label={t("omniSearch.seeAllSection", { section: scopeLabel(kind) })}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-                    }}
                     onClick={(event) => {
                       event.stopPropagation();
                       onSelectScope(kind);
@@ -126,27 +125,25 @@ export function OmniLocalSections({
                 />
               ))}
 
-              {SECTION_SOURCES[kind].map(
-                (source) =>
-                  pages[source]?.error && (
-                    <div key={source} className="omni-section-error" role="alert">
-                      <span>{pages[source]!.error}</span>
-                      <button type="button" className="omni-action" onClick={() => onRetrySource(source)}>
-                        {t("omniSearch.tryAgain")}
-                      </button>
-                    </div>
-                  ),
-              )}
+              {SECTION_SOURCES[kind].map((source) => {
+                const error = pages[source]?.error;
+                if (!error) return null;
+                return (
+                  <div key={source} className="omni-section-error" role="alert">
+                    <span>{error}</span>
+                    <button type="button" className="omni-action" onClick={() => onRetrySource(source)}>
+                      {t("omniSearch.tryAgain")}
+                    </button>
+                  </div>
+                );
+              })}
 
-              {scope !== "all" && (hasMore || isLoading) && (
+              {(showAllScopeScanOlder || (scope !== "all" && (hasMore || isLoading))) && (
                 <button
                   type="button"
                   className="omni-load-more"
                   aria-label={t("contactsUi.loadMoreSection", { section: scopeLabel(kind) })}
                   disabled={isLoading}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") event.stopPropagation();
-                  }}
                   onClick={() => onLoadMoreSection(kind)}
                 >
                   {isLoading ? t("contactsUi.loadingResults") : scanOlder ? t("omniSearch.searchOlder") : t("contactsUi.loadMore")}

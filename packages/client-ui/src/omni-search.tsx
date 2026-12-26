@@ -93,5 +93,3 @@ export function OmniSearchHost({
     </>
   );
 }
-
-export { OmniSearchDialog as OmniSearch };

@@ -19,8 +19,8 @@ export type OmniWechatLookupState = {
   cooldownRemaining: Record<WechatLookupTarget, boolean>;
   lookup: (target: WechatLookupTarget) => void;
   refreshFound: (target: WechatLookupTarget) => void;
+  invalidateTarget: (target: WechatLookupTarget) => void;
   cancel: (target: WechatLookupTarget) => void;
-  invalidateAccountCache: () => void;
 };
 
 const IDLE_ENTRIES: Record<WechatLookupTarget, WechatLookupEntryState> = {
@@ -116,9 +116,15 @@ export function useOmniWechatLookup({
     setEntries((current) => ({ ...current, [target]: { status: "idle" } }));
   }, []);
 
-  const invalidateAccountCache = useCallback(() => {
-    cache.clearAccount(account);
-  }, [cache, account]);
+  const invalidateTarget = useCallback(
+    (target: WechatLookupTarget) => {
+      cache.clearAccountTarget(account, target);
+      controllersRef.current[target]?.abort();
+      delete controllersRef.current[target];
+      setEntries((current) => (current[target].status === "idle" ? current : { ...current, [target]: { status: "idle" } }));
+    },
+    [cache, account],
+  );
 
   const runLookup = useCallback(
     (target: WechatLookupTarget, bypassThrottle: boolean) => {
@@ -136,6 +142,16 @@ export function useOmniWechatLookup({
         }
 
         if (cooldownUntilRef.current[target] > now) {
+          const until = cooldownUntilRef.current[target];
+          setCooldownUntil((current) => (current[target] === until ? current : { ...current, [target]: until }));
+          setEntries((current) => ({
+            ...current,
+            [target]: {
+              status: "error",
+              message: t("omniSearch.lookupCooldown"),
+              cooldownUntilMs: until,
+            },
+          }));
           return;
         }
 
@@ -203,7 +219,7 @@ export function useOmniWechatLookup({
 
   const refreshFound = useCallback(
     (target: WechatLookupTarget) => {
-      cache.clearAccount(account);
+      cache.clearAccountTarget(account, target);
       controllersRef.current[target]?.abort();
       delete controllersRef.current[target];
       runLookup(target, true);
@@ -220,7 +236,7 @@ export function useOmniWechatLookup({
     },
     lookup,
     refreshFound,
+    invalidateTarget,
     cancel,
-    invalidateAccountCache,
   };
 }

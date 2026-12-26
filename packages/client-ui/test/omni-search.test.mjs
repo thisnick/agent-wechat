@@ -43,8 +43,9 @@ registerHooks({
 const { useOmniLocalSearch } = await import("../src/omni-search/use-omni-local-search.ts");
 const { useOmniWechatLookup } = await import("../src/omni-search/use-omni-wechat-lookup.ts");
 
-function LocalSearchHarness({ connection, account, query, scope, composing }) {
-  useOmniLocalSearch({ connection, account, query, scope, composing });
+function LocalSearchHarness({ connection, account, query, scope, composing, onState }) {
+  const state = useOmniLocalSearch({ connection, account, query, scope, composing });
+  onState?.(state);
   return null;
 }
 
@@ -160,7 +161,7 @@ test("useOmniLocalSearch never calls unfiltered /favorites or /moments and pause
   const calls = [];
   const fakeConnection = {
     session: {
-      snapshot: () => ({ account: "acct1", threads: [], contacts: [] }),
+      snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
       client: {
         contacts: async (_a, opts) => {
           calls.push({ route: "contacts", opts });
@@ -388,4 +389,236 @@ test("OmniWechatSection renders distinct Person and Official account tags on bot
   assert.match(foundMarkup, /class="omni-kind-tag is-official"[^>]*>Official account</);
   assert.match(foundMarkup, /Harbour Weather/);
   assert.match(foundMarkup, /Avery/);
+});
+
+test("useOmniLocalSearch keeps anyLoading true during debounce, ignores trailing whitespace, and clears loading on mid-flight IME composition", async () => {
+  const doc = ensureFakeDom();
+  let callCount = 0;
+  let resolvePending = null;
+  const fakeConnection = {
+    session: {
+      snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      client: {
+        favorites: (_a, params, signal) => {
+          callCount += 1;
+          if (params.search === "hang") {
+            return new Promise((resolve) => {
+              resolvePending = resolve;
+              signal?.addEventListener("abort", () => resolve({ items: [], nextCursor: null, scanComplete: true }));
+            });
+          }
+          return Promise.resolve({ items: [], nextCursor: null, scanComplete: true, synced: true, pendingDetailsCount: 0 });
+        },
+      },
+    },
+  };
+
+  let latest = null;
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        createElement(LocalSearchHarness, {
+          connection: fakeConnection,
+          account: "acct1",
+          query: "coffee",
+          scope: "favorites",
+          composing: false,
+          onState: (s) => {
+            latest = s;
+          },
+        }),
+      );
+    });
+    await settle();
+    assert.equal(callCount, 1);
+    assert.equal(latest.anyLoading, false);
+
+    // Trailing space must NOT re-fetch.
+    await act(async () => {
+      root.render(
+        createElement(LocalSearchHarness, {
+          connection: fakeConnection,
+          account: "acct1",
+          query: "coffee   ",
+          scope: "favorites",
+          composing: false,
+          onState: (s) => {
+            latest = s;
+          },
+        }),
+      );
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(callCount, 1);
+
+    // Typing a new query sets anyLoading=true immediately during the 150 ms debounce window so empty state never flashes.
+    await act(async () => {
+      root.render(
+        createElement(LocalSearchHarness, {
+          connection: fakeConnection,
+          account: "acct1",
+          query: "hang",
+          scope: "favorites",
+          composing: false,
+          onState: (s) => {
+            latest = s;
+          },
+        }),
+      );
+    });
+    assert.equal(latest.anyLoading, true);
+    assert.equal(callCount, 1);
+
+    // Wait past debounce so the in-flight request starts, then enter IME composition mid-flight.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(callCount, 2);
+    assert.equal(latest.anyLoading, true);
+    await act(async () => {
+      root.render(
+        createElement(LocalSearchHarness, {
+          connection: fakeConnection,
+          account: "acct1",
+          query: "hang",
+          scope: "favorites",
+          composing: true,
+          onState: (s) => {
+            latest = s;
+          },
+        }),
+      );
+    });
+    assert.equal(latest.anyLoading, false);
+    resolvePending?.({ items: [], nextCursor: null, scanComplete: true });
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
+});
+
+test("useOmniWechatLookup shows cooldown notice after editing query during rejection cooldown and scopes target invalidation", async () => {
+  const doc = ensureFakeDom();
+  const cache = new OmniWechatCache();
+  cache.setFound(
+    "acct1",
+    {
+      target: "official_account",
+      result: {
+        displayName: "Harbour Weather",
+        kind: "subscription",
+        verified: true,
+        hasMenu: false,
+        menuItemCount: 0,
+        followed: false,
+        targetRef: "oa-ref",
+        expiresAt: Math.floor(Date.now() / 1000) + 600,
+      },
+    },
+    Date.now(),
+    "harbourweather",
+  );
+
+  let personCalls = 0;
+  const fakeConnection = {
+    session: {
+      client: {
+        searchContacts: () => {
+          personCalls += 1;
+          return Promise.reject(new NativeApiError(429, "contact_discovery_rejected", "Rate limited"));
+        },
+        searchOfficialAccounts: () => Promise.reject(new Error("unexpected OA call")),
+      },
+    },
+  };
+
+  let latest = null;
+  const onState = (state) => {
+    latest = state;
+  };
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(createElement(WechatLookupHarness, { connection: fakeConnection, account: "acct1", query: "first.id", cache, onState }));
+    });
+    await act(async () => {
+      latest.lookup("person");
+    });
+    await settle();
+    assert.equal(personCalls, 1);
+    assert.equal(latest.entries.person.status, "error");
+    assert.equal(latest.cooldownRemaining.person, true);
+
+    // Editing query resets to idle, and clicking Find person during cooldown shows cooldown notice instead of silent no-op.
+    await act(async () => {
+      root.render(createElement(WechatLookupHarness, { connection: fakeConnection, account: "acct1", query: "second.id", cache, onState }));
+    });
+    assert.equal(latest.entries.person.status, "idle");
+    await act(async () => {
+      latest.lookup("person");
+    });
+    assert.equal(personCalls, 1);
+    assert.equal(latest.entries.person.status, "error");
+    assert.equal(latest.cooldownRemaining.person, true);
+
+    // Invalidating person target never evicts cached Official Accounts.
+    await act(async () => {
+      latest.invalidateTarget("person");
+    });
+    assert.equal(cache.get("acct1", "official_account", "harbourweather")?.kind, "found");
+  } finally {
+    await act(async () => root.unmount());
+    doc.body.removeChild(container);
+  }
+});
+
+test("OmniLocalSections renders Search older instead of empty See all when scanComplete is false with zero page-1 hits", async () => {
+  const doc = ensureFakeDom();
+  if (!doc.getElementsByTagName) {
+    const head = doc.createElement("head");
+    doc.getElementsByTagName = () => [head];
+  }
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { Command } = await import("cmdk");
+  const { OmniLocalSections } = await import("../src/omni-search/omni-local-sections.tsx");
+
+  const markup = renderToStaticMarkup(
+    createElement(
+      Command,
+      null,
+      createElement(
+        Command.List,
+        null,
+        createElement(OmniLocalSections, {
+          connection: {},
+          account: "acct1",
+          here: { server: "local", account: "acct1" },
+          scope: "all",
+          trimmed: "rare-term",
+          visibleSections: ["favorites"],
+          scopeLabel: () => "Favorites",
+          sectionHits: () => [],
+          sectionHasMore: () => true,
+          sectionLoading: () => false,
+          sectionNeedsScanOlder: () => true,
+          pages: { favorites: { nextCursor: "cursor-1", loading: false, error: "", scanComplete: false } },
+          favoritesCoverage: { synced: true, pendingDetailsCount: 0 },
+          momentsCoverage: null,
+          onSelectScope: () => {},
+          onActivateHit: () => {},
+          onDetailsHit: () => {},
+          onOpenChat: () => {},
+          onOpenOfficialAccount: () => {},
+          onLoadMoreSection: () => {},
+          onRetrySource: () => {},
+          onClose: () => {},
+        }),
+      ),
+    ),
+  );
+  assert.match(markup, /Search older/);
+  assert.doesNotMatch(markup, /See all/);
 });

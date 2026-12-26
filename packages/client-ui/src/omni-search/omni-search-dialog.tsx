@@ -1,10 +1,11 @@
 import { Command } from "cmdk";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { NativeContactRequest, NativeContactSearch, OfficialAccountSearchResult } from "@agent-wechat/shared";
 import { webAddress } from "../article-markdown.ts";
 import type { Connection } from "../connection.ts";
 import { requestLabel, type RequestSelection } from "../contact-requests.tsx";
 import { compareContactLabels, mergeOmniHits } from "../contact-sort.ts";
+import { desktop, desktopInvoke } from "../desktop.ts";
 import { t } from "../i18n.ts";
 import { HorizontalScroller } from "../primitives/horizontal-scroller.tsx";
 import { CloseButton } from "../primitives/icon-button.tsx";
@@ -58,6 +59,12 @@ function requestKind(request: NativeContactRequest): "contacts" | "otherPeople" 
   return request.isContact ? "contacts" : "otherPeople";
 }
 
+function stopButtonCommandKey(event: KeyboardEvent) {
+  if ((event.key === "Enter" || event.key === " ") && event.target instanceof Element && event.target.closest("button")) {
+    event.stopPropagation();
+  }
+}
+
 export function OmniSearchDialog({
   connection,
   account,
@@ -92,27 +99,44 @@ export function OmniSearchDialog({
   const [requestLimitsState, setRequestLimitsState] = useState({ key: requestLimitsKey, contacts: 15, otherPeople: 15 });
   const requestLimits = requestLimitsState.key === requestLimitsKey ? requestLimitsState : { key: requestLimitsKey, contacts: 15, otherPeople: 15 };
   const prevRequestsRef = useRef(requests);
+  const pendingPersonRefreshRef = useRef(false);
+  const wasSuspendedRef = useRef(suspended);
+  const scopesBarRef = useRef<HTMLDivElement | null>(null);
 
   const trimmed = query.trim();
 
   const local = useOmniLocalSearch({ connection, account, query, scope, composing });
   const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache });
-  const { invalidateAccountCache, refreshFound } = wechat;
+  const { invalidateTarget, refreshFound } = wechat;
   const personFound = wechat.entries.person.status === "found";
+  const wechatTargets = useMemo(() => (composing ? [] : classifyWechatLookupTargets(query, scope)), [composing, query, scope]);
+  const personTargetVisible = wechatTargets.includes("person");
 
-  // If contact requests changed (for example after sending or accepting a request in
-  // ContactDetailDialog), invalidate cached person lookups and refresh any already-found
-  // person row so stale Add contact buttons update to Request sent / View.
+  // Keep the active scope pill scrolled into view (for example when Contacts `+` opens on `Other people`).
   useEffect(() => {
-    if (prevRequestsRef.current !== requests) {
+    const active = scopesBarRef.current?.querySelector<HTMLElement>('.omni-scope-pill[aria-pressed="true"]');
+    active?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [scope]);
+
+  // Only re-query a found WeChat person when `requests` updates after opening
+  // ContactDetailDialog from that person row; on unrelated SSE updates or hidden scopes,
+  // clear the cached person entry without issuing CGI 106.
+  useEffect(() => {
+    const requestsChanged = prevRequestsRef.current !== requests;
+    if (requestsChanged) {
       prevRequestsRef.current = requests;
-      if (personFound) {
+      if (pendingPersonRefreshRef.current && personFound && personTargetVisible) {
+        pendingPersonRefreshRef.current = false;
         refreshFound("person");
       } else {
-        invalidateAccountCache();
+        invalidateTarget("person");
       }
     }
-  }, [requests, invalidateAccountCache, refreshFound, personFound]);
+    if (wasSuspendedRef.current && !suspended) {
+      pendingPersonRefreshRef.current = false;
+    }
+    wasSuspendedRef.current = suspended;
+  }, [requests, suspended, invalidateTarget, refreshFound, personFound, personTargetVisible]);
 
   const filteredRequests = useMemo(() => {
     const folded = trimmed.toLowerCase();
@@ -149,11 +173,17 @@ export function OmniSearchDialog({
     [local.hits, visibleRequests],
   );
 
-  const wechatTargets = useMemo(() => (composing ? [] : classifyWechatLookupTargets(query, scope)), [composing, query, scope]);
-
   function sectionHits(kind: LocalSectionKind): LocalHit[] {
     const items = merged.filter((hit) => hit.kind === kind);
     return kind === "otherPeople" ? [...items].sort((a, b) => compareContactLabels(a.name, b.name, a.id, b.id)) : items;
+  }
+
+  function sectionHasError(kind: LocalSectionKind): boolean {
+    return SECTION_SOURCES[kind].some((source) => Boolean(local.pages[source]?.error));
+  }
+
+  function sectionHasCursor(kind: LocalSectionKind): boolean {
+    return SECTION_SOURCES[kind].some((source) => Boolean(local.pages[source]?.nextCursor));
   }
 
   function sectionHasMore(kind: LocalSectionKind): boolean {
@@ -222,7 +252,11 @@ export function OmniSearchDialog({
       } else {
         const safeUrl = selected.item.url ? webAddress(selected.item.url) : null;
         if (safeUrl) {
-          window.open(safeUrl, "_blank", "noopener,noreferrer");
+          if (desktop) {
+            void desktopInvoke("plugin:opener|open_url", { url: safeUrl }).catch(() => open(selected.accountId, selected.messageId));
+          } else {
+            window.open(safeUrl, "_blank", "noopener,noreferrer");
+          }
         } else {
           open(selected.accountId, selected.messageId);
         }
@@ -238,8 +272,10 @@ export function OmniSearchDialog({
       close();
       open(result.contactId);
     } else if (result.request) {
+      pendingPersonRefreshRef.current = true;
       review({ request: result.request });
     } else {
+      pendingPersonRefreshRef.current = true;
       review({ discovery: result });
     }
   };
@@ -256,13 +292,17 @@ export function OmniSearchDialog({
 
   const visibleSections = LOCAL_SECTION_ORDER.filter((kind) => {
     if (scope !== "all" && scope !== kind) return false;
+    if (scope === "all") {
+      return sectionHits(kind).length > 0 || sectionHasError(kind) || sectionHasCursor(kind);
+    }
     return sectionHits(kind).length > 0 || sectionLoading(kind) || sectionHasMore(kind);
   });
 
   const hasAnyError = Object.values(local.pages).some((page) => Boolean(page?.error));
   const needsQueryForScope = !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments" || scope === "otherPeople");
-  const showLocalEmptyAboveWechat = !merged.length && !local.anyLoading && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
-  const showFullEmpty = !merged.length && !local.anyLoading && !hasAnyError && wechatTargets.length === 0;
+  const showLocalEmptyAboveWechat =
+    visibleSections.length === 0 && !merged.length && !local.anyLoading && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
+  const showFullEmpty = visibleSections.length === 0 && !merged.length && !local.anyLoading && !hasAnyError && wechatTargets.length === 0;
 
   return (
     <Command.Dialog
@@ -292,13 +332,22 @@ export function OmniSearchDialog({
           }}
         />
         {local.anyLoading && <Spinner size="xs" />}
-        {query.length > 0 && <CloseButton size="xs" shape="circle" label={t("omniSearch.clearQuery")} title={false} onClick={() => setQuery("")} />}
-        <button type="button" className="omni-esc-btn" onClick={close} aria-label={t("contactsUi.close")}>
+        {query.length > 0 && (
+          <CloseButton
+            size="xs"
+            shape="circle"
+            label={t("omniSearch.clearQuery")}
+            title={false}
+            onKeyDown={stopButtonCommandKey}
+            onClick={() => setQuery("")}
+          />
+        )}
+        <button type="button" className="omni-esc-btn" onKeyDown={stopButtonCommandKey} onClick={close} aria-label={t("contactsUi.close")}>
           Esc
         </button>
       </div>
 
-      <div className="omni-scopes-bar" role="toolbar" aria-label={t("omniSearch.filterScope")}>
+      <div ref={scopesBarRef} className="omni-scopes-bar" role="toolbar" aria-label={t("omniSearch.filterScope")} onKeyDown={stopButtonCommandKey}>
         <button type="button" className="omni-scope-pill" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
           {scopeLabel("all")}
         </button>
@@ -316,7 +365,7 @@ export function OmniSearchDialog({
         </HorizontalScroller>
       </div>
 
-      <Command.List aria-busy={local.anyLoading || undefined}>
+      <Command.List aria-busy={local.anyLoading || undefined} onKeyDown={stopButtonCommandKey}>
         <OmniLocalSections
           connection={connection}
           account={account}

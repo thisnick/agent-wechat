@@ -221,6 +221,13 @@ export class OmniWechatCache {
     }
   }
 
+  clearAccountTarget(account: string, target: WechatLookupTarget): void {
+    const prefix = `${account}\0${target}\0`;
+    for (const key of this.entries.keys()) {
+      if (key.startsWith(prefix)) this.entries.delete(key);
+    }
+  }
+
   private insert(key: string, record: CacheRecord): void {
     this.entries.delete(key);
     this.entries.set(key, record);
