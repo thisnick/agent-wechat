@@ -239,7 +239,7 @@ fn object_bytes(object: &SnsObject) -> Vec<u8> {
 }
 
 /// An `SnsActionGroup` notice of `kind` on post `id`.
-pub(super) fn group(
+pub(crate) fn group(
     id: u64,
     kind: u32,
     client: &str,
@@ -267,7 +267,7 @@ pub(super) fn group(
     .unwrap()
 }
 
-pub(super) fn item(id: i32, payload: Vec<u8>) -> SyncItem {
+pub(crate) fn item(id: i32, payload: Vec<u8>) -> SyncItem {
     SyncItem { id, payload }
 }
 

@@ -877,6 +877,54 @@ async fn set_starred_patches_the_favorite_and_takes_no_other_change() {
 }
 
 #[tokio::test]
+async fn favorites_list_passes_search_query_parameter() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        command: FavoriteCommand,
+    }
+    let parsed = Cli::try_parse_from([
+        "favorites",
+        "list",
+        "--type",
+        "link",
+        "--search",
+        "invoice march",
+        "--limit",
+        "25",
+    ])
+    .unwrap();
+    let queries = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = queries.clone();
+    let app = axum::Router::new().route(
+        "/v1/accounts/one/favorites",
+        axum::routing::get(move |uri: axum::http::Uri| async move {
+            seen.lock()
+                .unwrap()
+                .push(uri.query().unwrap_or_default().to_owned());
+            axum::Json(json!({"items":[],"nextCursor":null,"usage":null,"scanComplete":true,"pendingDetailsCount":0,"synced":true}))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let remote = Remote::from_parts(
+        reqwest::Client::new(),
+        reqwest::Url::parse(&format!("http://{address}/")).unwrap(),
+        "test-token",
+        Some("one".into()),
+    );
+    let reply = run(&remote, parsed.command).await.unwrap();
+    server.abort();
+    assert_eq!(reply["scanComplete"], true);
+    assert_eq!(
+        *queries.lock().unwrap(),
+        ["type=link&search=invoice+march&limit=25"]
+    );
+}
+
+#[tokio::test]
 async fn list_starred_passes_starred_true_query_parameter() {
     use clap::Parser;
     #[derive(Parser)]
