@@ -557,6 +557,7 @@ Open **Favorites** in the left rail to browse, search, and filter saved items by
 wx favorites list
 wx favorites list --starred
 wx favorites list --type link --tag Work
+wx favorites list --search "invoice 2026"
 wx favorites get FAVORITE_ID
 wx favorites media FAVORITE_ID --output ./saved-photo.jpg
 wx favorites download FAVORITE_ID --output ./favorite.zip
@@ -569,6 +570,7 @@ wx favorites tags list
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?type=link"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?starred=true"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites?search=invoice%202026"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID"
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/favorites/FAVORITE_ID/items/DATA_ID/media"
 curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -582,7 +584,7 @@ Pass `starred=true` for starred favorites or `starred=false` for unstarred favor
 </TabItem>
 </Tabs>
 
-Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page, so a list can be a moment behind your phone. A favorite shows `status: "pending"` until its details arrive. Each entry in `dataItems` carries its `dataId` and `htmlId`; in the CLI, use `wx favorites media` to inspect or save a single attachment (pass `--item DATA_ID` when a favorite has more than one) and `wx favorites download` to download every attachment from one or more favorites (including note bodies) as a raw file, ZIP archive or directory. Over the HTTP API, list and download pictures, videos, short videos (sights), files and note bodies (`htmlId: "WeNoteHtmlFile"`, served as `text/html` or `text/markdown`) through `/favorites/FAVORITE_ID/items/DATA_ID/media` and `/media-transfers`, then poll `/media-jobs/JOB_ID` and read verified bytes from `/media/ASSET_ID/content` (including byte-range requests). Note bodies are prefetched in the background after details arrive; other attachments download on request and are cached in the official profile's Favorites cache when the profile key is available.
+Favorites are read from WeChat after the account connects, whenever WeChat reports a change, and in the background each time you list the first page without `--search` (`search=`), so a list can be a moment behind your phone. Passing `--search` (`search=` or `query=` in the HTTP API) searches only saved favorites on this computer without syncing from WeChat: every space-separated word must match across titles, text, links, locations, files, chat history, Channels items, tags, or sender/chat names and pinyin, and the response reports `scanComplete`, `synced`, and `pendingDetailsCount` (follow `nextCursor` whenever it is non-null; `scanComplete: false` means the per-page scan limit was reached before filling the page, so keep following `nextCursor` even if `items` is empty). A favorite shows `status: "pending"` until its details arrive. Each entry in `dataItems` carries its `dataId` and `htmlId`; in the CLI, use `wx favorites media` to inspect or save a single attachment (pass `--item DATA_ID` when a favorite has more than one) and `wx favorites download` to download every attachment from one or more favorites (including note bodies) as a raw file, ZIP archive or directory. Over the HTTP API, list and download pictures, videos, short videos (sights), files and note bodies (`htmlId: "WeNoteHtmlFile"`, served as `text/html` or `text/markdown`) through `/favorites/FAVORITE_ID/items/DATA_ID/media` and `/media-transfers`, then poll `/media-jobs/JOB_ID` and read verified bytes from `/media/ASSET_ID/content` (including byte-range requests). Note bodies are prefetched in the background after details arrive; other attachments download on request and are cached in the official profile's Favorites cache when the profile key is available.
 
 ### Add, edit, remove and tag favorites
 
@@ -674,9 +676,10 @@ Open **Moments** in the left rail to read the feed or open an album. Pinned post
    ```bash
    wx moments list --limit 10
    wx moments list --author WXID
+   wx moments list --search "coffee"
    ```
 
-   Add `--pinned` to list only the posts this person pinned to the top of their album.
+   Add `--pinned` to list only the posts this person pinned to the top of their album, or `--search` to search only saved posts on this computer without contacting WeChat (not combined with `--refresh` or `--pinned`).
 
 2. Pass the page's `next` value as `--before` to read older posts. Save a photo or video with its post ID and position:
 
@@ -689,16 +692,17 @@ Open **Moments** in the left rail to read the feed or open an album. Pinned post
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments?limit=10"
+curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/moments?search=coffee"
 curl -H "Authorization: Bearer $TOKEN" -o photo.jpg \
   "$WX/accounts/$ACCOUNT/moments/POST_ID/media/0/content"
 ```
 
-Add `author=WXID` for an album, `pinned=true` with it for only the pinned posts, and `before=NEXT` for older posts.
+Add `author=WXID` for an album, `pinned=true` with it for only the pinned posts, `search=TEXT` (or `query=TEXT`) to search only saved posts locally without contacting WeChat (not combined with `refresh=true` or `pinned=true`), and `before=NEXT` for older posts.
 
 </TabItem>
 </Tabs>
 
-The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). A post's `pinned` says whether its author had pinned it when it was last read. Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post, pin or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
+The first page comes from WeChat; older pages come from the profile until it runs out of stored posts. Searching with `--search` (`search=`) reads only posts listed in the local profile's saved feed or albums (excluding deleted posts, and not including posts fetched only individually by ID) without contacting WeChat, matching post text, shared cards, locations, saved comments, and author names or pinyin, and reports `scanComplete`, `savedCount`, and `partial` (follow `next` as `--before` / `before=` whenever it is non-null; `scanComplete: false` means the per-page scan limit was reached before filling the page, so keep following `next` even if `items` is empty). To read an older page from WeChat again, for example to see new likes and comments, add `--refresh` (`refresh=true` in the HTTP API). A post's `pinned` says whether its author had pinned it when it was last read. Posts, photos and videos are saved in the profile in the official client's format. To like or comment, see [React to Moments](/use/send/#react-to-moments); to post, pin or delete your own post, see [Post to Moments](/use/send/#post-to-moments).
 
 Photos and videos are downloaded only over encrypted connections, with the server's certificate checked. As in the official client, a video on one of WeChat's video servers comes through the Moments CDN; anything else comes from its own server over HTTPS. Where the official client would fall back to an unencrypted connection, agent-wechat uses HTTPS or refuses. If a server presents a certificate that isn't valid for its name, the download fails with `moments_media_certificate_mismatch` and the daemon log names the host and the names the certificate covers.
 
