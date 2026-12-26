@@ -260,9 +260,9 @@ fn live(event: &Value) -> bool {
 #[path = "service_notifications.rs"]
 mod service_notifications;
 use self::service_notifications::{
-    due_reminder_target, is_reminder_or_service_thread, is_reminders_thread,
+    account_post, due_reminder_target, is_reminder_or_service_thread, is_reminders_thread,
     is_service_notification_thread, notification_reply_server_id, service_notification_card,
-    MSG_TYPE_APP,
+    AccountPost, MSG_TYPE_APP,
 };
 
 fn preview_in(message: &Value, language: &str) -> Option<String> {
@@ -291,7 +291,13 @@ fn preview_in(message: &Value, language: &str) -> Option<String> {
             label("previewServiceNotification")
         }
         MSG_TYPE_APP => match message["appMessageType"].as_u64() {
-            Some(5) => label("previewSharedLink"),
+            Some(5) => match account_post(message) {
+                Some(AccountPost::Articles) => return None,
+                Some(AccountPost::Notice(text)) => {
+                    text.unwrap_or_else(|| label("previewServiceNotification"))
+                }
+                None => label("previewSharedLink"),
+            },
             Some(6) => label("previewFile"),
             _ => label("previewAttachment"),
         },

@@ -731,6 +731,57 @@ fn service_notification_mute_settings_dedupe_and_click_target_behave_safely() {
 }
 
 #[test]
+fn official_accounts_alert_for_notices_but_not_for_articles() {
+    let message = |kind: u32, body: &str, summary: Value| json!({"threadId":"gh_000000000001","direction":"incoming","type":kind,"appMessageType":5,"body":body,"summary":summary});
+    let articles = |publisher: &str, readable: bool| json!({"kind":"official_account_articles","accountId":publisher,"items":[{"index":0,"title":"Weekly news","articleReadable":readable}]});
+    let own = articles("gh_000000000001", true);
+    assert_eq!(preview(&message(49, "Weekly news", own)), None);
+    // A notice in the same shape has no article to read.
+    let notice = articles("gh_000000000001", false);
+    assert_eq!(
+        preview(&message(49, "", notice)).as_deref(),
+        Some("Weekly news")
+    );
+    let mut untitled = articles("gh_000000000001", false);
+    untitled["items"] = json!([{"title":""},{"title":"Second"}]);
+    let untitled = preview(&message(49, "", untitled));
+    assert_eq!(untitled.as_deref(), Some("Second"));
+    // An older account, whose ID does not start with `gh_`.
+    let older = |publisher: &str| json!({"threadId":"examplenews","direction":"incoming","type":49,"appMessageType":5,"summary":articles(publisher, true)});
+    assert_eq!(preview(&older("examplenews")), None);
+    // Articles of another account, passed on in a chat, still alert.
+    let passed_on = preview(&older("gh_000000000001"));
+    assert_eq!(passed_on.as_deref(), Some("Shared link"));
+
+    // A payment receipt, titled with the account that sent it.
+    let receipt = message(
+        49,
+        "[Notification] Payment received",
+        json!({"kind":"template_notification","title":"Payment received","subtitle":"Amount 1.00\nStatus Done","accountName":"Example Pay","fields":[{"label":"Amount","value":"1.00"},{"label":"Status","value":"Done"}]}),
+    );
+    assert_eq!(
+        preview(&receipt).as_deref(),
+        Some("Payment received · Amount: 1.00 · Status: Done")
+    );
+    let thread = json!({"id":"gh_000000000001","displayName":"Example Pay"});
+    assert_eq!(
+        notification_heading(&thread, &receipt, None),
+        ("Example Pay".into(), None)
+    );
+    let plain =
+        json!({"kind":"template_notification","title":"Parcel","subtitle":"Out for delivery"});
+    assert_eq!(
+        preview(&message(49, "", plain)).as_deref(),
+        Some("Parcel · Out for delivery")
+    );
+    let bare = message(49, "", json!({"kind":"template_notification"}));
+    assert_eq!(preview(&bare).as_deref(), Some("New notification"));
+
+    let text = message(1, "Your code is 1234", Value::Null);
+    assert_eq!(preview(&text).as_deref(), Some("Your code is 1234"));
+}
+
+#[test]
 fn due_reminder_cards_target_original_chat_and_message_and_keep_delivery_mute_and_focus_rules() {
     // 1. Due reminder with resolved local messageId targets the original chat and message.
     for delivery_thread in ["gh_245d55d57927", "notifymessage", "notification_messages"] {
