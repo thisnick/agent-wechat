@@ -181,6 +181,7 @@
     "wecomUnpinRejected": "已移至折叠的群聊，但无法在企业微信中取消置顶。请刷新后单独取消置顶。"
   },
   "articleReader": {
+    "blocked": "微信已禁止在此阅读这篇文章。",
     "copyLink": "复制链接",
     "failed": "无法加载这篇文章。",
     "imageNotShown": "图片未显示",

@@ -148,6 +148,7 @@
   "accountSettings.signedOut": {"source":"80c6e7caffee"},
   "accountSettings.signingOut": {"source":"08c6bd357b7d"},
   "accountSettings.typeToConfirm": {"source":"b9a6e1982b7d"},
+  "articleReader.blocked": {"source":"4743b6a1ba9c","machine":"05fc7dd065d6"},
   "articleReader.copyLink": {"source":"dbf362d4f210","machine":"8e86f9b1d54f"},
   "articleReader.failed": {"source":"dd236c85231d","machine":"51bd45ad9be1"},
   "articleReader.imageNotShown": {"source":"22d87c7c503e","machine":"8967a2e1e26f"},
