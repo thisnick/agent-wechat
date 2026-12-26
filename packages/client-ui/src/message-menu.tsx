@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "./i18n.ts";
-import { computeMessageMenuPosition } from "./message-menu-position.ts";
+import { computeMessageMenuPosition, isMessageAnchorVisible } from "./message-menu-position.ts";
 import { Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 import "./message-menu.css";
@@ -28,15 +28,6 @@ function currentViewport() {
     width: document.documentElement.clientWidth || window.innerWidth,
     height: document.documentElement.clientHeight || window.innerHeight,
   };
-}
-
-function isSummaryVisible(summary: HTMLElement): boolean {
-  const rect = summary.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return false;
-  const scroller = summary.closest(".messages");
-  if (!scroller) return true;
-  const box = scroller.getBoundingClientRect();
-  return rect.bottom > box.top && rect.top < box.bottom;
 }
 
 /**
@@ -103,10 +94,10 @@ export function MessageMenu({ children }: { children: (close: () => void) => Rea
   useEffect(() => {
     if (!open) return;
     const repositionOrDismiss = (event?: Event) => {
-      const target = event?.target as Node | null;
-      if (target && panelRef.current?.contains(target)) return;
+      const target = event?.target;
+      if (target instanceof Node && panelRef.current?.contains(target)) return;
       const summary = summaryRef.current;
-      if (!summary || !isSummaryVisible(summary)) {
+      if (!summary || !isMessageAnchorVisible(summary)) {
         close(false);
         return;
       }

@@ -14,6 +14,24 @@ export type ComputedMessageMenuPosition = {
 };
 
 /**
+ * Returns whether a message-attached trigger (such as the overflow menu button or
+ * translation language picker) is still visible inside its `.messages` scroll container.
+ */
+export function isMessageAnchorVisible(anchor: HTMLElement): boolean {
+  if (anchor.isConnected === false) return false;
+  if (typeof anchor.getBoundingClientRect !== "function") return true;
+  const rect = anchor.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const scroller = typeof anchor.closest === "function" ? anchor.closest(".messages") : null;
+  if (!scroller || typeof scroller.getBoundingClientRect !== "function") return true;
+  const box = scroller.getBoundingClientRect();
+  if (box.width <= 0 || box.height <= 0) return false;
+  const rectBottom = rect.bottom ?? rect.top + rect.height;
+  const boxBottom = box.bottom ?? box.top + box.height;
+  return rectBottom > box.top && rect.top < boxBottom;
+}
+
+/**
  * Computes fixed viewport coordinates for a message overflow menu rendered in the top layer.
  * Opens below the trigger when it fits above the composer (or scroll container bottom), flips
  * upward when space above is sufficient, and otherwise picks the roomier viewport side and

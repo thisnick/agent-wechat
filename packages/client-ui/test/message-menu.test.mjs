@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
-import { computeMessageMenuPosition } from "../src/message-menu-position.ts";
+import { computeMessageMenuPosition, isMessageAnchorVisible } from "../src/message-menu-position.ts";
 import { ensureFakeDom } from "./fixtures/react-dom-harness.mjs";
 
 registerHooks({
@@ -175,5 +175,126 @@ test("MessageMenu promotes the open menu to top layer via popover and closes cle
     doc.createElement = prevCreateElement;
     globalThis.window.addEventListener = prevWinAdd;
     globalThis.window.removeEventListener = prevWinRemove;
+  }
+});
+
+test("isMessageAnchorVisible checks .messages bounds and MessageMenu closes when scrolled out of .messages", async () => {
+  const scroller = { getBoundingClientRect: () => ({ top: 120, bottom: 640, left: 320, right: 1280, width: 960, height: 520 }) };
+  const makeAnchor = (rect, connected = true) => ({
+    isConnected: connected,
+    getBoundingClientRect: () => rect,
+    closest: (selector) => (selector === ".messages" ? scroller : null),
+  });
+
+  assert.equal(isMessageAnchorVisible(makeAnchor({ top: 200, bottom: 224, left: 400, right: 428, width: 28, height: 24 })), true);
+  assert.equal(isMessageAnchorVisible(makeAnchor({ top: 100, bottom: 124, left: 400, right: 428, width: 28, height: 24 })), true, "partially visible at top");
+  assert.equal(
+    isMessageAnchorVisible(makeAnchor({ top: 96, bottom: 120, left: 400, right: 428, width: 28, height: 24 })),
+    false,
+    "fully scrolled above .messages",
+  );
+  assert.equal(
+    isMessageAnchorVisible(makeAnchor({ top: 640, bottom: 664, left: 400, right: 428, width: 28, height: 24 })),
+    false,
+    "fully scrolled below .messages",
+  );
+  assert.equal(isMessageAnchorVisible(makeAnchor({ top: 200, bottom: 200, left: 400, right: 400, width: 0, height: 0 })), false, "zero-sized anchor");
+  assert.equal(
+    isMessageAnchorVisible(makeAnchor({ top: 200, bottom: 224, left: 400, right: 428, width: 28, height: 24 }, false)),
+    false,
+    "disconnected anchor",
+  );
+
+  const doc = ensureFakeDom();
+  if (typeof doc.createElementNS !== "function") {
+    doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  }
+  const prevWinAdd = globalThis.window.addEventListener;
+  const prevWinRemove = globalThis.window.removeEventListener;
+  const prevDocAdd = doc.addEventListener;
+  const prevDocRemove = doc.removeEventListener;
+  const prevCreateElement = doc.createElement;
+  const docListeners = new Map();
+  const winListeners = new Map();
+  globalThis.window.addEventListener = (type, fn) => {
+    const set = winListeners.get(type) ?? new Set();
+    set.add(fn);
+    winListeners.set(type, set);
+  };
+  globalThis.window.removeEventListener = (type, fn) => {
+    winListeners.get(type)?.delete(fn);
+  };
+  doc.addEventListener = (type, fn) => {
+    const set = docListeners.get(type) ?? new Set();
+    set.add(fn);
+    docListeners.set(type, set);
+  };
+  doc.removeEventListener = (type, fn) => {
+    docListeners.get(type)?.delete(fn);
+  };
+  globalThis.window.innerWidth = 1280;
+  globalThis.window.innerHeight = 800;
+
+  let summaryRect = { left: 400, top: 300, width: 28, height: 28, right: 428, bottom: 328 };
+  let openPopover = false;
+  const host = doc.createElement("div");
+  doc.body.appendChild(host);
+  const root = createRoot(host);
+
+  doc.createElement = (tag) => {
+    const node = prevCreateElement(tag);
+    node.dataset = {};
+    node.getBoundingClientRect = () => (tag === "summary" ? summaryRect : { left: 400, top: 333, width: 160, height: 160, right: 560, bottom: 493 });
+    node.closest = (selector) => (selector === ".messages" ? scroller : null);
+    node.matches = (sel) => sel === ":popover-open" && openPopover;
+    node.showPopover = () => {
+      openPopover = true;
+    };
+    node.hidePopover = () => {
+      openPopover = false;
+    };
+    const origContains = node.contains.bind(node);
+    node.contains = (target) => {
+      if (target != null && !(target instanceof globalThis.Node)) {
+        throw new TypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'.");
+      }
+      return origContains(target);
+    };
+    return node;
+  };
+
+  try {
+    await act(async () => {
+      root.render(createElement(MessageMenu, null, (close) => createElement("button", { type: "button", role: "menuitem", onClick: close }, "Copy")));
+    });
+    const details = host.childNodes[0];
+    const propsKey = Object.keys(details).find((key) => key.startsWith("__reactProps$"));
+    await act(async () => {
+      details.open = true;
+      details[propsKey].onToggle({ currentTarget: details });
+    });
+    assert.equal(details.childNodes.length, 2);
+
+    // Window resize passes window (a non-Node EventTarget) and must not throw in contains().
+    await act(async () => {
+      for (const fn of [...(winListeners.get("resize") ?? [])]) fn({ target: globalThis.window });
+    });
+    assert.equal(details.open, true);
+
+    // Scrolling the summary above .messages dismisses the menu.
+    summaryRect = { left: 400, top: 80, width: 28, height: 28, right: 428, bottom: 108 };
+    await act(async () => {
+      for (const fn of [...(docListeners.get("scroll") ?? [])]) fn({ target: scroller });
+    });
+    assert.equal(details.open, false);
+    assert.equal(details.childNodes.length, 1);
+  } finally {
+    await act(async () => root.unmount());
+    host.parentNode?.removeChild(host);
+    doc.createElement = prevCreateElement;
+    globalThis.window.addEventListener = prevWinAdd;
+    globalThis.window.removeEventListener = prevWinRemove;
+    doc.addEventListener = prevDocAdd;
+    doc.removeEventListener = prevDocRemove;
   }
 });
