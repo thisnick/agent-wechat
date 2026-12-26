@@ -616,12 +616,18 @@ impl Core {
                 });
             };
             wechat_profile::apply_moment(&location, &keys, row, &options)?;
+            let deleted = objects
+                .iter()
+                .any(|o| o.id == row.tid && o.delete_flag != 0);
+            if found && !deleted {
+                if let Err(error) = self.clear_deleted_listed_if_live(account, row.tid) {
+                    eprintln!("[wechat-moments] stale-list deletion clear skipped: {error:#}");
+                }
+            }
             return Ok(Refreshed {
                 found,
                 notice: None,
-                deleted: objects
-                    .iter()
-                    .any(|o| o.id == row.tid && o.delete_flag != 0),
+                deleted,
             });
         }
         // A post that could not be read and has no ID cannot be told apart
@@ -665,7 +671,12 @@ impl Core {
         if let Some(below) = extra {
             wechat_profile::apply_moments_page(&location, &keys, timeline, below, &[], &options)?;
         }
-        if let Err(error) = self.prune_cleared_deleted_listed(account) {
+        let live_tids: Vec<u64> = rows
+            .iter()
+            .map(|r| r.tid)
+            .filter(|tid| !objects.iter().any(|o| o.id == *tid && o.delete_flag != 0))
+            .collect();
+        if let Err(error) = self.prune_cleared_deleted_listed(account, &live_tids) {
             eprintln!("[wechat-moments] stale-list deletion cleanup skipped: {error:#}");
         }
         // Only a page whose every post, pinned ones included, was stored may be answered with

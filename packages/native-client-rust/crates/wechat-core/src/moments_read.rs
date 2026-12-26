@@ -32,8 +32,15 @@
 //!    The official client ignores that flag: it stores and lists the post like
 //!    any other, and so does the profile here. Only this read's answer uses
 //!    it.
+//! 4. The `moment-deleted-listed:<id>` operational tombstone, written only when
+//!    a deletion (own delete or Moments sync `DeletePost`) leaves a list row in
+//!    `SnsUserTimeLineBreakFlagV2` (because the official single-post delete
+//!    removes only the feed row). Kept without a 30-day timer until a later
+//!    feed or album refresh drops the list row or WeChat returns the post live
+//!    again (while an own-post `moment-deleted:` receipt is active, stale album
+//!    pages do not clear it).
 //!
-//! The media of a post known to be deleted are not served.
+//! The media and shared articles of a post known to be deleted are not served.
 use super::*;
 use std::collections::HashSet;
 
@@ -112,6 +119,14 @@ impl Core {
             .is_some())
     }
 
+    /// Whether `id` is known to be deleted — either by this account's 30-day
+    /// own-post deletion receipt (`moment-deleted:<id>`) or by a stale-list
+    /// deletion tombstone (`moment-deleted-listed:<id>`). For callers already
+    /// on a read.
+    pub(crate) fn is_moment_deleted(&self, account: &str, id: u64) -> Result<bool> {
+        Ok(self.has_deletion_receipt(account, id)? || self.has_deleted_listed(account, id)?)
+    }
+
     /// Load all post IDs known to be deleted (own 30-day receipts plus any
     /// non-expiring stale-list tombstones) in two small prefix lookups so
     /// local Moments search can test rows in O(1).
@@ -170,15 +185,22 @@ impl Core {
     }
 
     /// Remove any `moment-deleted-listed:<tid>` tombstone whose list row has
-    /// now been dropped from `sns.db` by a feed or album refresh. Fast no-op
-    /// when no tombstones exist.
-    pub(crate) fn prune_cleared_deleted_listed(&self, account: &str) -> Result<()> {
+    /// now been dropped from `sns.db` by a feed or album refresh, or whose
+    /// post WeChat returned again as a live object in `live_tids` (keeping the
+    /// tombstone for this account's own posts while a `moment-deleted:`
+    /// receipt is active). Fast no-op when no tombstones exist.
+    pub(crate) fn prune_cleared_deleted_listed(
+        &self,
+        account: &str,
+        live_tids: &[u64],
+    ) -> Result<()> {
         let keys = self
             .store
             .runtime_keys_with_prefix(account, DELETED_LISTED_PREFIX)?;
         if keys.is_empty() {
             return Ok(());
         }
+        let live: HashSet<u64> = live_tids.iter().copied().collect();
         let reader = self.profile_reader_owned(account)?;
         for key in keys {
             let Some(tid) = key
@@ -187,9 +209,22 @@ impl Core {
             else {
                 continue;
             };
-            if !reader.moment_listed(tid)? {
+            let dropped = !reader.moment_listed(tid)?;
+            let restored_live = live.contains(&tid) && !self.has_deletion_receipt(account, tid)?;
+            if dropped || restored_live {
                 self.store.clear_runtime(account, &key)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Clear `moment-deleted-listed:<tid>` when a direct detail read returns
+    /// the post live again, unless this account's own-post deletion receipt is
+    /// still active.
+    pub(crate) fn clear_deleted_listed_if_live(&self, account: &str, tid: u64) -> Result<()> {
+        if !self.has_deletion_receipt(account, tid)? {
+            self.store
+                .clear_runtime(account, &deleted_listed_key(tid))?;
         }
         Ok(())
     }
@@ -219,6 +254,18 @@ impl Core {
     async fn moment_deleted_listed(self: &Arc<Self>, account: &str, id: u64) -> Result<bool> {
         let owned = account.to_owned();
         self.read(account, move |core| core.has_deleted_listed(&owned, id))
+            .await
+    }
+
+    /// Whether `id` is known to be deleted (own-post deletion receipt or
+    /// stale-list deletion tombstone).
+    pub(crate) async fn moment_known_deleted(
+        self: &Arc<Self>,
+        account: &str,
+        id: u64,
+    ) -> Result<bool> {
+        let owned = account.to_owned();
+        self.read(account, move |core| core.is_moment_deleted(&owned, id))
             .await
     }
 
@@ -265,8 +312,7 @@ impl Core {
         id: u64,
     ) -> Result<MomentPost> {
         ensure!(
-            !self.moment_deleted(account, id).await?
-                && !self.moment_deleted_listed(account, id).await?,
+            !self.moment_known_deleted(account, id).await?,
             codes::MOMENT_NOT_FOUND
         );
         if let Some(post) = self.stored_moment(account, id).await? {
@@ -306,7 +352,7 @@ impl Core {
                 deleted: true,
             });
         }
-        if self.moment_deleted_listed(account, id).await? {
+        if !refresh && self.moment_deleted_listed(account, id).await? {
             let post = self
                 .stored_moment(account, id)
                 .await?
