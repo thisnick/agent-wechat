@@ -536,10 +536,21 @@ request TokenRequest | object, rejects unknown fields | Request to issue a scope
 request TokenRequest.accounts | array of string, required | Account IDs the token can use, or `["*"]` for every account.
 request TokenRequest.expiresAt | integer, nullable, format int64 | Unix time in seconds when the token stops working. Omit it for no expiry.
 request TokenRequest.name | string, required | A label for the token (1 to 128 UTF-8 bytes, trimmed, no control characters).
-request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`, or the opt-in unsafe scopes `unsafe-rpc` and `unsafe-read`. Only the owner token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather than a security boundary against a holder of the owner token.
+request TokenRequest.scopes | array of string, required | Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`, or the opt-in unsafe scopes `unsafe-rpc`, `unsafe-read` and `unsafe-save`. Only the owner token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident guard rather than a security boundary against a holder of the owner token.
 request TypingSendRequest | object, rejects unknown fields | Request body for setting or clearing a thread's typing indicator.
 request TypingSendRequest.active | boolean, required | True to start or refresh the indicator; false to clear it immediately.
 request TypingSendRequest.mode | string, nullable, values typing|recording | Indicator kind: `typing` (default) or `recording`.
+request UnsafeMessageProjectionRequest | object, rejects unknown fields | Request body for `POST /v1/accounts/{a}/unsafe/projections/messages`.
+request UnsafeMessageProjectionRequest.content | string, required | Stored UTF-8 message content or XML (max 4 MiB; never logged or stored in sidecar). Call/VoIP signaling XML is refused.
+request UnsafeMessageProjectionRequest.createTime | integer, required, format int64 | Message creation timestamp in Unix seconds (must be positive).
+request UnsafeMessageProjectionRequest.direction | string, required, values incoming|outgoing | Whether the projected message is outgoing or incoming.
+request UnsafeMessageProjectionRequest.messageType | integer, required, min 0, format uint32 | Stored WeChat message type (`1, 3, 34, 42, 43, 47, 48, 49, 66, 67, 10000`). Type `50` (calls), `51`, and `10002` are refused.
+request UnsafeMessageProjectionRequest.senderId | string, nullable | Sender username. Defaults to the account's own username for outgoing messages and `threadId` for 1:1 incoming messages; required for incoming group messages (except type 10000).
+request UnsafeMessageProjectionRequest.serverId | string, required | Non-zero WeChat server message ID as an unsigned 64-bit decimal string.
+request UnsafeMessageProjectionRequest.source | string, nullable | Optional raw `<msgsource>...</msgsource>` XML (max 64 KiB; call/VoIP XML is refused).
+request UnsafeMessageProjectionRequest.sourcePushId | string, nullable | Optional push ID (`push_...` or `retained_...`) tying this projection to an unrecognized push so repeating the same handler call is idempotent.
+request UnsafeMessageProjectionRequest.summary | string, default  | Optional chat-list preview summary (max 64 KiB; defaults from content/XML when omitted or empty).
+request UnsafeMessageProjectionRequest.threadId | string, required | Target chat ID (`wxid_...`, `...@chatroom`, `gh_...`, `...@openim`, etc.).
 request UnsafePushAckRequest | object, rejects unknown fields | Request body for `POST /v1/accounts/{a}/unsafe/pushes/{id}/ack`.
 request UnsafePushAckRequest.outcome | string, values handled|projected|ignored, default handled | Outcome recorded on the acknowledged push (`handled`, `projected`, or `ignored`; default `handled`).
 request UnsafePushListQuery | object, rejects unknown fields | Query parameters for `GET /v1/accounts/{a}/unsafe/pushes`.
@@ -1319,7 +1330,7 @@ response NativeAccessTokenList.items[].name | string, required | Human-readable 
 response NativeAccessTokenList.items[].revoked | boolean, required | True once the token has been revoked.
 response NativeAccessTokenList.items[].revokedAt | integer, nullable, format int64 | Unix time in seconds when the token was revoked, when recorded.
 response NativeAccessTokenList.items[].scopes | array of string, required | Permission scopes granted to this token.
-response NativeAccessTokenList.items[].scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read | Permission scope granted to a scoped API token.
+response NativeAccessTokenList.items[].scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read|unsafe-save | Permission scope granted to a scoped API token.
 response NativeAccessTokenList.items[].tokenPrefix | string, nullable | Non-secret leading characters of the token for identification, when recorded.
 response NativeAccountRemoval | object | Result of removing an account.
 response NativeAccountRemoval.accountId | string, required | ID of the account that was removed.
@@ -1763,7 +1774,7 @@ response NativeIssuedAccessToken.grant.name | string, required | Human-readable 
 response NativeIssuedAccessToken.grant.revoked | boolean, required | True once the token has been revoked.
 response NativeIssuedAccessToken.grant.revokedAt | integer, nullable, format int64 | Unix time in seconds when the token was revoked, when recorded.
 response NativeIssuedAccessToken.grant.scopes | array of string, required | Permission scopes granted to this token.
-response NativeIssuedAccessToken.grant.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read | Permission scope granted to a scoped API token.
+response NativeIssuedAccessToken.grant.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read|unsafe-save | Permission scope granted to a scoped API token.
 response NativeIssuedAccessToken.grant.tokenPrefix | string, nullable | Non-secret leading characters of the token for identification, when recorded.
 response NativeIssuedAccessToken.token | string, required | Secret bearer token value. Returned only in this response and never stored in plaintext.
 response NativeMediaAssets | object | The copies of one attachment, such as a forwarded chat-history item's image.
@@ -2496,7 +2507,7 @@ response NativeStatus.auth.canManageTokens | boolean, required | True when this 
 response NativeStatus.auth.expiresAt | integer, nullable, format int64 | Unix time in seconds when this token expires. Omitted when it does not expire.
 response NativeStatus.auth.kind | string, required, values owner|scoped | Whether this request uses the hub's owner token or a scoped API token.
 response NativeStatus.auth.scopes | array of string, required | Permission scopes granted to this token (all standard scopes for the owner token, excluding opt-in `unsafe-*` scopes).
-response NativeStatus.auth.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read | Permission scope granted to a scoped API token.
+response NativeStatus.auth.scopes[] | string, values read|media|send|read-state|login|calls|admin|unsafe-rpc|unsafe-read|unsafe-save | Permission scope granted to a scoped API token.
 response NativeStatus.auth.tokenId | string, nullable | Stable ID of the scoped token. Omitted for the owner token.
 response NativeStatus.auth.tokenName | string, nullable | Human-readable label of the scoped token. Omitted for the owner token.
 response NativeStatus.dataDir | string, required | Path of the data directory on the daemon's host.
@@ -3690,6 +3701,24 @@ response TypingUpdate.delivered | boolean, required | True when the typing frame
 response TypingUpdate.mode | string, required, values typing|recording | Indicator mode that was requested.
 response TypingUpdate.status | string, required, values sent|unsupported_thread|ticket_unavailable|disconnected | Outcome status explaining delivery or why the request was skipped.
 response TypingUpdate.threadId | string, required | Target conversation ID.
+response UnsafeMessageProjectionResponse | object | Response from `POST /v1/accounts/{a}/unsafe/projections/messages`.
+response UnsafeMessageProjectionResponse.createTime | integer, required, format int64 | Stored creation timestamp in Unix seconds.
+response UnsafeMessageProjectionResponse.created | boolean, required | True when this request wrote the row; false on an idempotent repeat.
+response UnsafeMessageProjectionResponse.direction | string, required, values incoming|outgoing | Direction of the projected message.
+response UnsafeMessageProjectionResponse.localType | string, required | Stored 64-bit `local_type` combining the app subtype and message type as a decimal string.
+response UnsafeMessageProjectionResponse.messageId | string, required | Public message ID in the official profile.
+response UnsafeMessageProjectionResponse.messageType | integer, required, min 0, format uint32 | Stored WeChat message type.
+response UnsafeMessageProjectionResponse.origin | string, required | Event origin recorded on `message.committed` (`"unsafe_local"`).
+response UnsafeMessageProjectionResponse.projectionId | string, required | Stable local projection ID (`uproj_...`) used for `DELETE /unsafe/projections/{id}`.
+response UnsafeMessageProjectionResponse.serverId | string, required | Server message ID stored on the row.
+response UnsafeMessageProjectionResponse.sourcePushId | string, nullable | Unrecognized push ID linked to this projection, when supplied.
+response UnsafeMessageProjectionResponse.threadId | string, required | Chat ID where the message was projected.
+response UnsafeMessageProjectionUndoResponse | object | Response from `DELETE /v1/accounts/{a}/unsafe/projections/{id}`.
+response UnsafeMessageProjectionUndoResponse.deleted | boolean, required | True when a message row was removed from the official profile; false if it was already absent.
+response UnsafeMessageProjectionUndoResponse.messageId | string, required | Public message ID of the removed row (empty if the row was never written before interruption).
+response UnsafeMessageProjectionUndoResponse.origin | string, required | Event origin recorded on `thread.updated` (`"unsafe_local"`).
+response UnsafeMessageProjectionUndoResponse.projectionId | string, required | Projection ID that was undone.
+response UnsafeMessageProjectionUndoResponse.threadId | string, required | Chat ID whose session summary was repaired after removal.
 response UnsafeMessageRawResponse | object | Raw stored payload of a saved non-call message returned by `GET /v1/accounts/{a}/unsafe/messages/{id}/raw`.
 response UnsafeMessageRawResponse.contentBase64 | string, nullable | Standard base64-encoded raw stored content bytes, when non-UTF-8 or binary bytes are present.
 response UnsafeMessageRawResponse.contentText | string, nullable | Raw stored UTF-8 content (such as XML), when stored as text.
@@ -3807,6 +3836,7 @@ route DELETE /v1/accounts/{a}/official-accounts/{id} | scope admin, response Nat
 route DELETE /v1/accounts/{a}/operations/{id} | deprecated alias, scope varies, response NativeOperation, sdk response NativeOperation | Deprecated alias of DELETE /v1/accounts/{a}/account-operations/{id}. Ask an account operation to stop. Scope: Needs read, login, media or send to look the operation up, then its kind decides: login, logout and forget_credentials need login; media-writeback needs media; message_recall, moment_comment, moment_post, and contact_mutation for Official Account menu clicks need send; message_forward needs read and send; sync and metadata need read; every other kind needs admin.
 route DELETE /v1/accounts/{a}/profile/status | scope admin, response OwnTextStatusClearResult, sdk response OwnTextStatusClearResult | End the logged-in account's currently active 24-hour personal text status. Repeating when no status is active is a harmless no-op, so it takes no Idempotency-Key.
 route DELETE /v1/accounts/{a}/sticker-packs/{id}/membership | scope send, idempotency key required, response MediaJob, status 202, sdk response MediaJob | Remove account membership and reconcile canonical pack storage asynchronously.
+route DELETE /v1/accounts/{a}/unsafe/projections/{id} | opt-in, unsafe, scope unsafe-save (refuses owner and admin), response UnsafeMessageProjectionUndoResponse | UNSUPPORTED: Undo one active local message projection created by POST /unsafe/projections/messages, restoring the chat summary. Refuses any message that does not carry an active unsafe-projection record or has already been superseded by real sync (409 unsafe_projection_superseded). Never recalls a message on WeChat.
 route DELETE /v1/accounts/{a}/uploads/{id} | scope send, response NativeUploadRelease, sdk response NativeUploadRelease | Delete an upload you have finished with, such as the source of an added sticker. Returns `released: false` when it is already gone; an upload a pending send or preparation needs is kept (409 `upload_in_use`).
 route DELETE /v1/tokens/{id} | scope owner token, response NativeRevokedAccessToken, sdk response NativeRevokedAccessToken | Revoke an API token so it stops working.
 route GET /health | scope none, response untyped | Report that the daemon is running. This is the only route that needs no token.
@@ -3979,6 +4009,7 @@ route POST /v1/accounts/{a}/sticker-preparations | scope send, idempotency key r
 route POST /v1/accounts/{a}/sticker-syncs | scope send, idempotency key required, request StickerSyncRequest, response MediaJob, status 202, sdk request StickerSyncRequest, sdk response MediaJob | Request Saved, account-added packs, or both; GET views do not initiate reconciliation.
 route POST /v1/accounts/{a}/sync | scope login, response untyped, sdk response NativeOperation | Start a sync with WeChat. Poll the returned operation.
 route POST /v1/accounts/{a}/threads/{thread}/read-state | scope read-state, request NativeReadRequest, response untyped | Mark a chat as read when its read-state version still matches the one in the body.
+route POST /v1/accounts/{a}/unsafe/projections/messages | opt-in, unsafe, scope unsafe-save (refuses owner and admin), request UnsafeMessageProjectionRequest, response UnsafeMessageProjectionResponse | UNSUPPORTED: Save one outgoing or incoming message locally into the exclusively owned official profile with body-free sidecar provenance and origin unsafe_local (unread=false, no sync cursor change, no downloads or network calls, ignored by OpenClaw). Refuses type 50 and VoIP XML. Real sync always wins over a projected row. Disabled by default (allowUnsafeProtocol = true), refuses the owner token and admin, requires scope unsafe-save. Saved items cannot be undone without a backup once superseded by real sync or copied elsewhere.
 route POST /v1/accounts/{a}/unsafe/pushes/{id}/ack | opt-in, unsafe, scope unsafe-read (refuses owner and admin), request UnsafePushAckRequest, response UnsafePushAckResponse | UNSUPPORTED: Explicitly and idempotently mark one unrecognized live push handled so it stops replaying on reconnect and returns to normal per-form retention bounds.
 route POST /v1/accounts/{a}/unsafe/rpc | opt-in, unsafe, scope unsafe-rpc (refuses owner and admin), idempotency key required, request UnsafeRpcRequest, response UnsafeRpcResponse | UNSUPPORTED: Send raw bytes on the signed-in short-link session with no blocklist and return the raw reply. Disabled by default (set schemaVersion = 1 and allowUnsafeProtocol = true in ~/.config/agent-wechat/server/config.toml, $XDG_CONFIG_HOME/agent-wechat/server/config.toml, or --server-config / AGENT_WECHAT_SERVER_CONFIG), refuses the owner token and admin, requires scope unsafe-rpc and Idempotency-Key. Messages, posts, setting changes and financial requests take effect immediately; sign-in, renewal or sign-out requests can break the live daemon session. Never retried automatically; request and reply bytes are never logged or stored.
 route POST /v1/accounts/{a}/uploads | scope send, request multipart, response untyped, status 201, sdk response OwnedMediaSource | Stage the bytes of one file as a media source that a later send can use.

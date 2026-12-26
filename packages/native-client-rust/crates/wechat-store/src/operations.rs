@@ -447,6 +447,37 @@ impl Store {
             Ok(())
         })
     }
+    /// Remove several runtime notes in one SQLite transaction so a crash cannot
+    /// leave paired index and payload keys half-removed.
+    #[track_caller]
+    pub fn clear_runtime_keys(&self, id: &str, keys: &[&str]) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        self.control(id, |db| {
+            let mut present = false;
+            for key in keys {
+                let exists: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runtime WHERE key=?1)",
+                    [key],
+                    |r| r.get(0),
+                )?;
+                if exists {
+                    present = true;
+                    break;
+                }
+            }
+            if !present {
+                return Ok(());
+            }
+            let tx = db.unchecked_transaction()?;
+            for key in keys {
+                tx.execute("DELETE FROM runtime WHERE key=?1", [key])?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
     pub fn runtime_prefix(
         &self,
         account: &str,

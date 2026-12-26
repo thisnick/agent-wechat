@@ -335,6 +335,20 @@ impl Core {
             .remove(account, thread, server_id);
     }
 
+    /// Re-queue a safety check already saved on a temporary projected row before
+    /// deleting that row (via real-sync replacement or undo) so the canonical row
+    /// receives it when real sync writes it.
+    pub(crate) fn preserve_waiting_security(
+        &self,
+        account: &str,
+        thread: &str,
+        server_id: &str,
+        security: &MessageSecurity,
+    ) {
+        self.waiting_security_memory()
+            .push(account, thread, server_id, security);
+    }
+
     /// Save the results that arrived before this message, if any did. Call it
     /// before the message is announced, so that no other event is needed.
     pub(super) fn apply_waiting_security(

@@ -388,6 +388,14 @@ pub static RUNTIME_KINDS: &[RuntimeKind] = &[
     kind("unsafe-push-pending:", Tail::Text, 64, R30, Growth::PerTraffic, "Pending index marker for an unacknowledged opt-in unsafe push inbox item keyed by zero-padded sequence; cleared on explicit ack or retention."),
     kind("unsafe-push-raw:", Tail::Text, 64, R30, Growth::PerTraffic, "Vault-sealed raw bytes for an opt-in unsafe push inbox item (kept solely in the sidecar, never written to the official profile); removed with its metadata or after 30 days."),
     kind("unsafe-push-dedup:", Tail::Sha256, 18 + 64, R30, Growth::PerTraffic, "Deduplication mapping from source receipt digest to unsafe push sequence number; prevents duplicate inbox entries."),
+    kind("unsafe-proj:", Tail::Sha256, 12 + 64, KEEP, Growth::Archive, "Vault-sealed body-free provenance record (IDs, local_type, create_time, content hash) for an active unsafe local message projection; kept until undone or superseded by real sync so real sync always wins and undo only deletes rows created by unsafe projection."),
+    kind("unsafe-proj-id:", Tail::Text, 96, KEEP, Growth::Archive, "Lookup index from unsafe projection ID (uproj_*) to its (threadId, serverId) provenance key; removed when undone or superseded by real sync."),
+    kind("unsafe-proj-superseded:", Tail::Text, 96, R30, Growth::PerTraffic, "Tombstone recording that an unsafe local projection was superseded by authoritative real sync or explicitly undone, preventing resurrection on repeated sourcePushId calls."),
+    kind("unsafe-push-proj:", Tail::Sha256, 17 + 64, R30, Growth::PerTraffic, "Idempotency link from sourcePushId digest to an unsafe local message projection ID and payload hash; prevents duplicate projections when an at-least-once handler replays."),
+    event("event:unsafe-proj:", 18 + ID),
+    event("event:unsafe-proj-undo:", 23 + ID),
+    event("event:unsafe-proj-undo-msg:", 27 + ID),
+    event("event:unsafe-superseded:", 24 + RECEIPT + 1 + ID),
 ];
 
 /// Where a key belongs.

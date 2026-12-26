@@ -720,6 +720,11 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         400,
         "invalid_translation_language",
     ),
+    (
+        codes::INVALID_UNSAFE_PROJECTION,
+        400,
+        "invalid_unsafe_projection",
+    ),
     (codes::INVALID_UPLOAD_FILENAME, 400, "invalid_request"),
     (codes::INVALID_VIDEO_DURATION, 400, "invalid_request"),
     (codes::INVALID_VIDEO_QUALITY, 400, "invalid_request"),

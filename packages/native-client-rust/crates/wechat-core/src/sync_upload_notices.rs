@@ -91,6 +91,7 @@ impl Core {
         incoming: MessageStep<'_>,
         recalled: bool,
         download_media: bool,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
     ) -> Result<UploadStep> {
         let MessageStep {
             message,
@@ -106,7 +107,9 @@ impl Core {
             return Ok(UploadStep::Continue);
         };
         match upload_role(body) {
-            Some(UploadRole::Notice) => self.reconcile_notice(step, message, sender, server),
+            Some(UploadRole::Notice) => {
+                self.reconcile_notice(step, message, sender, server, superseded)
+            }
             Some(UploadRole::File { subtype, notice }) if notice != server => {
                 let file = UploadFile {
                     subtype,
@@ -114,7 +117,7 @@ impl Core {
                     recalled,
                     download_media,
                 };
-                self.reconcile_file(step, target, incoming, file)
+                self.reconcile_file(step, target, incoming, file, superseded)
             }
             _ => Ok(UploadStep::Continue),
         }
@@ -128,14 +131,25 @@ impl Core {
         message: &AddMessage,
         sender: &str,
         server: u64,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
     ) -> Result<UploadStep> {
-        let superseded = {
+        let notice_superseded = {
             let memory = self.upload_memory();
             memory.named_in_batch(step.account, &message.peer, server, sender)
                 || memory.is_handled(step.account, &message.peer, server, sender)
         };
-        if !superseded {
+        if !notice_superseded {
             return Ok(UploadStep::Continue);
+        }
+        if let Some(record) = superseded {
+            self.finish_supersede_unsafe_projection(
+                step.account,
+                step.receipt,
+                step.origin,
+                record,
+                None,
+                message.outgoing,
+            )?;
         }
         self.skip_upload_command(step, message, NOTICE_SUPERSEDED)?;
         Ok(UploadStep::Finished)
@@ -173,6 +187,7 @@ impl Core {
         target: ProfileTarget<'_>,
         incoming: MessageStep<'_>,
         file: UploadFile,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
     ) -> Result<UploadStep> {
         let ProfileTarget {
             location,
@@ -188,6 +203,46 @@ impl Core {
         } = incoming;
         let peer = &message.peer;
         let notice_id = file.notice.to_string();
+        if let Some(projected_sender) =
+            self.active_unsafe_projection_sender(step.account, peer, &notice_id)?
+        {
+            if projected_sender != sender {
+                // Only the notice's own sender can replace or clear a projected
+                // row at `notice_id`; keep the other sender's projection intact
+                // and let this real uploaded file continue to save normally.
+                // Still remember the handled notice for this sender (when the
+                // file row is not yet saved) so a late real notice from this
+                // sender in a later batch is dropped instead of saved beside
+                // the finished file.
+                let file_row =
+                    wechat_profile::find_projected_message(location, keys, peer, sid, options)?;
+                if file_row.is_none() {
+                    self.remember_handled_notice(step.account, peer, file.notice, sender);
+                }
+                return Ok(UploadStep::Continue);
+            }
+            if let Some(notice_superseded) = self.prepare_supersede_unsafe_projection(
+                step.account,
+                step.receipt,
+                (location, keys, options),
+                peer,
+                &notice_id,
+                Some(&state.own_username),
+            )? {
+                // Same-sender unsafe local projection occupied the upload
+                // notice's server ID; clear it and emit `message.updated` for
+                // the removed row before `TARGET_NOT_NOTICE` so the real file
+                // saves cleanly and open UI chats drop the stale row.
+                self.finish_supersede_unsafe_projection(
+                    step.account,
+                    step.receipt,
+                    step.origin,
+                    &notice_superseded,
+                    None,
+                    message.outgoing,
+                )?;
+            }
+        }
         let notice_row =
             wechat_profile::find_projected_message(location, keys, peer, &notice_id, options)?;
         let file_row = wechat_profile::find_projected_message(location, keys, peer, sid, options)?;
@@ -199,7 +254,7 @@ impl Core {
                     .is_some()
             {
                 // A replay after this receipt replaced the notice.
-                self.complete_upload(step, target, incoming, &file)?;
+                self.complete_upload(step, target, incoming, &file, superseded)?;
                 return Ok(UploadStep::Finished);
             }
             if file_row.is_none() {
@@ -221,6 +276,16 @@ impl Core {
             if file_row.is_some() {
                 return Ok(UploadStep::Continue);
             }
+            if let Some(record) = superseded {
+                self.finish_supersede_unsafe_projection(
+                    step.account,
+                    step.receipt,
+                    step.origin,
+                    record,
+                    None,
+                    message.outgoing,
+                )?;
+            }
             self.skip_upload_command(step, message, TARGET_NOT_NOTICE)?;
             return Ok(UploadStep::Finished);
         }
@@ -234,7 +299,7 @@ impl Core {
         }
         self.store
             .put_runtime(step.account, &replacement_marker(step.receipt), b"1")?;
-        self.complete_upload(step, target, incoming, &file)?;
+        self.complete_upload(step, target, incoming, &file, superseded)?;
         Ok(UploadStep::Finished)
     }
 
@@ -285,6 +350,7 @@ impl Core {
         target: ProfileTarget<'_>,
         incoming: MessageStep<'_>,
         file: &UploadFile,
+        superseded: Option<&crate::runtime::unsafe_projections::UnsafeProjectionRecord>,
     ) -> Result<()> {
         let ProfileTarget {
             location,
@@ -322,6 +388,16 @@ impl Core {
         drop(memory);
         if file.download_media && step.origin != "profile_import" {
             self.queue_received_media(step.account, &id)?;
+        }
+        if let Some(record) = superseded {
+            self.finish_supersede_unsafe_projection(
+                step.account,
+                step.receipt,
+                step.origin,
+                record,
+                Some(&id),
+                message.outgoing,
+            )?;
         }
         self.announce_change(step, message, &id, message_commit::UploadChange::Completed)
     }

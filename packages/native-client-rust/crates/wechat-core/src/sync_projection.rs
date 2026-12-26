@@ -259,7 +259,7 @@ fn envelope(message: &AddMessage) -> Result<(String, &[u8])> {
         ))
     }
 }
-pub(super) fn app_fields(content: &[u8]) -> Result<(u32, Option<String>)> {
+pub(crate) fn app_fields(content: &[u8]) -> Result<(u32, Option<String>)> {
     let text = std::str::from_utf8(content)?;
     if text.len() > 1024 * 1024
         || text.to_ascii_uppercase().contains("<!DOCTYPE")

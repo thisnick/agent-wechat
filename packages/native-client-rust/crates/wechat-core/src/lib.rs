@@ -153,6 +153,7 @@ mod own_profile;
 mod own_profile_types;
 mod pagination;
 mod text_status_types;
+mod unsafe_projections_types;
 mod unsafe_pushes_types;
 mod unsafe_rpc_types;
 pub use own_profile::{
@@ -163,6 +164,12 @@ pub use text_status_types::{
     OwnTextStatus, OwnTextStatusClearResult, OwnTextStatusView, SetOwnTextStatusInput,
     TextStatusIcon, TextStatusIconCatalog, TextStatusIconGroup, TextStatusVisibility,
     CUSTOM_TEXT_STATUS_ICON_ID, MAX_CUSTOM_ICON_LABEL_UNITS,
+};
+pub use unsafe_projections_types::{
+    UnsafeMessageProjectionRequest, UnsafeMessageProjectionResponse,
+    UnsafeMessageProjectionUndoResponse, ALLOWED_UNSAFE_PROJECTION_MESSAGE_TYPES,
+    MAX_UNSAFE_PROJECTION_CONTENT_BYTES, MAX_UNSAFE_PROJECTION_PUSH_ID_BYTES,
+    MAX_UNSAFE_PROJECTION_SOURCE_BYTES, MAX_UNSAFE_PROJECTION_SUMMARY_BYTES, UNSAFE_LOCAL_ORIGIN,
 };
 pub use unsafe_pushes_types::{
     UnsafeMessageRawResponse, UnsafePushAckOutcome, UnsafePushAckRequest, UnsafePushAckResponse,

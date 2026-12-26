@@ -1218,3 +1218,56 @@ test("buffered replies put quote on photo/video and batch sends, quote text for 
   assert.equal(badRec.media.length, 0);
   assert.equal(badRec.texts.length, 0);
 });
+
+test("unsafe_local projected events advance the cursor without reading the message or replying", async (t) => {
+  const value = fixture(t);
+  let reads = 0;
+  value.client.message = async () => {
+    reads++;
+    throw Error("unsafe_local event must not fetch or dispatch message");
+  };
+  const nowIso = new Date().toISOString();
+  const committed = await acceptNativeEvent(value.client, value.state.accountId, value.state, {
+    cursor: "10",
+    kind: "message.committed",
+    createdAt: nowIso,
+    data: {
+      messageId: "m_unsafe_1",
+      threadId: "u",
+      direction: "incoming",
+      origin: "unsafe_local",
+    },
+  });
+  assert.equal(committed, undefined);
+  assert.equal(value.state.cursor, "10");
+  assert.equal(value.state.get("m_unsafe_1"), undefined);
+
+  const updated = await acceptNativeEvent(value.client, value.state.accountId, value.state, {
+    cursor: "11",
+    kind: "message.updated",
+    createdAt: nowIso,
+    data: {
+      messageId: "m_unsafe_1",
+      threadId: "u",
+      direction: "incoming",
+      origin: "unsafe_local",
+    },
+  });
+  assert.equal(updated, undefined);
+  assert.equal(value.state.cursor, "11");
+
+  const undone = await acceptNativeEvent(value.client, value.state.accountId, value.state, {
+    cursor: "12",
+    kind: "thread.updated",
+    createdAt: nowIso,
+    data: {
+      threadId: "u",
+      origin: "unsafe_local",
+      source: "unsafe_projection_undo",
+    },
+  });
+  assert.equal(undone, undefined);
+  assert.equal(value.state.cursor, "12");
+  assert.equal(reads, 0);
+  assert.equal(value.runs.length, 0);
+});

@@ -699,6 +699,13 @@ impl Core {
                     // The status above is applied; keep the notice's bytes.
                     return Ok(PaymentOutcome::Unsupported);
                 };
+                self.clear_unsafe_projection_for_sync_lookup(
+                    account,
+                    receipt,
+                    &message.peer,
+                    server,
+                    Some(own),
+                )?;
                 let (location, keys) = self.profile_location_keys(account)?;
                 let options = self.write_options(account, receipt)?;
                 let Some(source) = wechat_profile::find_projected_message(

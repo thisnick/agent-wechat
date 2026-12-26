@@ -115,6 +115,9 @@ or the file set by --server-config / AGENT_WECHAT_SERVER_CONFIG) and a dedicated
         #[arg(long, value_enum, default_value_t = crate::unsafe_pushes_cli::RawMessageFormat::Text)]
         out_format: crate::unsafe_pushes_cli::RawMessageFormat,
     },
+    /// UNSUPPORTED: Save or undo a local message projection in the official profile.
+    #[command(subcommand)]
+    Project(crate::unsafe_projections_cli::UnsafeProjectCommand),
 }
 
 /// Maximum daemon HTTP response bytes accepted for `POST /unsafe/rpc`
@@ -218,6 +221,9 @@ pub(crate) async fn run(
                 output,
             )
             .await
+        }
+        UnsafeCommand::Project(sub) => {
+            crate::unsafe_projections_cli::run_project(r, sub, output).await
         }
     }
 }

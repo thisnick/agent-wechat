@@ -214,6 +214,8 @@ test("facade blocks /unsafe/* routes even for an enabled account", async (t) => 
     ["GET", "unsafe/pushes/stream"],
     ["POST", "unsafe/pushes/push_00000000000000000001/ack"],
     ["GET", "unsafe/messages/msg_1/raw"],
+    ["POST", "unsafe/projections/messages"],
+    ["DELETE", "unsafe/projections/uproj_000000000000000000000000"],
   ]) {
     const response = await fetch(`${gateway}${facadePrefix(config)}/v1/accounts/a/${sub}`, {
       method,

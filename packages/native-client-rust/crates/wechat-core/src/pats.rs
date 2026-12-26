@@ -609,6 +609,15 @@ impl Core {
         let options = self.write_options(account, intent)?;
         self.ensure_biz_message_database_for_peer(account, intent, target.thread)?;
         let (location, keys) = self.profile_location_keys(account)?;
+        let own = self.profile_username(account)?;
+        let superseded = self.prepare_supersede_unsafe_projection(
+            account,
+            intent,
+            (&location, &keys, &options),
+            target.thread,
+            target.server_id,
+            own.as_deref(),
+        )?;
         let phase = format!("{intent}:message-started");
         let existing = wechat_profile::find_projected_message(
             &location,
@@ -665,7 +674,6 @@ impl Core {
                 &options,
             )?;
         }
-        let own = self.profile_username(account)?;
         wechat_profile::apply_message_session_projection(
             &location,
             &keys,
@@ -681,6 +689,17 @@ impl Core {
             },
             &options,
         )?;
+        if let Some(record) = superseded.as_ref() {
+            let id = crate::message_id(&source)?;
+            self.finish_supersede_unsafe_projection(
+                account,
+                intent,
+                "live",
+                record,
+                Some(&id),
+                own.as_deref() == Some(target.sender),
+            )?;
+        }
         Ok(Some(source))
     }
 
@@ -771,7 +790,7 @@ impl Core {
     /// when a delete moved the session back to it and left the summary empty.
     /// A session pointing anywhere else, or already summarised, is left alone,
     /// so this can be repeated.
-    fn restore_session_after_delete(
+    pub(crate) fn restore_session_after_delete(
         &self,
         account: &str,
         thread: &str,

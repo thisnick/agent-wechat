@@ -119,6 +119,9 @@ payloads! {
     "UnsafePushStreamEvent" => wechat_core::UnsafePushStreamEvent,
     "UnsafeRpcRequest" => wechat_core::UnsafeRpcRequest,
     "UnsafeRpcResponse" => wechat_core::UnsafeRpcResponse,
+    "UnsafeMessageProjectionRequest" => wechat_core::UnsafeMessageProjectionRequest,
+    "UnsafeMessageProjectionResponse" => wechat_core::UnsafeMessageProjectionResponse,
+    "UnsafeMessageProjectionUndoResponse" => wechat_core::UnsafeMessageProjectionUndoResponse,
     "CustomSticker" => wechat_core::CustomSticker,
     "CustomStickerList" => wechat_core::CustomStickerList,
     "StickerPreparationRequest" => wechat_core::StickerPreparationRequest,
@@ -459,6 +462,7 @@ fn param_doc(path: &str, name: &str) -> String {
                 "official-accounts" => "Official Account username (for example `gh_...` or a verified service ID).",
                 "message-reminders" => "Reminder ID, from the reminder list.",
                 "pushes" => "Unrecognized push ID, from `GET /unsafe/pushes` or the push stream.",
+                "projections" => "Unsafe local projection ID (`uproj_...`), from `POST /unsafe/projections/messages`.",
                 other => panic!("describe the {{id}} parameter after /{other}/"),
             }
         }

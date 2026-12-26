@@ -3882,7 +3882,7 @@ skippedControls: Array<SkippedControlCount>,
  * Number of retired idempotency key and operation ID digests kept to prevent replay.
  */
 retiredKeys: number, };
-export type TokenScope = "read" | "media" | "send" | "read-state" | "login" | "calls" | "admin" | "unsafe-rpc" | "unsafe-read";
+export type TokenScope = "read" | "media" | "send" | "read-state" | "login" | "calls" | "admin" | "unsafe-rpc" | "unsafe-read" | "unsafe-save";
 export type NativeTokenKind = "owner" | "scoped";
 export type NativeAuthContext = {
 /**
@@ -3925,9 +3925,9 @@ name: string,
 accounts: Array<string>,
 /**
  * Scopes the token grants: `read`, `media`, `send`, `read-state`, `login`, `calls`, `admin`,
- * or the opt-in unsafe scopes `unsafe-rpc` and `unsafe-read`. Only the owner token may mint
- * tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*` is an accident
- * guard rather than a security boundary against a holder of the owner token.
+ * or the opt-in unsafe scopes `unsafe-rpc`, `unsafe-read` and `unsafe-save`. Only the owner
+ * token may mint tokens (including unsafe scopes), so refusing the owner token on `/unsafe/*`
+ * is an accident guard rather than a security boundary against a holder of the owner token.
  */
 scopes: Array<TokenScope>,
 /**

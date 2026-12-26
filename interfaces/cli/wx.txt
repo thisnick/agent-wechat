@@ -1263,6 +1263,24 @@ wx unsafe message-raw | - | UNSUPPORTED: Read raw stored XML/content for one sav
 wx unsafe message-raw --out-file | takes <PATH> | Write raw stored content bytes to a private (0600) file instead of printing to stdout
 wx unsafe message-raw --out-format | takes <OUT_FORMAT>, default text, values text|base64|hex | Encoding used when printing raw content to stdout (text, base64 or hex; default text)
 wx unsafe message-raw <MESSAGE_ID> | position 1, required | Public message ID to read raw stored content for
+wx unsafe project | - | UNSUPPORTED: Save or undo a local message projection in the official profile
+wx unsafe project message | - | UNSUPPORTED: Save one outgoing or incoming message locally into the official profile
+wx unsafe project message --content | takes <TEXT> | Inline UTF-8 message content or XML (max 4 MiB)
+wx unsafe project message --content-file | takes <PATH> | Read UTF-8 stored message content or XML from a local regular file (recommended; max 4 MiB)
+wx unsafe project message --create-time | required, takes <CREATE_TIME> | Message creation time in Unix seconds (positive integer)
+wx unsafe project message --direction | required, takes <DIRECTION>, values outgoing|incoming | Whether this message is outgoing or incoming
+wx unsafe project message --sender | takes <SENDER> | Sender username (optional for outgoing and 1:1 incoming; required for incoming group messages except type 10000)
+wx unsafe project message --server-id | required, takes <SERVER_ID> | Non-zero WeChat server message ID (unsigned 64-bit decimal)
+wx unsafe project message --source | takes <XML> | Optional inline `<msgsource>` XML (max 64 KiB)
+wx unsafe project message --source-file | takes <PATH> | Read optional raw `<msgsource>` XML from a local regular file (max 64 KiB)
+wx unsafe project message --source-push | takes <SOURCE_PUSH> | Optional push ID (`push_...`) tying this projection to an unrecognized push for idempotent replays
+wx unsafe project message --summary | takes <SUMMARY>, default  | Chat-list preview summary (max 64 KiB; defaults from content/XML when omitted)
+wx unsafe project message --type | required, takes <MESSAGE_TYPE> | Stored WeChat message type (`1, 3, 34, 42, 43, 47, 48, 49, 66, 67, 10000`)
+wx unsafe project message --yes | switch | Confirm that you understand local profile writes cannot be undone without a backup once superseded or copied
+wx unsafe project message <THREAD_ID> | position 1, required | Target chat ID (`wxid_...`, `...@chatroom`, `gh_...`, `...@openim`, etc.)
+wx unsafe project undo | - | UNSUPPORTED: Undo one active local message projection (never recalls on WeChat)
+wx unsafe project undo --yes | switch | Confirm that you want to remove this locally projected message row
+wx unsafe project undo <PROJECTION_ID> | position 1, required | Unsafe projection ID (`uproj_...`) returned by `wx unsafe project message`
 wx unsafe pushes | - | UNSUPPORTED: Stream, list, inspect, acknowledge, or replay unrecognized non-call pushes from the sidecar inbox
 wx unsafe pushes ack | - | UNSUPPORTED: Explicitly and idempotently mark one unrecognized live push handled
 wx unsafe pushes ack --outcome | takes <OUTCOME>, default handled, values handled|projected|ignored | Outcome to record on the push (handled, projected, or ignored; default handled)

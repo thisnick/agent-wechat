@@ -56,6 +56,11 @@ pub enum TokenScope {
     /// Never implied by `read`, `admin`, or the default owner token.
     #[serde(rename = "unsafe-read")]
     UnsafeRead,
+    /// Opt-in unsafe scope for writing and undoing local message projections under
+    /// `/v1/accounts/{account}/unsafe/projections/*`. Never implied by `send`, `admin`,
+    /// or the default owner token.
+    #[serde(rename = "unsafe-save")]
+    UnsafeSave,
 }
 
 impl TokenScope {
@@ -81,6 +86,7 @@ impl TokenScope {
         Self::Admin,
         Self::UnsafeRpc,
         Self::UnsafeRead,
+        Self::UnsafeSave,
     ];
 
     /// Wire name of this scope.
@@ -95,6 +101,7 @@ impl TokenScope {
             Self::Admin => "admin",
             Self::UnsafeRpc => "unsafe-rpc",
             Self::UnsafeRead => "unsafe-read",
+            Self::UnsafeSave => "unsafe-save",
         }
     }
 
@@ -110,6 +117,7 @@ impl TokenScope {
             "admin" => Some(Self::Admin),
             "unsafe-rpc" => Some(Self::UnsafeRpc),
             "unsafe-read" => Some(Self::UnsafeRead),
+            "unsafe-save" => Some(Self::UnsafeSave),
             _ => None,
         }
     }
