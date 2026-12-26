@@ -268,6 +268,7 @@ impl Core {
         let saved = usable(wechat_profile::apply_message_security(
             &location,
             &keys,
+            thread,
             &source,
             &control.security,
             &options,
@@ -353,7 +354,7 @@ impl Core {
         let (location, keys) = self.profile_location_keys(account)?;
         let options = self.write_options(account, receipt)?;
         usable(wechat_profile::apply_message_security(
-            &location, &keys, source, &waiting, &options,
+            &location, &keys, thread, source, &waiting, &options,
         ))?;
         self.waiting_security_memory()
             .remove(account, thread, server_id);

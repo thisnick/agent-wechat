@@ -273,7 +273,8 @@ fn replay_after_profile_write_before_event_commit_still_announces_once() {
     sec.risk_file_flag = Some(0);
     sec.risk_warning_url = Some(String::new());
     assert!(
-        wechat_profile::apply_message_security(&location, &keys, &source, &sec, &options).unwrap()
+        wechat_profile::apply_message_security(&location, &keys, ROOM, &source, &sec, &options)
+            .unwrap()
     );
     assert!(updates(&core).is_empty());
 

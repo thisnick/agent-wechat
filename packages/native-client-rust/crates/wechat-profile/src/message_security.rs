@@ -1,14 +1,26 @@
 //! What WeChat's safety check says about a message. The official Linux client
 //! saves it with the message in `packed_info_data` (field 8), next to a
-//! transcript and a translation.
+//! transcript and a translation, and mirrors it into `message_resource.db`
+//! `MessageResourceInfo.packed_info` (field 1) where the file/media manager
+//! reads risk flags and warning URLs.
 use crate::{
-    message_results::{bytes_field, change_packed_info, embedded, number_field, replace},
-    projection::{proto_chunks, proto_var, MAX_PROTO_BYTES},
+    message_results::{
+        bytes_field, change_packed_info, embedded, number_field, packed_bytes, replace,
+        PackedInfoUpdate,
+    },
+    projection::{check_known_table, identity, proto_chunks, proto_var, MAX_PROTO_BYTES},
+    writer::{find_database_if_present, open_write},
     KeyFile, Message, ProfileError, ProfileLocation, Result, SourceMessageId, WriteOptions,
 };
+use md5::{Digest, Md5};
+use rusqlite::{params, types::Value, OptionalExtension, TransactionBehavior};
 
-/// The field of `packed_info_data` that holds the safety check.
+/// The field of `Msg_*.packed_info_data` that holds the safety check.
 pub(crate) const SECURITY: u64 = 8;
+/// The field of `MessageResourceInfo.packed_info` that mirrors the safety check.
+const RESOURCE_SECURITY: u64 = 1;
+const RESOURCE_BASENAME_WRAPPER: u64 = 2;
+
 const BUBBLE_TYPE: u64 = 1;
 const PREVIEW_TYPE: u64 = 2;
 const FR_TYPE: u64 = 3;
@@ -31,11 +43,11 @@ pub struct MessageSecurity {
     pub preview_type: Option<i32>,
     /// `fr-type`.
     pub fr_type: Option<i32>,
-    /// `risk-file-flag`.
+    /// `risk-file-flag`. Only 0 has been seen live.
     pub risk_file_flag: Option<i32>,
     /// `risk-file-md5-list`.
     pub risk_file_md5_list: Option<String>,
-    /// `risk-warning-url`.
+    /// `risk-warning-url`. Only empty values have been seen live.
     pub risk_warning_url: Option<String>,
     /// `fold-reduce`.
     pub fold_reduce: Option<i32>,
@@ -45,16 +57,9 @@ pub struct MessageSecurity {
     pub unread_media_expired: Option<i32>,
 }
 
-fn security(packed: &[u8]) -> Result<Option<MessageSecurity>> {
-    if !proto_chunks(packed)?
-        .iter()
-        .any(|chunk| chunk.field == SECURITY)
-    {
-        return Ok(None);
-    }
-    let saved = embedded(packed, SECURITY)?;
+fn decode_security_message(saved: &[u8]) -> Result<MessageSecurity> {
     let mut found = MessageSecurity::default();
-    for chunk in proto_chunks(&saved)? {
+    for chunk in proto_chunks(saved)? {
         let number = || -> Result<Option<i32>> {
             if chunk.wire != 0 {
                 return Err(ProfileError::InvalidMetadata);
@@ -81,7 +86,18 @@ fn security(packed: &[u8]) -> Result<Option<MessageSecurity>> {
             _ => {}
         }
     }
-    Ok(Some(found))
+    Ok(found)
+}
+
+fn security(packed: &[u8]) -> Result<Option<MessageSecurity>> {
+    if !proto_chunks(packed)?
+        .iter()
+        .any(|chunk| chunk.field == SECURITY)
+    {
+        return Ok(None);
+    }
+    let saved = embedded(packed, SECURITY)?;
+    Ok(Some(decode_security_message(&saved)?))
 }
 
 /// The column with the values of `change` saved in it. Values it doesn't have
@@ -123,6 +139,152 @@ fn updated(packed: &[u8], change: &MessageSecurity) -> Result<Vec<u8>> {
     Ok(changed)
 }
 
+/// Replace `MessageResourceInfo.packed_info` field 1 with `sec_bytes`, keeping
+/// field 2 (media basename) and any unknown fields intact.
+fn updated_resource_packed(resource_packed: &[u8], sec_bytes: &[u8]) -> Result<Vec<u8>> {
+    if proto_chunks(resource_packed)?
+        .iter()
+        .any(|chunk| chunk.field == RESOURCE_SECURITY)
+    {
+        let existing = embedded(resource_packed, RESOURCE_SECURITY)?;
+        let _ = decode_security_message(&existing)?;
+    }
+    let changed = replace(
+        resource_packed,
+        RESOURCE_SECURITY,
+        &bytes_field(RESOURCE_SECURITY, sec_bytes),
+    )?;
+    if changed.len() > MAX_PROTO_BYTES {
+        return Err(ProfileError::ResourceLimit);
+    }
+    Ok(changed)
+}
+
+/// Copy valid `MessageSecInfo` from a message row's `packed_info_data` (field 8)
+/// into field 1 of a newly created `MessageResourceInfo.packed_info`, matching
+/// the official client when a resource row is inserted after a safety check.
+pub(crate) fn with_resource_security(
+    resource_packed: &[u8],
+    message_packed: &[u8],
+) -> Result<Vec<u8>> {
+    if security(message_packed).ok().flatten().is_none() {
+        return Ok(resource_packed.to_vec());
+    }
+    let Ok(sec_bytes) = embedded(message_packed, SECURITY) else {
+        return Ok(resource_packed.to_vec());
+    };
+    updated_resource_packed(resource_packed, &sec_bytes)
+}
+
+/// Validate a file row's `MessageResourceInfo.packed_info`: empty or containing
+/// only a valid field-1 `MessageSecInfo`.
+pub(crate) fn validate_file_resource_packed(packed: &[u8]) -> Result<()> {
+    for chunk in proto_chunks(packed)? {
+        if chunk.field != RESOURCE_SECURITY || chunk.wire != 2 {
+            return Err(ProfileError::InvalidMetadata);
+        }
+        let _ = decode_security_message(chunk.value)?;
+    }
+    Ok(())
+}
+
+/// Extract the 32-hex media basename from `MessageResourceInfo.packed_info`
+/// field 2 -> field 1, validating field 1 (`MessageSecInfo`) when present.
+pub(crate) fn extract_resource_basename(packed: &[u8]) -> Result<String> {
+    let mut bases = Vec::new();
+    for chunk in proto_chunks(packed)? {
+        match (chunk.field, chunk.wire) {
+            (RESOURCE_SECURITY, 2) => {
+                let _ = decode_security_message(chunk.value)?;
+            }
+            (RESOURCE_BASENAME_WRAPPER, 2) => {
+                let nested = crate::projection::proto_fields(chunk.value)?;
+                if nested.len() != 1 || nested[0].0 != 1 || nested[0].1 != 2 {
+                    return Err(ProfileError::InvalidMetadata);
+                }
+                let base = std::str::from_utf8(nested[0].2)
+                    .map_err(|_| ProfileError::InvalidMetadata)?
+                    .to_owned();
+                if !crate::media::digest_hex(&base, 32) {
+                    return Err(ProfileError::InvalidMetadata);
+                }
+                bases.push(base);
+            }
+            _ => return Err(ProfileError::InvalidMetadata),
+        }
+    }
+    if bases.len() != 1 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    Ok(bases.remove(0))
+}
+
+/// Mirror merged `MessageSecInfo` bytes into any existing `MessageResourceInfo`
+/// row(s) in `message_resource.db` (field 1 of `packed_info`), matching the
+/// official Linux client. Never inserts a row when none exists.
+fn sync_resource_security(
+    location: &ProfileLocation,
+    keys: &KeyFile,
+    peer: &str,
+    update: &PackedInfoUpdate,
+    sec_bytes: &[u8],
+    options: &WriteOptions,
+) -> Result<()> {
+    let (Some(create_time), Some(server_id)) = (update.create_time, update.server_id) else {
+        return Ok(());
+    };
+    let Some(db) = find_database_if_present(location, "message_resource.db")? else {
+        return Ok(());
+    };
+    let mut resources = open_write(location, &db, keys, options.allow_plaintext)?;
+    check_known_table(&resources, "MessageResourceInfo")?;
+    check_known_table(&resources, "ChatName2Id")?;
+    let tx = resources.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let chat_id: Option<i64> = tx
+        .query_row(
+            "SELECT rowid FROM ChatName2Id WHERE user_name=?1",
+            [peer],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(chat_id) = chat_id else {
+        return Ok(());
+    };
+    let rows: Vec<(i64, Value)> = tx
+        .prepare(
+            "SELECT message_id,packed_info FROM MessageResourceInfo \
+             WHERE chat_id=?1 AND message_create_time=?2 \
+               AND message_local_id=?3 AND message_svr_id=?4 LIMIT 3",
+        )?
+        .query_map(
+            params![chat_id, create_time, update.local_id, server_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    if rows.len() > 2 {
+        return Err(ProfileError::InvalidMetadata);
+    }
+    let mut wrote = false;
+    for (message_id, packed) in rows {
+        let existing = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
+        let changed = updated_resource_packed(&existing, sec_bytes)?;
+        if changed != existing {
+            tx.execute(
+                "UPDATE MessageResourceInfo SET packed_info=?2 WHERE message_id=?1",
+                params![message_id, changed],
+            )?;
+            wrote = true;
+        }
+    }
+    if wrote {
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 impl Message {
     /// The result of WeChat's safety check saved with this message, by the
     /// official client or by [`apply_message_security`]. `None` when there is
@@ -133,273 +295,44 @@ impl Message {
     }
 }
 
-/// Save the result of WeChat's safety check with the message `source`, as the
-/// official client does. Values that `change` doesn't have stay as they are.
+/// Save the result of WeChat's safety check with the message `source` in chat
+/// `peer`, and mirror it into any existing `MessageResourceInfo` row in
+/// `message_resource.db`, as the official Linux client does. Values that
+/// `change` doesn't have stay as they are.
 ///
-/// Changes only `packed_info_data` of that row. Returns `true` when the column
-/// changed, and `false` (writing nothing) when the row is gone, holds a system
-/// or recall notice, or already carries the same values.
+/// Changes only `packed_info_data` on the message row (and `packed_info` field
+/// 1 on matching `MessageResourceInfo` rows when present). Returns `true` when
+/// the message row's `packed_info_data` changed, and `false` (writing nothing
+/// to the message row) when the row is gone, holds a system or recall notice,
+/// or already carries the same values.
 pub fn apply_message_security(
     location: &ProfileLocation,
     keys: &KeyFile,
+    peer: &str,
     source: &SourceMessageId,
     change: &MessageSecurity,
     options: &WriteOptions,
 ) -> Result<bool> {
-    let (_, wrote) = change_packed_info(location, keys, source, options, |packed| {
+    identity(peer)?;
+    if source.table != format!("Msg_{:x}", Md5::digest(peer.as_bytes())) {
+        return Err(ProfileError::InvalidQuery);
+    }
+    let Some(outcome) = change_packed_info(location, keys, source, options, |packed| {
         updated(packed, change)
-    })?;
-    Ok(wrote)
+    })?
+    else {
+        return Ok(false);
+    };
+    if proto_chunks(&outcome.packed)?
+        .iter()
+        .any(|chunk| chunk.field == SECURITY)
+    {
+        let sec_bytes = embedded(&outcome.packed, SECURITY)?;
+        sync_resource_security(location, keys, peer, &outcome, &sec_bytes, options)?;
+    }
+    Ok(outcome.wrote)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{DecodeState, DecodedField, RawFields, SqlValue};
-    use base64::{engine::general_purpose::STANDARD, Engine};
-
-    // Every byte string is written out by hand from the official client's
-    // proto2 field layout: `42` starts field 8 (length-delimited).
-
-    /// Endpoints and field 11, as in a new text row.
-    const PLAIN: &[u8] = b"\x08\x07\x10\x09\x58\x00";
-    const FOLDED: &[u8] = b"\x08\x07\x10\x09\x42\x08\x20\x00\x32\x00\x38\x01\x40\x00\x58\x00";
-
-    fn folded() -> MessageSecurity {
-        MessageSecurity {
-            risk_file_flag: Some(0),
-            risk_warning_url: Some(String::new()),
-            fold_reduce: Some(1),
-            block_range: Some(0),
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_check_is_written_and_read_in_the_official_layout() {
-        assert_eq!(updated(PLAIN, &folded()).unwrap(), FOLDED);
-        assert_eq!(updated(FOLDED, &folded()).unwrap(), FOLDED);
-        assert_eq!(security(FOLDED).unwrap(), Some(folded()));
-        assert_eq!(security(PLAIN).unwrap(), None);
-        assert_eq!(security(b"").unwrap(), None);
-        assert_eq!(updated(PLAIN, &MessageSecurity::default()).unwrap(), PLAIN);
-
-        let every =
-            b"\x42\x14\x08\x01\x10\x02\x18\x03\x20\x04\x2a\x01a\x32\x01b\x38\x07\x40\x08\x48\x09";
-        let expected = MessageSecurity {
-            bubble_type: Some(1),
-            preview_type: Some(2),
-            fr_type: Some(3),
-            risk_file_flag: Some(4),
-            risk_file_md5_list: Some("a".into()),
-            risk_warning_url: Some("b".into()),
-            fold_reduce: Some(7),
-            block_range: Some(8),
-            unread_media_expired: Some(9),
-        };
-        assert_eq!(security(every).unwrap(), Some(expected.clone()));
-        assert_eq!(updated(b"", &expected).unwrap(), every);
-    }
-
-    #[test]
-    fn negative_int32_uses_protobuf_sign_extended_varint() {
-        // Proto2 `int32` encodes negative values as 10-byte two's-complement varints.
-        let negative_one = b"\x42\x0b\x38\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01";
-        let expected_one = MessageSecurity {
-            fold_reduce: Some(-1),
-            ..Default::default()
-        };
-        assert_eq!(security(negative_one).unwrap(), Some(expected_one.clone()));
-        assert_eq!(updated(b"", &expected_one).unwrap(), negative_one);
-
-        let min_i32 = b"\x42\x0b\x38\x80\x80\x80\x80\xf8\xff\xff\xff\xff\x01";
-        let expected_min = MessageSecurity {
-            fold_reduce: Some(i32::MIN),
-            ..Default::default()
-        };
-        assert_eq!(security(min_i32).unwrap(), Some(expected_min.clone()));
-        assert_eq!(updated(b"", &expected_min).unwrap(), min_i32);
-    }
-
-    #[test]
-    fn repeated_field_8_chunks_merge_on_read_and_write() {
-        // Two separate field-8 chunks surrounding field 11.
-        let split = b"\x42\x02\x20\x04\x58\x00\x42\x02\x38\x01";
-        assert_eq!(
-            security(split).unwrap(),
-            Some(MessageSecurity {
-                risk_file_flag: Some(4),
-                fold_reduce: Some(1),
-                ..Default::default()
-            })
-        );
-        let merged = updated(
-            split,
-            &MessageSecurity {
-                block_range: Some(2),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(merged, b"\x42\x06\x20\x04\x38\x01\x40\x02\x58\x00");
-    }
-
-    #[test]
-    fn a_later_check_keeps_the_values_it_does_not_have() {
-        let unfolded = MessageSecurity {
-            fold_reduce: Some(0),
-            ..Default::default()
-        };
-        // Field 100 is one nobody knows.
-        let saved = b"\x2a\x04\x08\x03\x12\x00\x42\x07\x20\x04\x38\x01\xa0\x06\x05\x58\x00";
-        assert_eq!(
-            updated(saved, &unfolded).unwrap(),
-            b"\x2a\x04\x08\x03\x12\x00\x42\x07\x20\x04\x38\x00\xa0\x06\x05\x58\x00"
-        );
-    }
-
-    #[test]
-    fn a_column_that_cannot_be_read_is_not_changed() {
-        for damaged in [
-            b"\x40\x01".as_slice(),                         // a number where field 8 is
-            b"\x42\x05\x38\x01".as_slice(),                 // a length past the end
-            b"\x42\x02\x3a\x00".as_slice(),                 // text where a number is
-            b"\x42\x03\x32\x01\xff".as_slice(),             // invalid UTF-8 in URL
-            b"\x42\x06\x38\x80\x80\x80\x80\x08".as_slice(), // out-of-range int32 (0x80000000)
-            b"\x42\x06\x38\xff\xff\xff\xff\x0f".as_slice(), // non-sign-extended u32::MAX
-        ] {
-            assert!(
-                matches!(security(damaged), Err(ProfileError::InvalidMetadata)),
-                "{damaged:?}"
-            );
-            assert!(
-                matches!(
-                    updated(
-                        damaged,
-                        &MessageSecurity {
-                            block_range: Some(0),
-                            ..Default::default()
-                        }
-                    ),
-                    Err(ProfileError::InvalidMetadata)
-                ),
-                "{damaged:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn oversized_column_returns_resource_limit() {
-        let huge = MessageSecurity {
-            risk_warning_url: Some("a".repeat(MAX_PROTO_BYTES)),
-            ..Default::default()
-        };
-        assert!(matches!(
-            updated(PLAIN, &huge),
-            Err(ProfileError::ResourceLimit)
-        ));
-    }
-
-    #[test]
-    fn message_saved_security_reads_valid_column_and_ignores_missing_or_damaged() {
-        let make = |packed: Option<&[u8]>| {
-            let mut raw_fields = RawFields::new();
-            if let Some(bytes) = packed {
-                raw_fields.insert(
-                    "packed_info_data".into(),
-                    SqlValue::Blob(STANDARD.encode(bytes)),
-                );
-            }
-            let empty = DecodedField {
-                text: None,
-                state: DecodeState::Null,
-                compression_flag: None,
-            };
-            Message {
-                id: SourceMessageId {
-                    database: "message/message_0.db".into(),
-                    table: "Msg_0123456789abcdef0123456789abcdef".into(),
-                    local_id: "1".into(),
-                },
-                server_message_id: Some("1".into()),
-                server_id_signed: Some("1".into()),
-                peer: Some("peer".into()),
-                sender: Some("peer".into()),
-                outgoing: Some(false),
-                message_type: 1,
-                local_type: "1".into(),
-                create_time: 100,
-                sort_seq: Some("100000".into()),
-                content: DecodedField {
-                    text: Some("hi".into()),
-                    state: DecodeState::Utf8,
-                    compression_flag: Some(0),
-                },
-                source: empty,
-                raw_fields,
-            }
-        };
-        assert_eq!(make(Some(FOLDED)).saved_security(), Some(folded()));
-        assert_eq!(make(Some(PLAIN)).saved_security(), None);
-        assert_eq!(make(None).saved_security(), None);
-        assert_eq!(make(Some(b"\x42\x02\x3a\x00")).saved_security(), None);
-    }
-
-    #[test]
-    fn apply_updates_link_rows_skips_system_rows_and_reports_idempotence() {
-        let directory = tempfile::tempdir().unwrap();
-        let table = "Msg_0123456789abcdef0123456789abcdef";
-        let folder = directory.path().join("account/db_storage/message");
-        std::fs::create_dir_all(&folder).unwrap();
-        let db = rusqlite::Connection::open(folder.join("message_0.db")).unwrap();
-        db.execute_batch(include_str!("layout/message_0.db.sql"))
-            .unwrap();
-        db.execute_batch(
-            &include_str!("layout/conversation.sql").replace("__MESSAGE_TABLE__", table),
-        )
-        .unwrap();
-        let link_local_type: i64 = (5_i64 << 32) | 49;
-        for (kind, packed) in [
-            (link_local_type, Some(PLAIN)),
-            (10_000_i64, Some(PLAIN)),
-            (10_002_i64, Some(PLAIN)),
-        ] {
-            db.execute(
-                &format!(
-                    "INSERT INTO {table}(server_id,local_type,packed_info_data) VALUES(7,?1,?2)"
-                ),
-                rusqlite::params![kind, packed],
-            )
-            .unwrap();
-        }
-        let location = ProfileLocation::new(directory.path().join("account")).unwrap();
-        let keys = KeyFile::empty("account");
-        let options = WriteOptions {
-            exclusive_ownership_confirmed: true,
-            allow_plaintext: true,
-            durable_intent_id: "synthetic".into(),
-        };
-        let source = |local_id: &str| SourceMessageId {
-            database: "message/message_0.db".into(),
-            table: table.into(),
-            local_id: local_id.into(),
-        };
-        assert!(
-            apply_message_security(&location, &keys, &source("1"), &folded(), &options).unwrap()
-        );
-        // Applying the same check again writes nothing and returns false.
-        assert!(
-            !apply_message_security(&location, &keys, &source("1"), &folded(), &options).unwrap()
-        );
-        // System/recalled rows and missing rows are untouched.
-        assert!(
-            !apply_message_security(&location, &keys, &source("2"), &folded(), &options).unwrap()
-        );
-        assert!(
-            !apply_message_security(&location, &keys, &source("3"), &folded(), &options).unwrap()
-        );
-        assert!(
-            !apply_message_security(&location, &keys, &source("4"), &folded(), &options).unwrap()
-        );
-    }
-}
+#[path = "message_security_tests.rs"]
+mod tests;

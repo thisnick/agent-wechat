@@ -1337,3 +1337,132 @@ fn wecom_video_thumbnail_writeback_uses_tpthumblength_when_cdnthumblength_is_zer
         Err(ProfileError::InvalidMetadata)
     ));
 }
+
+#[test]
+fn message_security_mirrors_to_file_and_video_resource_rows_in_either_order() {
+    let d = fixture();
+    let location = ProfileLocation::new(d.path().join("account")).unwrap();
+    let keys = KeyFile::empty("account");
+    let o = options();
+    let mut risk = MessageSecurity::default();
+    risk.risk_file_flag = Some(4);
+    risk.risk_warning_url = Some("https://example.invalid/w".into());
+
+    // Order 1: security check arrives BEFORE file is cached -> cache populates field 1.
+    let bytes = b"synthetic flagged file\n";
+    let file_source = apply_message_projection(
+        &location,
+        &keys,
+        &attachment_row("flagged.pdf", "pdf", bytes),
+        &o,
+    )
+    .unwrap()
+    .source_id;
+    assert!(apply_message_security(&location, &keys, "peer", &file_source, &risk, &o).unwrap());
+    assert!(
+        cache_file_projection(&location, &keys, &file_source, "peer", bytes, &o)
+            .unwrap()
+            .changed
+    );
+    let db = resource_db(&d);
+    let file_packed: Vec<u8> = db
+        .query_row(
+            "SELECT packed_info FROM MessageResourceInfo WHERE message_local_id=?1",
+            [file_source.local_id.parse::<i64>().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!file_packed.is_empty());
+    assert_eq!(file_packed[0], 0x0a);
+    // Replay of file cache preserves field 1 without error.
+    assert!(
+        !cache_file_projection(&location, &keys, &file_source, "peer", bytes, &o)
+            .unwrap()
+            .changed
+    );
+
+    // Order 2: video thumbnail cached BEFORE security check -> security check adds field 1
+    // alongside field 2 basename, and a subsequent second quality + replay keep field 1.
+    let normal = movie_container_fixture(Some(b"isom"), b"video-sec-normal");
+    let mut jpeg = Cursor::new(vec![]);
+    image::DynamicImage::new_rgb8(4, 3)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let mut video_msg = row(43);
+    video_msg.server_message_id = "4242".into();
+    video_msg
+        .fields
+        .insert("sort_seq".into(), SqlValue::Integer("101000".into()));
+    video_msg.fields.insert(
+        "message_content".into(),
+        SqlValue::Text(format!(
+            "<msg><videomsg length=\"{}\" md5=\"{:x}\" cdnthumblength=\"{}\"/></msg>",
+            normal.len(),
+            Md5::digest(&normal),
+            jpeg.len()
+        )),
+    );
+    let video_source = apply_message_projection(&location, &keys, &video_msg, &o)
+        .unwrap()
+        .source_id;
+    assert!(cache_video_projection(
+        &location,
+        &keys,
+        &video_source,
+        "peer",
+        VideoQuality::Thumbnail,
+        &jpeg,
+        &o,
+    )
+    .unwrap()
+    .changed);
+    let before_video_packed: Vec<u8> = db
+        .query_row(
+            "SELECT packed_info FROM MessageResourceInfo WHERE message_local_id=?1",
+            [video_source.local_id.parse::<i64>().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(before_video_packed[0], 0x12);
+    assert!(apply_message_security(&location, &keys, "peer", &video_source, &risk, &o).unwrap());
+    let after_video_packed: Vec<u8> = db
+        .query_row(
+            "SELECT packed_info FROM MessageResourceInfo WHERE message_local_id=?1",
+            [video_source.local_id.parse::<i64>().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(after_video_packed[0], 0x0a);
+    assert!(after_video_packed.ends_with(&before_video_packed));
+    assert!(cache_video_projection(
+        &location,
+        &keys,
+        &video_source,
+        "peer",
+        VideoQuality::Normal,
+        &normal,
+        &o,
+    )
+    .unwrap()
+    .changed);
+    assert!(!cache_video_projection(
+        &location,
+        &keys,
+        &video_source,
+        "peer",
+        VideoQuality::Thumbnail,
+        &jpeg,
+        &o,
+    )
+    .unwrap()
+    .changed);
+    let final_video_packed: Vec<u8> = db
+        .query_row(
+            "SELECT packed_info FROM MessageResourceInfo WHERE message_local_id=?1",
+            [video_source.local_id.parse::<i64>().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(final_video_packed, after_video_packed);
+}

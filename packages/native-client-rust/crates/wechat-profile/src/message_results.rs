@@ -294,24 +294,31 @@ pub fn apply_message_result(
     result: MessageResult<'_>,
     options: &WriteOptions,
 ) -> Result<bool> {
-    let (eligible, _) = change_packed_info(location, keys, source, options, |packed| {
+    let outcome = change_packed_info(location, keys, source, options, |packed| {
         updated(packed, result)
     })?;
-    Ok(eligible)
+    Ok(outcome.is_some())
+}
+
+/// What [`change_packed_info`] observed and wrote for an eligible message row.
+pub(crate) struct PackedInfoUpdate {
+    pub(crate) local_id: i64,
+    pub(crate) create_time: Option<i64>,
+    pub(crate) server_id: Option<i64>,
+    pub(crate) wrote: bool,
+    pub(crate) packed: Vec<u8>,
 }
 
 /// Replace `packed_info_data` of the message `source` with what `change` makes
-/// of it, in one transaction that reads the column first. Returns `(false,
-/// false)`, and writes nothing, when the row is gone or holds a system or
-/// recall notice; otherwise returns `(true, wrote)` where `wrote` says whether
-/// the column changed.
+/// of it, in one transaction that reads the column first. Returns `None`, and
+/// writes nothing, when the row is gone or holds a system or recall notice.
 pub(crate) fn change_packed_info(
     location: &ProfileLocation,
     keys: &KeyFile,
     source: &SourceMessageId,
     options: &WriteOptions,
     change: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
-) -> Result<(bool, bool)> {
+) -> Result<Option<PackedInfoUpdate>> {
     ownership(location, keys, options)?;
     let local = source.local_id.parse::<i64>().ok();
     let Some(local) = local.filter(|id| *id > 0 && id.to_string() == source.local_id) else {
@@ -329,18 +336,40 @@ pub(crate) fn change_packed_info(
     )?;
     let table = quote_identifier(&source.table);
     let tx = messages.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let row: Option<(Option<i64>, Value)> = tx
+    struct PackedRow {
+        local_type: Option<i64>,
+        create_time: Option<i64>,
+        server_id: Option<i64>,
+        packed: Value,
+    }
+    let row = tx
         .query_row(
-            &format!("SELECT local_type,packed_info_data FROM {table} WHERE local_id=?1"),
+            &format!(
+                "SELECT local_type,create_time,server_id,packed_info_data \
+                 FROM {table} WHERE local_id=?1"
+            ),
             [local],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| {
+                Ok(PackedRow {
+                    local_type: row.get(0)?,
+                    create_time: row.get(1)?,
+                    server_id: row.get(2)?,
+                    packed: row.get(3)?,
+                })
+            },
         )
         .optional()?;
-    let Some((local_type, packed)) = row else {
-        return Ok((false, false));
+    let Some(PackedRow {
+        local_type,
+        create_time,
+        server_id,
+        packed,
+    }) = row
+    else {
+        return Ok(None);
     };
     if matches!(local_type, Some(kind) if (kind & 0xffff_ffff) >= RECALLED) {
-        return Ok((false, false));
+        return Ok(None);
     }
     let packed = packed_bytes(packed).ok_or(ProfileError::InvalidMetadata)?;
     let changed = change(&packed)?;
@@ -352,7 +381,13 @@ pub(crate) fn change_packed_info(
         )?;
         tx.commit()?;
     }
-    Ok((true, wrote))
+    Ok(Some(PackedInfoUpdate {
+        local_id: local,
+        create_time,
+        server_id,
+        wrote,
+        packed: changed,
+    }))
 }
 
 #[cfg(test)]
