@@ -68,6 +68,21 @@ test("changed commands, components, links and anchors fail", () => {
   );
 });
 
+test("text in angle brackets must stay escaped in a translation", () => {
+  const source = en.replace("Read [the API]", "Open **Translate to \\<language\\>**<br/>. Read [the API]");
+  const translate = (label) => good.replace(hash(en), hash(source)).replace("阅读 [API]", `打开**翻译为 ${label}**<br/>。运行 \`wx <命令>\`。阅读 [API]`);
+  const check = (label) => compareDocs({ ...pages, "setup/install.mdx": source, "zh-cn/setup/install.mdx": translate(label) }, ["zh-cn"]).problems;
+  assert.deepEqual(check("\\<语言\\>"), []);
+  assert.deepEqual(
+    check("<语言>").map((problem) => problem.message),
+    ["tag <语言> is not in English; write text in angle brackets as \\<语言\\>"],
+  );
+  assert.deepEqual(
+    check("<API密钥>").map((problem) => problem.message),
+    ["tag <API密钥> is not in English; write text in angle brackets as \\<API密钥\\>"],
+  );
+});
+
 test("a stale translation is reported, not checked; an orphan page fails", () => {
   const stale = good.replace(`sourceHash: ${hash(en)}`, "sourceHash: 000000000000").replace("wx serve", "wx start");
   const { status, problems } = compareDocs({ ...pages, "zh-cn/setup/install.mdx": stale, "zh-cn/gone.mdx": "---\ntitle: x\n---\n" }, ["zh-cn"]);
