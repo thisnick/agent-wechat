@@ -1,0 +1,160 @@
+/* Batch recall (#1413) — destructive button in ForwardSelectionBar and batch confirmation/result dialog. */
+
+.forward-selection-actions button.recall-danger-btn {
+  border-color: color-mix(in srgb, #b42318 35%, var(--line));
+  color: #b42318;
+}
+
+.forward-selection-actions button.recall-danger-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: color-mix(in srgb, #b42318 10%, var(--surface));
+}
+
+.dark .forward-selection-actions button.recall-danger-btn {
+  border-color: rgba(248, 156, 148, 0.35);
+  color: #f89c94;
+}
+
+.dark .forward-selection-actions button.recall-danger-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: rgba(248, 156, 148, 0.14);
+}
+
+dialog.ui-dialog.batch-recall-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.recall-batch-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.recall-batch-sub.is-alert {
+  color: #94580b;
+}
+
+.dark .recall-batch-sub.is-alert {
+  color: #f4c675;
+}
+
+.recall-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.recall-batch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.recall-batch-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.recall-batch-row-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.recall-batch-row-detail {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.recall-batch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.recall-batch-pill.is-pending,
+.recall-batch-pill.is-neutral {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.recall-batch-pill.is-ok {
+  background: #eaf6ef;
+  color: #1f6b43;
+}
+
+.recall-batch-pill.is-warn {
+  background: #fdf5e6;
+  color: #94580b;
+}
+
+.recall-batch-pill.is-err {
+  background: color-mix(in srgb, #b42318 12%, var(--surface));
+  color: #b42318;
+}
+
+.dark .recall-batch-pill.is-ok {
+  background: #1c3427;
+  color: #7dd9a3;
+}
+
+.dark .recall-batch-pill.is-warn {
+  background: #3b2d18;
+  color: #f4c675;
+}
+
+.dark .recall-batch-pill.is-err {
+  background: rgba(248, 156, 148, 0.16);
+  color: #f89c94;
+}
+
+.recall-batch-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.recall-batch-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.recall-confirm-danger-btn {
+  padding: 10px 15px;
+  border-radius: 8px;
+  background: #b42318;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.recall-confirm-danger-btn:hover:not(:disabled) {
+  background: #961c13;
+}

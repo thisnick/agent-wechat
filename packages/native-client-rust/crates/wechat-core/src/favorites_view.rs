@@ -257,6 +257,25 @@ pub struct FavoriteList {
     pub next_cursor: Option<String>,
     /// Storage usage, once WeChat has reported it since the daemon started. Null before that.
     pub usage: Option<FavoriteUsage>,
+    /// Set on `search` responses: `true` when the scan exhausted stored favorites or
+    /// filled the page with an exact `nextCursor`, `false` when it hit the per-page
+    /// row scan budget so `nextCursor` continues scanning older rows. Omitted on
+    /// unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub scan_complete: Option<bool>,
+    /// Set on `search` responses: count of stored favorites whose details are still
+    /// pending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits
+    /// refreshed details while its previously stored body remains searchable). Omitted
+    /// on unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub pending_details_count: Option<u64>,
+    /// Set on `search` responses: whether Favorites has completed at least one sync
+    /// pass (`fav_sync_key` exists in `favorite.db`). Omitted on unfiltered listings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub synced: Option<bool>,
 }
 
 /// A link saved as a favorite.

@@ -62,6 +62,7 @@ request FavoriteNoteInput.text | string, nullable | Plain text for the note. Whe
 request FavoriteQuery | object, rejects unknown fields | Filters and paging for the Favorites list.
 request FavoriteQuery.cursor | string, nullable | `nextCursor` from the previous page of the same filters.
 request FavoriteQuery.limit | integer, nullable, min 0, format uint | Page size, from 1 to 200. The default is 50.
+request FavoriteQuery.search | string, nullable | Search saved favorites locally without syncing from WeChat (up to 256 bytes; whitespace-separated terms must all match). The name `query` is accepted too.
 request FavoriteQuery.starred | boolean, nullable | Only starred favorites (`true`), or only unstarred favorites (`false`). Items whose star status is unknown (`starred: null`) are left out.
 request FavoriteQuery.tag | integer, nullable, min 0, format uint32 | Only favorites with this tag ID, from `GET /favorite-tags`.
 request FavoriteQuery.type | string, nullable, values text|image|voice|video|link|location|music|file|chat_history|sight|note|mini_program|channels|other | Only favorites of this type, such as `link` or `chat_history`. `other` is refused.
@@ -294,8 +295,9 @@ request MomentsQuery | object, rejects unknown fields | Which page of Moments to
 request MomentsQuery.author | string, nullable | List this WeChat ID's album (the account's own included) instead of the feed.
 request MomentsQuery.before | string, nullable | Continue below this post ID: the previous page's `next`.
 request MomentsQuery.limit | integer, nullable, min 0, format uint | Return at most this many posts, 1 to 100 (default 20).
-request MomentsQuery.pinned | boolean, nullable | List only the posts `author` pinned to the top of their album, newest first. The first page is read from WeChat. Needs `author`.
-request MomentsQuery.refresh | boolean, nullable | Read this page from WeChat again even when its posts are stored. The first page is always read from WeChat.
+request MomentsQuery.pinned | boolean, nullable | List only the posts `author` pinned to the top of their album, newest first. The first page is read from WeChat. Needs `author` and cannot be combined with `search`.
+request MomentsQuery.refresh | boolean, nullable | Read this page from WeChat again even when its posts are stored. The first page is always read from WeChat. Cannot be combined with `search`.
+request MomentsQuery.search | string, nullable | Search saved Moments locally in `sns.db` without contacting WeChat (up to 256 bytes; whitespace-separated terms must all match). Cannot be combined with `refresh` or `pinned`. The name `query` is accepted too.
 request MoveCustomStickerRequest | object, rejects unknown fields | Move one Saved sticker using a collection revision precondition.
 request MoveCustomStickerRequest.position | object, required, rejects unknown fields | Requested relative placement.
 request MoveCustomStickerRequest.position.afterId | string, nullable | Place immediately after this identity; null places the item first.
@@ -441,7 +443,7 @@ request PageQuery | object, rejects unknown fields | Paging and filter options f
 request PageQuery.blocked | boolean, nullable | Contact lists only: `true` lists only blocked friends, `false` only unblocked ones.
 request PageQuery.cursor | string, nullable | The `nextCursor` of the previous page, up to 8192 characters. Send it with the same query.
 request PageQuery.folded | boolean, nullable | Chat lists only: `true` lists only folded chats (in "Minimized Groups"), `false` only the others. A chat whose fold setting is unknown counts as unfolded.
-request PageQuery.kind | string, nullable | Only list chats of this kind: `direct`, `group` or `system`.
+request PageQuery.kind | string, nullable | Only list chats (or messages from chats) of this kind: `direct`, `group` or `system`.
 request PageQuery.limit | integer, nullable, min 0, format uint | Items per page, from 1 to 200.
 request PageQuery.relation | string, nullable | Contact lists only: friend (default), non_contact, unknown, or all cached people.
 request PageQuery.search | string, nullable | Text to search for, up to 256 characters. The name `query` is accepted too.
@@ -833,6 +835,9 @@ response FavoriteList.items[].type | string, required, values text|image|voice|v
 response FavoriteList.items[].typeCode | integer, required, format int32 | WeChat's number for the type, also for types this build does not name.
 response FavoriteList.items[].updatedAt | integer, required, min 0, format uint32 | When the favorite last changed, in Unix seconds.
 response FavoriteList.nextCursor | string, required, nullable | Cursor of the next page. Null on the last page.
+response FavoriteList.pendingDetailsCount | integer, nullable, min 0, format uint64 | Set on `search` responses: count of stored favorites whose details are still pending from WeChat (`sync_status` 1 has no body yet; `sync_status` 2 awaits refreshed details while its previously stored body remains searchable). Omitted on unfiltered listings.
+response FavoriteList.scanComplete | boolean, nullable | Set on `search` responses: `true` when the scan exhausted stored favorites or filled the page with an exact `nextCursor`, `false` when it hit the per-page row scan budget so `nextCursor` continues scanning older rows. Omitted on unfiltered listings.
+response FavoriteList.synced | boolean, nullable | Set on `search` responses: whether Favorites has completed at least one sync pass (`fav_sync_key` exists in `favorite.db`). Omitted on unfiltered listings.
 response FavoriteList.usage | object, required, nullable | Storage usage, once WeChat has reported it since the daemon started. Null before that.
 response FavoriteList.usage.totalBytes | integer, required, min 0, format uint64 | Bytes available in total.
 response FavoriteList.usage.usedBytes | integer, required, min 0, format uint64 | Bytes in use.
@@ -1259,6 +1264,9 @@ response MomentPage.items[].share.url | string, required, nullable | The page ad
 response MomentPage.items[].text | string, required | Post text; empty when the post has none.
 response MomentPage.next | string, required, nullable | The `before` value for the next page, or null at the end.
 response MomentPage.notice | string, required, nullable | The server's footer text for an album that ends on this page, such as a limit on what the author shows; null otherwise.
+response MomentPage.partial | boolean, nullable | Set on `search` responses: `true` when local Moments storage may be incomplete — always `true` when `author` is omitted; with `author`, `true` when `sns.db` is missing, has break-flag gaps, or has not reached the end of that album. Omitted on unfiltered listings.
+response MomentPage.savedCount | integer, nullable, min 0, format uint64 | Set on `search` responses: count of stored listed posts in `sns.db` within the requested scope (posts listed in `SnsMainTimeLineBreakFlag` or `SnsUserTimeLineBreakFlagV2`, not posts fetched only by ID; includes any deleted post whose album row awaits refresh). Omitted on unfiltered listings.
+response MomentPage.scanComplete | boolean, nullable | Set on `search` responses: `true` when the scan exhausted stored posts or filled the page with an exact `next` cursor, `false` when it hit the per-page row scan budget so `next` continues scanning older stored posts. Omitted on unfiltered listings.
 response MomentPostJob | object | A Moments post job as the API returns it: its operation, typed.
 response MomentPostJob.accountId | string, required | The account posting.
 response MomentPostJob.createdAt | string, required | When it was created, as an RFC 3339 time.
@@ -1449,6 +1457,7 @@ response NativeContactPage.items[]<NativeTombstone>.deleted | boolean, required 
 response NativeContactPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeContactPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeContactPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeContactPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeContactPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeContactRequest | object | One per-peer canonical request conversation with a current action/version.
 response NativeContactRequest.actionable | boolean, required | Whether the current incoming request can be accepted locally.
@@ -1667,6 +1676,7 @@ response NativeGroupMemberPage.items[]<NativeTombstone>.deleted | boolean, requi
 response NativeGroupMemberPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeGroupMemberPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeGroupMemberPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeGroupMemberPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeGroupMemberPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeGroupPage | object | One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other fields describe the saved data the list was read from.
 response NativeGroupPage.asOfEventCursor | string, required, nullable | Event cursor that was current when the list was first read. Resume the event stream from it to catch changes made after the read.
@@ -1725,6 +1735,7 @@ response NativeGroupPage.items[]<NativeTombstone>.deleted | boolean, required | 
 response NativeGroupPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeGroupPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeGroupPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeGroupPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeGroupPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeIssuedAccessToken | object | Response from issuing a new scoped API token.
 response NativeIssuedAccessToken.grant | object, required | Metadata for the newly created token.
@@ -2012,6 +2023,13 @@ response NativeMessage.recall | object, nullable | Recall details. Present only 
 response NativeMessage.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeMessage.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeMessage.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeMessage.reminder | object, nullable | Target chat and message for a due message reminder delivered on the reminders or service notifications chat. Omitted for other messages and when recalled.
+response NativeMessage.reminder.messageId | string, nullable | Local message ID of the reminded message when a single matching message is saved in `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+response NativeMessage.reminder.scheduledTime | string, nullable | Reminder display time carried on the card as formatted by WeChat (for example `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+response NativeMessage.reminder.serverId | string, required | WeChat's server ID for the reminded message, as a decimal string.
+response NativeMessage.reminder.text | string, nullable | Reminder text carried on the card for the reminded message, when present.
+response NativeMessage.reminder.threadId | string, required | ID of the chat the reminded message belongs to.
+response NativeMessage.reminder.threadName | string, nullable | Display name of the chat carried on the reminder card, when present.
 response NativeMessage.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessage.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeMessage.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -2309,6 +2327,13 @@ response NativeMessagePage.items[]<NativeMessage>.recall | object, nullable | Re
 response NativeMessagePage.items[]<NativeMessage>.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeMessagePage.items[]<NativeMessage>.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeMessagePage.items[]<NativeMessage>.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeMessagePage.items[]<NativeMessage>.reminder | object, nullable | Target chat and message for a due message reminder delivered on the reminders or service notifications chat. Omitted for other messages and when recalled.
+response NativeMessagePage.items[]<NativeMessage>.reminder.messageId | string, nullable | Local message ID of the reminded message when a single matching message is saved in `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+response NativeMessagePage.items[]<NativeMessage>.reminder.scheduledTime | string, nullable | Reminder display time carried on the card as formatted by WeChat (for example `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+response NativeMessagePage.items[]<NativeMessage>.reminder.serverId | string, required | WeChat's server ID for the reminded message, as a decimal string.
+response NativeMessagePage.items[]<NativeMessage>.reminder.text | string, nullable | Reminder text carried on the card for the reminded message, when present.
+response NativeMessagePage.items[]<NativeMessage>.reminder.threadId | string, required | ID of the chat the reminded message belongs to.
+response NativeMessagePage.items[]<NativeMessage>.reminder.threadName | string, nullable | Display name of the chat carried on the reminder card, when present.
 response NativeMessagePage.items[]<NativeMessage>.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeMessagePage.items[]<NativeMessage>.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeMessagePage.items[]<NativeMessage>.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -2406,6 +2431,7 @@ response NativeMessagePage.items[]<NativeTombstone>.deleted | boolean, required 
 response NativeMessagePage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeMessagePage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeMessagePage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeMessagePage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeMessagePage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeOperation | object | A background operation such as signing in or out, refreshing contacts or changing a group. Poll it by ID until it finishes.
 response NativeOperation.accountId | string, required | ID of the account the operation belongs to.
@@ -2742,6 +2768,7 @@ response NativeThreadPage.items[]<NativeTombstone>.deleted | boolean, required |
 response NativeThreadPage.items[]<NativeTombstone>.id | string, required | ID of the removed resource.
 response NativeThreadPage.items[]<NativeTombstone>.version | string, required | Fingerprint of the saved profile data in which the resource is missing, the same value as `sourceGeneration` on the page.
 response NativeThreadPage.nextCursor | string, required, nullable | Pass it as `cursor` with the same query to get the next page. Null on the last page.
+response NativeThreadPage.scanComplete | boolean, nullable | For streaming message search, `true` when all older matching history has been scanned and `false` when older history remains (pass `nextCursor` with the same query to scan older messages, even if this page returned fewer than `limit` items after reaching the scan budget). Omitted on non-streaming list routes.
 response NativeThreadPage.sourceGeneration | string, required | Fingerprint of the saved profile data the page was read from. It changes when the profile files change.
 response NativeTransferPage | object | Transfers still waiting for their receiver, newest first, at most 200.
 response NativeTransferPage.items | array of object, required | The pending transfers.
@@ -2948,6 +2975,13 @@ response NativeTransferPage.items[].message.recall | object, nullable | Recall d
 response NativeTransferPage.items[].message.recall.observedAt | string, required | When the daemon first saw the recall, as an RFC 3339 time.
 response NativeTransferPage.items[].message.recall.recalledAt | string, nullable | When WeChat says the message was recalled, as an RFC 3339 time. Omitted when that time is not known.
 response NativeTransferPage.items[].message.recall.replacementText | string, nullable | The notice text WeChat saved in place of the message. Omitted or null when there is none.
+response NativeTransferPage.items[].message.reminder | object, nullable | Target chat and message for a due message reminder delivered on the reminders or service notifications chat. Omitted for other messages and when recalled.
+response NativeTransferPage.items[].message.reminder.messageId | string, nullable | Local message ID of the reminded message when a single matching message is saved in `threadId`. Omitted when the message is not saved locally or cannot be matched uniquely.
+response NativeTransferPage.items[].message.reminder.scheduledTime | string, nullable | Reminder display time carried on the card as formatted by WeChat (for example `YYYY-MM-DD HH:MM`), when present. Not an RFC 3339 timestamp.
+response NativeTransferPage.items[].message.reminder.serverId | string, required | WeChat's server ID for the reminded message, as a decimal string.
+response NativeTransferPage.items[].message.reminder.text | string, nullable | Reminder text carried on the card for the reminded message, when present.
+response NativeTransferPage.items[].message.reminder.threadId | string, required | ID of the chat the reminded message belongs to.
+response NativeTransferPage.items[].message.reminder.threadName | string, nullable | Display name of the chat carried on the reminder card, when present.
 response NativeTransferPage.items[].message.senderId | string, required, nullable | ID of the sender. Null for system notices and when the sender cannot be determined.
 response NativeTransferPage.items[].message.serverId | string, required, nullable | WeChat's own ID for the message, as a string because it can exceed the largest whole number JavaScript holds exactly. Null when the saved message has none.
 response NativeTransferPage.items[].message.summary | object, nullable | Structured read-only summary for supported rich message types: contact cards (`42`, `49/50`), passive notices (`49/17`, `49/74`, `49/87`) and group notes (`49/53`). Omitted for other messages.
@@ -3675,7 +3709,7 @@ route GET /v1/accounts/{a}/downloads/{id}/content | scope varies, response appli
 route GET /v1/accounts/{a}/events | scope read, query EventQuery, response untyped or sse NativeEvent, sdk response NativeEvent | Read events after a cursor as a JSON page. With Accept: text/event-stream it streams them instead.
 route GET /v1/accounts/{a}/events/stream | scope read, query EventQuery, response sse NativeEvent, sdk response NativeEvent | Stream events as server-sent events, resuming after a cursor or Last-Event-ID.
 route GET /v1/accounts/{a}/favorite-tags | scope read, response FavoriteTags, sdk response FavoriteTags | List the saved Favorites tags with how many favorites carry each.
-route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first. Reading the first page also starts reading changes from WeChat in the background.
+route GET /v1/accounts/{a}/favorites | scope read, query FavoriteQuery, response FavoriteList, sdk response FavoriteList | List saved favorites, newest change first, or search saved favorites locally with search without syncing from WeChat. Without search, reading the first page also starts reading changes from WeChat in the background.
 route GET /v1/accounts/{a}/favorites/{id} | scope read, response Favorite, sdk response Favorite | Read one saved favorite with the fields of its type. Attachments are described, not downloaded.
 route GET /v1/accounts/{a}/favorites/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a saved link favorite points to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.
 route GET /v1/accounts/{a}/favorites/{id}/channels/content | scope media, query MomentMediaQuery, response image/* or video/mp4 | Read or stream a Channels favorite's cover image or video with Range and If-None-Match support. Accepts an Authorization: Bearer header or a short-lived ?ticket= issued by POST /v1/accounts/{a}/media-tickets.
@@ -3704,7 +3738,7 @@ route GET /v1/accounts/{a}/messages/{id}/red-packet | scope read, query RedPacke
 route GET /v1/accounts/{a}/mini-programs/{app} | scope read, response MiniProgram, sdk response MiniProgram | Look up a Mini Program by its public AppID: name, description, icon, released version and the addresses it may connect to. Asks WeChat each time and stores nothing. It does not open the program.
 route GET /v1/accounts/{a}/mini-programs/{app}/packages/{version}/{package} | scope media, response application/octet-stream | Download a Mini Program's package (.wxapkg, up to 32 MiB) as WeChat delivers it. `version` must be the released version and `package` must be `whole`. The daemon checks the file against WeChat's MD5 and never runs it.
 route GET /v1/accounts/{a}/moment-notices | scope read, query MomentNoticesQuery, response MomentNoticePage, sdk response MomentNoticePage | List the likes, comments, replies and mentions on this account's posts and comments that the Moments sync stored in the profile, newest first.
-route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, one person's album or the posts they pinned to it, newest first; the first page is read from WeChat and stored in the profile.
+route GET /v1/accounts/{a}/moments | scope read, query MomentsQuery, response MomentPage, sdk response MomentPage | List the feed, one person's album or the posts they pinned to it, newest first, or locally search saved posts in sns.db with search without contacting WeChat. Without search, the first page is read from WeChat and stored in the profile.
 route GET /v1/accounts/{a}/moments/status | scope read, response MomentsStatus, sdk response MomentsStatus | Read the local Moments feed indicator (latest observed friend post) and unread interaction notice count from sns.db without querying WeChat.
 route GET /v1/accounts/{a}/moments/{id} | scope read, query MomentQuery, response Moment, sdk response Moment | Read one post from the profile, or from WeChat when it is not stored or refresh is set.
 route GET /v1/accounts/{a}/moments/{id}/article | scope read, response MessageArticle, sdk response MessageArticle | Read the Official Account article a stored Moments post links to, as Markdown. The daemon fetches the page with the account's web session and stores nothing.

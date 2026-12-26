@@ -9,6 +9,7 @@ import { StickerPicker, StickerDraftPreview, type StickerDraft } from "./sticker
 import { ContactCardPicker, ContactCardDraftPreview } from "./contact-cards.tsx";
 import { canSendGroupNote } from "./group-note.tsx";
 import { GroupNoteStarter } from "./group-note-dialog.tsx";
+import { LocationPinStarter } from "./send-location-dialog.tsx";
 import type { ContactCardDraft } from "./contact-card-helpers.ts";
 import type { AttachmentDraft } from "./attachment-drafts.ts";
 import { ComposerHelp } from "./composer-help.tsx";
@@ -19,6 +20,7 @@ import { MentionEditor } from "./mention-editor.tsx";
 import { allMentionProblem, removeAllMentions, type MentionToken } from "./mentions.ts";
 import { ReplyPreview } from "./chat-message.tsx";
 import { buildQuoteSendReference, type ReplyDraft } from "./selection-quote.ts";
+import "./chat-composer.css";
 
 /** The bottom of a conversation: the message composer, or the bar for the selected messages while selecting. */
 export function ChatComposer({
@@ -32,6 +34,7 @@ export function ChatComposer({
   msgSelection,
   forwardEnabled,
   downloadEnabled,
+  recallEnabled = false,
   composerInput,
   messageInput,
   mentionInput,
@@ -73,6 +76,7 @@ export function ChatComposer({
   msgSelection: ReturnType<typeof useMessageSelection>;
   forwardEnabled: boolean;
   downloadEnabled: boolean;
+  recallEnabled?: boolean;
   composerInput: RefObject<HTMLDivElement | null>;
   messageInput: RefObject<HTMLTextAreaElement | null>;
   mentionInput: RefObject<HTMLDivElement | null>;
@@ -124,9 +128,11 @@ export function ChatComposer({
           selectedMessages={msgSelection.selectedMessages}
           forwardEnabled={forwardEnabled}
           downloadEnabled={downloadEnabled}
+          recallEnabled={recallEnabled}
           onForwardSeparate={() => msgSelection.openForward("separate")}
           onForwardCombine={() => msgSelection.openForward("combine")}
           onDownload={msgSelection.openDownload}
+          onBatchRecall={msgSelection.openBatchRecall}
           onCancel={msgSelection.clearSelection}
         />
       ) : (
@@ -316,6 +322,15 @@ export function ChatComposer({
                     putContactCard(draftKey, draft);
                     focusMessage();
                   }}
+                />
+              )}
+              {state.account && state.selected && state.capabilities.locationSend === true && (
+                <LocationPinStarter
+                  key={`location-pin:${JSON.stringify([state.account, state.selected])}`}
+                  connection={connection}
+                  account={state.account}
+                  threadId={state.selected}
+                  enabled={active}
                 />
               )}
               {state.account && state.selected && canSendGroupNote(state.capabilities, state.selected) && (

@@ -11,6 +11,10 @@ pub(crate) const RUNTIME_PREFIX_BOUNDED: &str =
     "SELECT key,value FROM runtime WHERE key>=?1 AND key<?2 ORDER BY key LIMIT ?3";
 pub(crate) const RUNTIME_PREFIX_UNBOUNDED: &str =
     "SELECT key,value FROM runtime WHERE key>=?1 ORDER BY key LIMIT ?2";
+pub(crate) const RUNTIME_KEYS_BY_PREFIX_BOUNDED: &str =
+    "SELECT key FROM runtime WHERE key>=?1 AND key<?2 ORDER BY key";
+pub(crate) const RUNTIME_KEYS_BY_PREFIX_UNBOUNDED: &str =
+    "SELECT key FROM runtime WHERE key>=?1 ORDER BY key";
 pub(crate) const BIG_XML_JOBS: &str = "SELECT key,value FROM runtime \
      WHERE key>='big-xml-expand:' AND key<'big-xml-expand;' \
      ORDER BY rowid LIMIT 1000";

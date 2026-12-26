@@ -5,6 +5,8 @@ import { useGroupPins } from "./group-pins-context.tsx";
 import { t } from "./i18n.ts";
 import { readableError } from "./session.ts";
 import { canRecall } from "./message-recall.ts";
+import { canRemindMessage } from "./message-reminders-helpers.ts";
+import { useReminderActions } from "./message-reminders.tsx";
 import {
   canTranslateMessage,
   EMPTY_READING_ENTRY,
@@ -37,6 +39,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const composer = useReply();
   const forward = useForward();
   const momentComposer = useMomentComposer();
+  const reminderActions = useReminderActions();
   const preferredLang = usePreferredTranslationLanguage();
   const reading = connection.messageReading;
   const readingEntry = useSyncExternalStore(
@@ -50,8 +53,9 @@ export function MessageActions({ message, connection }: { message: NativeMessage
   const photo = [3, 43].includes(message.type) && !message.recall && gallery;
   const sticker = message.type === 47 && !message.recall && connection.session.snapshot().capabilities.stickers === true;
   const forwardable = !!forward?.enabled && canForwardMessage(message);
-  const selectable = !!forward && (forward.enabled || forward.downloadEnabled) && forward.canSelect(message);
+  const selectable = !!forward && (forward.enabled || forward.downloadEnabled || !!forward.recallEnabled) && forward.canSelect(message);
   const favoritable = isFavoritableMessage(message);
+  const remindable = Boolean(reminderActions && connection.messageReminders && canRemindMessage(message));
   const momentShare = momentComposer ? prefillFromMessage(message) : null;
   const activeTranslation = effectiveTranslation(message, readingEntry);
   const translatable =
@@ -70,7 +74,7 @@ export function MessageActions({ message, connection }: { message: NativeMessage
     return () => clearTimeout(timer);
   }, [status]);
   if (forward?.selecting) return null;
-  const hasMenu = copyable || photo || sticker || selectable || favoritable || translatable || Boolean(momentShare) || Boolean(groupPinAction);
+  const hasMenu = copyable || photo || sticker || selectable || favoritable || remindable || translatable || Boolean(momentShare) || Boolean(groupPinAction);
   return (
     <>
       <div className="message-actions" role="toolbar" aria-label={t("messageActions.messageActions")}>
@@ -104,6 +108,19 @@ export function MessageActions({ message, connection }: { message: NativeMessage
                     }}
                   >
                     {t("messageTranslation.translateTo", { language: translateLangLabel })}
+                  </button>
+                )}
+                {remindable && reminderActions && (
+                  <button
+                    key="remind-message"
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      close();
+                      reminderActions.openSetReminder(message);
+                    }}
+                  >
+                    {t("messageReminders.remindMeMenu")}
                   </button>
                 )}
                 {groupPinAction && (

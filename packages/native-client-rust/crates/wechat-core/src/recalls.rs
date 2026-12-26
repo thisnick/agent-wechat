@@ -763,10 +763,16 @@ impl Core {
     ) -> Result<Value> {
         let mut quotes =
             media_reply::resolve(self, account, std::slice::from_ref(&msg), own, reader);
+        let mut reminder_ids =
+            crate::due_reminders::resolve_message_ids(std::slice::from_ref(&msg), own, reader);
         let value = self.normalize_recalled_with_quote_status(
             account, msg, own, reader, None, None, false, true,
         )?;
-        Ok(media_reply::attach(value, quotes.remove(&0)))
+        let value = media_reply::attach(value, quotes.remove(&0));
+        Ok(crate::due_reminders::attach_message_id(
+            value,
+            reminder_ids.remove(&0),
+        ))
     }
 
     pub(crate) fn normalize_recalled_batch<'a>(
@@ -861,6 +867,11 @@ impl Core {
         } else {
             Default::default()
         };
+        let mut reminder_ids = if enrich_quotes {
+            crate::due_reminders::resolve_message_ids(&messages, own, reader)
+        } else {
+            Default::default()
+        };
         Ok(messages
             .into_iter()
             .enumerate()
@@ -891,7 +902,11 @@ impl Core {
                     marker_absent,
                     false,
                 )?;
-                Ok(media_reply::attach(value, media_quotes.remove(&index)))
+                let value = media_reply::attach(value, media_quotes.remove(&index));
+                Ok(crate::due_reminders::attach_message_id(
+                    value,
+                    reminder_ids.remove(&index),
+                ))
             }))
     }
 
@@ -980,6 +995,7 @@ impl Core {
                 object.remove("location");
                 object.remove("summary");
                 object.remove("miniProgram");
+                object.remove("reminder");
                 object.remove("chatHistory");
                 for field in crate::runtime::message_results::RESULT_FIELDS {
                     object.remove(field);

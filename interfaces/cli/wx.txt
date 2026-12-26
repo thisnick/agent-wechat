@@ -532,9 +532,10 @@ wx favorites download --wait | takes <SECONDS>, default 60 | Seconds to wait for
 wx favorites download <FAVORITE_ID> | position 1, required, repeatable | One or more favorite IDs from wx favorites list
 wx favorites get | - | Get one favorite with the fields of its type. Starred is unknown (null with --json) while it is pending, or when its stored copy doesn't say
 wx favorites get <ID> | position 1, required | Favorite ID from favorites list
-wx favorites list | - | List favorites, newest change first, and start reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say
+wx favorites list | - | List favorites, newest change first, or search saved favorites locally with --search without syncing from WeChat. Without --search, listing the first page starts reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say
 wx favorites list --cursor | takes <CURSOR> | Continue from the nextCursor of the previous page
 wx favorites list --limit | takes <LIMIT> | How many favorites to show, from 1 to 200 (default 50)
+wx favorites list --search | takes <TEXT> | Search only saved favorites on this computer without syncing from WeChat (whitespace-separated terms must all match)
 wx favorites list --starred | switch | Only starred favorites. Items whose star status is unknown are left out
 wx favorites list --tag | takes <TAG> | Only favorites with this tag, by name or ID
 wx favorites list --type | takes <TYPE> | Only favorites of this type, such as text, image, link, file, location or chat_history
@@ -790,10 +791,12 @@ wx messages forward <TO_CHAT> | position 1, required | Destination chat ID from 
 wx messages get | - | Show a message by local ID, optionally qualified by chat
 wx messages get <ID> | position 2 | Message ID from wx messages list, checked to belong to the chat
 wx messages get <THREAD_OR_ID> | position 1, required | Message ID, or the chat ID when a message ID follows
-wx messages list | - | List messages in a chat
+wx messages list | - | List messages in a chat, or search messages across every chat when no chat ID is given
 wx messages list --cursor | takes <CURSOR> | Continue from the next-page cursor of the previous result
+wx messages list --kind | takes <KIND>, values direct|group|system | Only list messages from chats of this kind when no chat ID is given: direct, group or system
 wx messages list --limit | takes <LIMIT> | Return at most this many items
-wx messages list <THREAD> | position 1, required | Chat ID from wx chats list
+wx messages list --search | takes <SEARCH> | Only list messages matching this text; repeat it with --cursor to scan older history
+wx messages list <THREAD> | position 1 | Chat ID from wx chats list. Omit to search or list across every chat in the account
 wx messages media | - | Retrieve a message attachment or report its availability
 wx messages media --cached-only | switch | Use only a copy the daemon has already saved; never start a download
 wx messages media --detach | switch | Return as soon as the work is queued instead of waiting for it
@@ -934,12 +937,13 @@ wx moments get --refresh | switch | Read the post from WeChat again even when it
 wx moments get <ID> | position 1, required | Post ID from wx moments list
 wx moments like | - | Like a post. Liking a post you already like changes nothing
 wx moments like <ID> | position 1, required | Post ID from wx moments list
-wx moments list | - | List the Moments feed, or one person's album, newest first
+wx moments list | - | List the Moments feed, or one person's album, newest first, or search saved Moments locally with --search without contacting WeChat
 wx moments list --author | takes <AUTHOR> | List this WeChat ID's album (your own included) instead of the feed
 wx moments list --before | takes <BEFORE> | Continue below this post ID: the previous page's `next`
 wx moments list --limit | takes <LIMIT> | Return at most this many posts (1-100, default 20)
 wx moments list --pinned | switch | List only the posts this person pinned to the top of their album
 wx moments list --refresh | switch | Read this page from WeChat again even when its posts are stored (the first page always is)
+wx moments list --search | takes <TEXT> | Search only saved Moments on this computer without contacting WeChat (whitespace-separated terms must all match)
 wx moments media | - | Save one photo or video of a post to a new file
 wx moments media --output | required, takes <OUTPUT>, short -o | File to create; an existing file is never replaced
 wx moments media --thumb | switch | Save the thumbnail (a video's cover) instead of the photo or video

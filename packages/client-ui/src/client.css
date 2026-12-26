@@ -271,6 +271,11 @@
 .history-search-status button {
   color: var(--accent-ink);
 }
+.history-search-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
 .send-explanation {
   display: block;
   max-width: 280px;

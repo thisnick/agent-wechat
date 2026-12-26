@@ -332,7 +332,7 @@ async function saveDesktopBlob(url: string, name: string): Promise<void> {
   const response = await globalThis.fetch(url);
   await saveDesktopFile(await response.blob(), name);
 }
-export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
+export async function saveDesktopFile(blob: Blob, name: string): Promise<boolean> {
   const id = crypto.randomUUID();
   await invoke("http_body_begin", { id });
   try {
@@ -348,7 +348,7 @@ export async function saveDesktopFile(blob: Blob, name: string): Promise<void> {
     } finally {
       reader.releaseLock();
     }
-    await invoke("desktop_save_file", { id, name });
+    return await invoke<boolean>("desktop_save_file", { id, name });
   } finally {
     await invoke("http_cancel", { id });
   }

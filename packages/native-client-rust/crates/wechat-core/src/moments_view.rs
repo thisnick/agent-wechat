@@ -204,7 +204,7 @@ fn card_share(post: &MomentPost, card: &MomentCard) -> Option<MomentShare> {
     Some(share)
 }
 
-fn share(post: &MomentPost, card: Option<&MomentCard>) -> Option<MomentShare> {
+pub(crate) fn share(post: &MomentPost, card: Option<&MomentCard>) -> Option<MomentShare> {
     if let Some(share) = card.and_then(|card| card_share(post, card)) {
         return Some(share);
     }

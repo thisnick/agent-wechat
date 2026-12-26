@@ -470,6 +470,25 @@ impl Store {
             }
         })
     }
+    /// List all runtime keys starting with `prefix` in key order without
+    /// loading values.
+    pub fn runtime_keys_with_prefix(&self, account: &str, prefix: &str) -> Result<Vec<String>> {
+        anyhow::ensure!(
+            !prefix.is_empty() && prefix.len() <= 100,
+            codes::INVALID_RUNTIME_QUERY
+        );
+        self.control(account, |db| {
+            if let Some(end) = crate::prefix_upper_bound(prefix) {
+                let mut q = db.prepare(crate::prefix_sql::RUNTIME_KEYS_BY_PREFIX_BOUNDED)?;
+                let rows = q.query_map(params![prefix, end], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            } else {
+                let mut q = db.prepare(crate::prefix_sql::RUNTIME_KEYS_BY_PREFIX_UNBOUNDED)?;
+                let rows = q.query_map(params![prefix], |row| row.get(0))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            }
+        })
+    }
     /// Queued BigXml expansion jobs, ordered oldest first, without starving behind backoff keys.
     pub fn big_xml_jobs(&self, account: &str) -> Result<Vec<(String, Vec<u8>)>> {
         self.control(account, |db| {
