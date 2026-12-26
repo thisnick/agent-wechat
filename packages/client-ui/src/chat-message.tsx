@@ -50,13 +50,16 @@ export function SearchResults({
   }, [search, query]);
   useEffect(() => () => search.close(), [search]);
   const current = state.query === query.trim();
+  const stoppedBeforeFirstPage = current && !state.loading && !state.error && state.stopped && !state.items.length && !state.nextCursor;
   return (
     <section aria-label={t("main.conversationSearchResults")} className="history-search">
       <div className="history-search-status">
         <span role="status">
           {!current || state.loading
             ? t("main.searchingHistoryAgentWechatHub")
-            : t(state.nextCursor ? "main.matchesInConversationMore" : "main.matchesInConversation", { count: state.items.length })}
+            : stoppedBeforeFirstPage
+              ? t("main.searchStopped")
+              : t(state.nextCursor ? "main.matchesInConversationMore" : "main.matchesInConversation", { count: state.items.length })}
         </span>
         <span className="history-search-actions">
           {current && state.loading && (
@@ -78,12 +81,17 @@ export function SearchResults({
         </ErrorNotice>
       )}
       {current && state.items.map((message) => <Message key={message.id} message={message} connection={connection} name={name} />)}
+      {stoppedBeforeFirstPage && (
+        <button type="button" className="load-history" onClick={() => void search.search(query)}>
+          {t("main.retrySearch")}
+        </button>
+      )}
       {current && state.nextCursor && (!state.loading || state.items.length > 0) && (
         <button type="button" className="load-history" disabled={state.loading} onClick={() => void search.more()}>
           {t("main.loadMoreMatches")}
         </button>
       )}
-      {current && !state.loading && !state.error && !state.items.length && !state.nextCursor && (
+      {current && !state.loading && !state.error && !state.stopped && !state.items.length && !state.nextCursor && (
         <p className="empty-chat">{t("main.noMatchesHistoryAvailableAgent")}</p>
       )}
     </section>

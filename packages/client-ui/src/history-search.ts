@@ -1,11 +1,19 @@
-import { isNativeTombstone, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
+import { isNativeTombstone, NativeApiError, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
 import { readableError } from "./session.ts";
+
+const STALE_CURSOR_CODES = new Set(["pagination_cursor_expired", "invalid_cursor"]);
+
+/** True when the daemon rejected a pagination cursor as expired or invalid. */
+export function isStaleCursorError(error: unknown): boolean {
+  return error instanceof NativeApiError && typeof error.code === "string" && STALE_CURSOR_CODES.has(error.code);
+}
 
 type SearchState = {
   query: string;
   items: NativeMessage[];
   nextCursor: string | null;
   loading: boolean;
+  stopped: boolean;
   error: string | null;
 };
 
@@ -21,6 +29,7 @@ export class HistorySearch {
     items: [],
     nextCursor: null,
     loading: false,
+    stopped: false,
     error: null,
   };
   private generation = 0;
@@ -59,7 +68,7 @@ export class HistorySearch {
     if (this.closed || !this.value.loading) return;
     this.generation++;
     this.cancelInFlight();
-    this.publish({ loading: false });
+    this.publish({ loading: false, stopped: true });
   }
   async search(query: string): Promise<void> {
     if (this.closed) return;
@@ -72,6 +81,7 @@ export class HistorySearch {
       nextCursor: null,
       error: null,
       loading: !!query,
+      stopped: false,
     });
     if (query) await this.read(generation);
   }
@@ -79,7 +89,7 @@ export class HistorySearch {
     if (this.closed || this.value.loading || !this.value.nextCursor) return;
     const generation = ++this.generation;
     this.cancelInFlight();
-    this.publish({ loading: true, error: null });
+    this.publish({ loading: true, stopped: false, error: null });
     await this.read(generation, this.value.nextCursor);
   }
   private async read(generation: number, startCursor?: string): Promise<void> {
@@ -113,7 +123,7 @@ export class HistorySearch {
         // Empty scan window with more history remaining: advance cursor and keep
         // searching automatically until matches arrive, history ends, or stop().
         if (added === 0 && nextCursor) {
-          this.publish({ items: [...items.values()], nextCursor, loading: true });
+          this.publish({ items: [...items.values()], nextCursor, loading: true, stopped: false });
           cursor = nextCursor;
           continue;
         }
@@ -121,12 +131,20 @@ export class HistorySearch {
           items: [...items.values()],
           nextCursor,
           loading: false,
+          stopped: false,
         });
         return;
       }
     } catch (error) {
       if (!this.closed && generation === this.generation) {
-        this.publish({ error: readableError(error), loading: false });
+        this.publish({
+          error: readableError(error),
+          loading: false,
+          stopped: false,
+          // An expired or invalid cursor can never succeed on retry; clear it
+          // so Retry restarts from the newest messages instead of looping.
+          ...(isStaleCursorError(error) ? { nextCursor: null } : {}),
+        });
       }
     } finally {
       if (this.abort === controller) this.abort = null;
