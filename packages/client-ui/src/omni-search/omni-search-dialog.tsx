@@ -444,7 +444,12 @@ export function OmniSearchDialog({
         </HorizontalScroller>
       </div>
 
-      <Command.List aria-busy={local.anyLoading || undefined} onKeyDown={stopButtonCommandKey} onPointerMoveCapture={selection.onListPointerMove}>
+      <Command.List
+        aria-busy={local.anyLoading || undefined}
+        onKeyDown={stopButtonCommandKey}
+        onPointerMoveCapture={selection.onListPointerMove}
+        onClickCapture={selection.onListClick}
+      >
         <OmniLocalSections
           connection={connection}
           account={account}
