@@ -537,3 +537,46 @@ async fn outer_session_rejection_clears_receipt_so_retry_after_renewal_succeeds_
     );
     assert_eq!(upstream.calls.load(AtomicOrdering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn before_submit_guard_allows_cookie_rotation_but_refuses_key_change_and_signout() {
+    let dir = tempfile::tempdir().unwrap();
+    let upstream = StubUpstream::new(vec![]);
+    let core = setup_account(dir.path(), upstream);
+    let fence = core.session_fence("one").unwrap();
+
+    // 1. Concurrent cookie-only update (e.g. background sync) must still allow submission.
+    let mut rotated_cookie = core.account_state("one").unwrap();
+    rotated_cookie.cookie = vec![0x5a; 15];
+    core.save_state("one", &rotated_cookie).unwrap();
+    let guard = core.make_unsafe_rpc_before_submit("one", &fence);
+    assert!(
+        tokio::task::spawn_blocking(guard).await.unwrap().is_ok(),
+        "cookie-only rotation should not reject before_submit"
+    );
+
+    // 2. Credential rotation (session_key change) must refuse submission before bytes go out.
+    let mut rotated_keys = rotated_cookie.clone();
+    rotated_keys.session_key = vec![0x7b; 16];
+    core.save_state("one", &rotated_keys).unwrap();
+    let guard = core.make_unsafe_rpc_before_submit("one", &fence);
+    let key_err = tokio::task::spawn_blocking(guard)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(is_pre_submit(&key_err));
+    assert!(codes::SESSION_SUPERSEDED.is_in(&key_err));
+
+    // 3. Sign-out (desired != connected / logged-out) must refuse submission before bytes go out.
+    let fresh_fence = core.session_fence("one").unwrap();
+    core.store
+        .put_runtime("one", "desired", b"disconnected")
+        .unwrap();
+    let guard = core.make_unsafe_rpc_before_submit("one", &fresh_fence);
+    let signout_err = tokio::task::spawn_blocking(guard)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(is_pre_submit(&signout_err));
+    assert!(codes::SESSION_SUPERSEDED.is_in(&signout_err));
+}
