@@ -81,11 +81,15 @@ impl NoteCard {
         );
         let doc = parse_xml_bounded(xml, MAX_FORWARD_APP_MSG_XML_BYTES)
             .context(codes::UNSUPPORTED_FAVORITE_NOTE)?;
-        let list = xml_child(doc.root_element(), "datalist")
-            .context(codes::FAVORITE_DETAILS_INCOMPLETE)?;
+        let mut lists = doc
+            .root_element()
+            .children()
+            .filter(|n| n.has_tag_name("datalist"));
+        let list = lists.next().context(codes::FAVORITE_DETAILS_INCOMPLETE)?;
+        ensure!(lists.next().is_none(), codes::UNSUPPORTED_FAVORITE_NOTE);
         let items = list
             .children()
-            .filter(|n| n.has_tag_name("dataitem"))
+            .filter(|n| n.is_element())
             .map(NotePart::parse)
             .collect::<Result<Vec<_>>>()?;
         ensure!(
@@ -187,6 +191,10 @@ fn location_fields(item: roxmltree::Node<'_, '_>) -> Result<Vec<(String, String)
 
 impl NotePart {
     fn parse(item: roxmltree::Node<'_, '_>) -> Result<Self> {
+        ensure!(
+            item.has_tag_name("dataitem"),
+            codes::UNSUPPORTED_FAVORITE_NOTE
+        );
         let attr = |k: &str| {
             item.attribute(k)
                 .filter(|v| !v.is_empty())

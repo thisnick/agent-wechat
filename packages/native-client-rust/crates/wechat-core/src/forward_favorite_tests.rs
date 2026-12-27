@@ -1,5 +1,6 @@
 use super::*;
 
+// Handwritten from the shape of mobile Favorites XML, with synthetic IDs and content.
 const SAMPLE: &str = r#"<favitem type="18"><ctrlflag>127</ctrlflag><version>1</version>
 <source sourceid="random" sourcetype="6"><fromusr>wxid_me</fromusr><createtime>1780000000</createtime></source>
 <datalist><dataitem datatype="8" htmlid="WeNoteHtmlFile" dataid="html" datasourceid="random">
@@ -82,6 +83,8 @@ fn requires_inline_picture_upload_and_preserves_its_html_anchor() {
 #[test]
 fn verifies_source_and_body() {
     for bad in [
+        SAMPLE.replace("</datalist>", "</datalist><datalist/>"),
+        SAMPLE.replace("</datalist>", "<unknown/></datalist>"),
         SAMPLE.replace("wxid_me", "wxid_other"),
         SAMPLE.replace("123</fullsize>", "0</fullsize>"),
         SAMPLE.replace(".htm", ".exe"),
