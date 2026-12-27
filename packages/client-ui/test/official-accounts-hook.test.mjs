@@ -800,6 +800,87 @@ test("useOfficialAccounts still fetches a deep-linked account when the first lis
   });
 });
 
+test("useOfficialAccounts keeps a loaded deep-linked profile card when a silent list refresh fails and later recovers", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let listMode = "ok";
+  let listCalls = 0;
+  let itemCalls = 0;
+  let sawLoadingDuringSilent = false;
+  let inSilentPhase = false;
+  const deepLinked = makeAccount("gh_unfollowed", "Unfollowed OA");
+
+  const client = {
+    async officialAccounts() {
+      listCalls += 1;
+      if (listMode === "fail_503") throw new NativeApiError(503, "service_unavailable");
+      return { items: [makeAccount("gh_other", "Other OA")], total: 1 };
+    },
+    async officialAccount(_account, id) {
+      itemCalls += 1;
+      assert.equal(id, "gh_unfollowed");
+      return deepLinked;
+    },
+    async officialAccountsFeed() {
+      return { items: [], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    if (inSilentPhase && value.accountsLoading) sawLoadingDuringSilent = true;
+    latest = value;
+  };
+  const root = createRoot(container);
+
+  // 1. Initial list succeeds (without gh_unfollowed) -> per-item fallback loads profile card once.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_unfollowed", onChange }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(listCalls, 1);
+  assert.equal(itemCalls, 1);
+  assert.equal(latest.selectedAccount?.id, "gh_unfollowed");
+  assert.equal(latest.accountsError, null);
+
+  // 2. Background silent refresh fails with 503 -> card stays, accountsLoading stays false, no second item request.
+  inSilentPhase = true;
+  listMode = "fail_503";
+  await act(async () => {
+    connection.emitEvent({ kind: "contact.updated", data: { contactId: "gh_other", source: "remote_sync" } });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(listCalls, 2);
+  assert.equal(sawLoadingDuringSilent, false);
+  assert.ok(latest.accountsError);
+  assert.equal(latest.selectedAccount?.id, "gh_unfollowed");
+  assert.equal(itemCalls, 1);
+
+  // 3. Background silent refresh recovers -> error clears, card stays, still no second item request.
+  listMode = "ok";
+  await act(async () => {
+    connection.emitEvent({ kind: "contact.updated", data: { contactId: "gh_other", source: "remote_sync" } });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(listCalls, 3);
+  assert.equal(sawLoadingDuringSilent, false);
+  assert.equal(latest.accountsError, null);
+  assert.equal(latest.selectedAccount?.id, "gh_unfollowed");
+  assert.equal(itemCalls, 1);
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
 test("useOfficialAccounts rechecks once on reconnect while routeUnsupported is set, without looping against an older hub", async () => {
   const doc = installDom();
   const container = doc.createElement("div");

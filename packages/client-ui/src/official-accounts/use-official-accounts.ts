@@ -371,10 +371,11 @@ export function useOfficialAccounts({
   }, [active, account, selectedId, fetchFeed]);
 
   const inListSelected = selectedId ? (accounts.find((item) => item.id === selectedId) ?? null) : null;
+  const accountsSettled = accountsLoaded || accountsError !== null;
 
   useEffect(() => {
     const request = ++fallbackRequestRef.current;
-    if (!active || !account || !selectedId || inListSelected || accountsLoading || (!accountsLoaded && !accountsError) || routeUnsupported) {
+    if (!active || !account || !selectedId || inListSelected || accountsLoading || !accountsSettled || routeUnsupported) {
       setFallbackAccount(null);
       setFallbackLoading(false);
       return;
@@ -394,7 +395,7 @@ export function useOfficialAccounts({
         setFallbackAccount(null);
         setFallbackLoading(false);
       });
-  }, [active, account, selectedId, inListSelected, accountsLoading, accountsLoaded, accountsError, routeUnsupported, session.client]);
+  }, [active, account, selectedId, inListSelected, accountsLoading, accountsSettled, routeUnsupported, session.client]);
 
   const wasConnectedRef = useRef(connected);
   const wasActiveRef = useRef(active);
