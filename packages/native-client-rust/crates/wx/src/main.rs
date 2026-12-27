@@ -42,6 +42,7 @@ mod messages_send_args;
 mod miniprogram_cli;
 mod moments_cli;
 mod official_accounts_cli;
+mod open_files;
 mod outcome;
 mod output;
 mod parent_watch;
@@ -1296,6 +1297,9 @@ async fn serve(
     json: bool,
     parent: Option<parent_watch::ParentWatch>,
 ) -> Result<()> {
+    if let Err(error) = open_files::raise_limit() {
+        eprintln!("[wx] could not raise the limit on open files: {error}");
+    }
     let supplied = if token_stdin {
         if config.token_explicit {
             bail!("--token-stdin cannot be combined with a configured tokenFile");
