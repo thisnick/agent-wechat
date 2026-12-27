@@ -33,8 +33,9 @@ const COMPLETE_HOST = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-
 const USERINFO_STOP = /(?![\p{L}\p{N}])[\s/?#@\u2010-\u2027\u3000-\u303f\uff00-\uffef]/gu;
 // Schemes that contain another address, unlike a label such as `Link:`.
 const WRAPPING_SCHEME = /(?:^|[^a-z0-9])(?:blob|filesystem|jar|javascript|mailto|view-source):$/i;
-// A path without a scheme, which an address after `-`, `.` or `:` belongs to (`example.com/a-https://…`).
-const INSIDE_PATH = /\/[a-z0-9._~%:-]*[-.:]$/i;
+// A path after a dotted name or another scheme, which an address after `-`, `.` or `:` belongs to
+// (`example.com/a-https://…`), unlike a label such as `iOS/Android:`.
+const INSIDE_PATH = /(?::\/|[a-z0-9]\.[a-z]{2,}(?::\d+)?)\/[a-z0-9._~%:/-]*[-.:]$/i;
 // How far before an address its label, path or emphasis markers are looked for, which keeps the scan linear.
 const LOOK_BEHIND = 48;
 // `*`, `_` and `~~` directly before an address or its label, as in `**https://example.com**` and `**Link:https://example.com**`.
@@ -331,12 +332,12 @@ function isShortenedHost(text: string, authority: string, end: number): boolean 
 }
 
 /**
- * The end of a refused address whose host ends at `hostEnd`, with its port, path and query.
+ * The end of a refused address whose host ends at `hostEnd`, or 0 when no path or query follows the host.
  * An address in those is not an address of its own.
  */
 function refusedAddressEnd(text: string, hostEnd: number): number {
   const from = hostEnd + matchLengthAt(PORT, text, hostEnd);
-  return /[/?#]/.test(text[from] ?? "") ? scanBalancedTail(text, from, "embedded") : hostEnd;
+  return /[/?#]/.test(text[from] ?? "") ? scanBalancedTail(text, from, "embedded") : 0;
 }
 
 /**
@@ -371,7 +372,7 @@ export function splitMessageText(text: string): MessageTextPart[] {
     const authEnd = start + match[0].length;
     const isWww = WWW_PREFIX.test(match[0]);
     if (!hasValidPrefixBoundary(text, start, isWww)) {
-      matcher.lastIndex = refusedAddressEnd(text, authEnd);
+      matcher.lastIndex = Math.max(authEnd, refusedAddressEnd(text, authEnd));
       continue;
     }
     if (start < refusedHostEnd && isWww) continue;

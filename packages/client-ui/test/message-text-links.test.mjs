@@ -514,7 +514,28 @@ test("splitMessageText never links the text before an @ as a host", () => {
 
 test("splitMessageText links an explicit address after a label or number but not inside another address", () => {
   const link = (address) => ({ text: address, href: new URL(address).href });
-  for (const before of ["Link:", "url:", "链接1:", "1.", "2)", "3、", "-", "•", "Details...", "Docs-", "a+b: ", "+", "_", "x,", "#", "=", "|"]) {
+  for (const before of [
+    "Link:",
+    "url:",
+    "链接1:",
+    "1.",
+    "2)",
+    "3、",
+    "-",
+    "•",
+    "Details...",
+    "Docs-",
+    "a+b: ",
+    "+",
+    "_",
+    "x,",
+    "#",
+    "=",
+    "|",
+    "iOS/Android:",
+    "12/27:",
+    "v1.2/3:",
+  ]) {
     for (const address of ["https://example.com/a", "http://example.com/a"]) {
       assert.deepEqual(linkParts(`${before}${address} ok`), [link(address)], before);
     }
@@ -538,12 +559,17 @@ test("splitMessageText links an explicit address after a label or number but not
     "view-source:https://example.com/?u=https://example.org/a",
     "example.com/a-https://example.org/a",
     "weixin://dl/x:https://example.org/a",
+    "example.com:8080/a/b-https://example.org/a",
     "Link:www.example.com/a",
     "1.www.example.com/a",
     "-www.example.com/a",
     "_www.example.com/a",
   ]) {
     assert.deepEqual(linkParts(input), [], input);
+  }
+  // An address glued on after a refused host is one of its own.
+  for (const before of ["https://例子.中国和", "https://bücher.example看"]) {
+    assert.deepEqual(linkParts(`${before}https://example.com/a`), [link("https://example.com/a")], before);
   }
   assert.deepEqual(linkParts("Link:www.example.com(https://example.org/a)"), [link("https://example.org/a")]);
   for (const address of ["https://example.com/?u=https://example.org/a", "https://example.com/web/https://example.org/a"]) {
