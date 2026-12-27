@@ -252,6 +252,7 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
             "fullscanSteps": [],
             "vmSteps": [{"label": "contact.db: SELECT 1", "count": 40}],
         },
+        "readersPerAccount": 4,
     });
     assert_eq!(report, expected);
 }

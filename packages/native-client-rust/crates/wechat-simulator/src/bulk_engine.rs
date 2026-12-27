@@ -4,6 +4,9 @@ use super::*;
 
 const DAYS_AWAY_LIMIT: u32 = 20_000;
 const MEMBER_LIMIT: u32 = 500;
+/// How the names of people who may join a large group start: its own, and those
+/// of a large account.
+const MEMBER_NAMES: [&str; 2] = ["sim_member_", "wxid_"];
 /// Kinds of message a backlog cycles through.
 const KINDS: usize = 8;
 
@@ -194,7 +197,8 @@ fn change_members(
             && add
                 .iter()
                 .chain(remove)
-                .all(|name| name.starts_with("sim_member_") && name.len() <= 64),
+                .all(|name| MEMBER_NAMES.iter().any(|start| name.starts_with(start))
+                    && name.len() <= 64),
         "invalid_group_change"
     );
     let tx = db.transaction()?;

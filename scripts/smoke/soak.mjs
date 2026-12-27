@@ -47,13 +47,14 @@
 // SOAK_SEED (1) size the run. SOAK_DATA_DIR keeps the data folder, and
 // SOAK_REPORT writes the checkpoint measurements as JSON.
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import * as counted from "./soak-counts.mjs";
+import { mulberry32, Processes, setting, Upstream, waitFor } from "./soak-harness.mjs";
 import { MomentsActivity, findings as momentsFindings } from "./soak-moments.mjs";
 import * as positions from "./soak-positions.mjs";
 import { formatUnknownFamilies, queryScanFindings, RETENTION_ADVANCE_DAYS, retentionFindings } from "./soak-retention.mjs";
@@ -110,7 +111,7 @@ const LIMITS = {
   // `max` is allowed per unit of `per` ("starts", "pins", "media" or "run").
   knownEmptyWrites: [],
 };
-const processes = new Set();
+const processes = new Processes(binary, data);
 const checkpoints = [];
 const totals = {
   operations: 0,
@@ -127,106 +128,23 @@ const totals = {
   sidecarOnlyMedia: 0,
 };
 let retentionReport;
-let remote;
+let upstream;
 let hub;
 let hubToken;
 let a;
-let controlToken;
 let room;
 let ownUsername;
-let random = mulberry32(seed);
+const random = mulberry32(seed);
 let moments;
 // The hub's work counts (#960): the whole run's, summed over hub processes,
 // and the activity since the last checkpoint.
 const ledger = new counted.Ledger();
 
-function setting(name, fallback) {
-  const value = Number(process.env[name] ?? fallback);
-  assert.ok(Number.isInteger(value) && value > 0, `${name} must be a positive integer`);
-  return value;
-}
-function mulberry32(state) {
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 function between(low, high) {
   return low + Math.floor(random() * (high - low + 1));
 }
-async function waitFor(label, condition, timeout = 30000) {
-  const deadline = Date.now() + timeout;
-  let lastError;
-  while (Date.now() < deadline) {
-    try {
-      const value = await condition();
-      if (value) return value;
-    } catch (error) {
-      lastError = error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  throw new Error(`Timed out: ${label}`, { cause: lastError });
-}
-async function start(command, args = []) {
-  const child = spawn(binary, [command, "--data-dir", data, ...args], { stdio: ["ignore", "pipe", "pipe"] });
-  processes.add(child);
-  child.once("exit", () => processes.delete(child));
-  let diagnostics = "";
-  child.stderr.on("data", (chunk) => {
-    diagnostics = (diagnostics + chunk).slice(-4000);
-  });
-  let output = "";
-  const closed = new Promise((resolve) => child.stdout.once("end", resolve));
-  const ready = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Startup timeout: ${command}`)), 60000);
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`${command} exited ${code}: ${diagnostics}`));
-    });
-    child.stdout.on("data", (chunk) => {
-      output += chunk;
-      if (output.includes("\n")) {
-        clearTimeout(timer);
-        try {
-          resolve(JSON.parse(output.slice(0, output.indexOf("\n"))));
-        } catch (error) {
-          reject(error);
-        }
-      }
-    });
-  });
-  assert.equal(ready.state, "ready");
-  // The lines printed after the first, once the process has closed stdout.
-  const rest = async () => {
-    await closed;
-    return output.split("\n").slice(1).filter(Boolean);
-  };
-  return { child, ready, rest };
-}
-async function control(input) {
-  const response = await fetch(`http://${remote.ready.upstream}/control`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${controlToken}`, "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-    signal: AbortSignal.timeout(5000),
-  });
-  assert.equal(response.status, 200, `Control ${input.op}: ${await response.clone().text()}`);
-  return response.json();
-}
-async function state() {
-  const response = await fetch(`http://${remote.ready.upstream}/state`, { headers: { Authorization: `Bearer ${controlToken}` } });
-  assert.equal(response.status, 200);
-  return response.json();
-}
 async function requests() {
-  return (await state()).requests ?? {};
+  return (await upstream.state()).requests ?? {};
 }
 function active(counts) {
   return Object.entries(counts)
@@ -234,7 +152,7 @@ function active(counts) {
     .reduce((sum, [, n]) => sum + n, 0);
 }
 async function startHub() {
-  hub = await start("hub", ["--upstream", remote.ready.upstream, "--print-counts-on-exit"]);
+  hub = await processes.start("hub", ["--upstream", upstream.address, "--print-counts-on-exit"]);
   totals.starts += 1;
   hubToken = (await readFile(hub.ready.tokenFile, "utf8")).trim();
   a = new NativeWeChatClient({ baseUrl: hub.ready.endpoint, token: hubToken });
@@ -290,7 +208,7 @@ async function crashHub() {
 }
 // Checks the hub's Moments requests so far against what the soak did.
 async function checkMoments() {
-  const current = await state();
+  const current = await upstream.state();
   const simulated = current.accounts.find((item) => item.id === account)?.moments;
   const asked = Object.keys(moments.expected).map((op) => `${op} ${current.requests?.[op] ?? 0}/${moments.expected[op]}`);
   console.error(`  moments: ${asked.join(", ")} (requests/expected), ${JSON.stringify(simulated)}`);
@@ -334,7 +252,7 @@ async function login() {
   await a.createAccount(account);
   const operation = await a.login(account, { strategy: "qr", qrRefresh: { mode: "manual", maxRefreshes: 0 } }, `login-${account}`);
   await waitFor("QR ready", async () => (await a.operation(account, operation.id)).state === "awaiting_scan");
-  await control({ op: "login", account, status: "approved" });
+  await upstream.control({ op: "login", account, status: "approved" });
   await waitFor(
     "signed in",
     async () => {
@@ -366,11 +284,11 @@ async function racedGroupChange(index) {
   } catch (error) {
     throw new Error(`an earlier group refresh was still queued before race ${index}: ${JSON.stringify(queued) ?? "not read"}`, { cause: error });
   }
-  await control({ op: "metadata_fault", account, kind: "room", count: 1 });
-  await control({ op: "group_change", account, room, announcement: `Soak race ${index} first` });
-  await waitFor("failed roster lookup", async () => (await state()).accounts.find((item) => item.id === account)?.metadataFaults?.room === 0, 60000);
+  await upstream.control({ op: "metadata_fault", account, kind: "room", count: 1 });
+  await upstream.control({ op: "group_change", account, room, announcement: `Soak race ${index} first` });
+  await waitFor("failed roster lookup", async () => (await upstream.state()).accounts.find((item) => item.id === account)?.metadataFaults?.room === 0, 60000);
   const last = `Soak race ${index} second`;
-  await control({ op: "group_change", account, room, announcement: last });
+  await upstream.control({ op: "group_change", account, room, announcement: last });
   totals.groupChanges += 2;
   totals.races += 1;
   return last;
@@ -381,10 +299,10 @@ async function round(index) {
   const fixed = index < 2;
   const steps = [];
   const direct = fixed ? 4 : between(1, 6);
-  for (let i = 0; i < direct; i++) steps.push(() => control({ op: "inbound", account, peer: peers[i % 2], body: `Soak ${seed}.${index}.${i}` }));
+  for (let i = 0; i < direct; i++) steps.push(() => upstream.control({ op: "inbound", account, peer: peers[i % 2], body: `Soak ${seed}.${index}.${i}` }));
   const group = fixed ? 2 : between(0, 4);
   for (let i = 0; i < group; i++)
-    steps.push(() => control({ op: "inbound", account, peer: room, sender: peers[i % 2], body: `Soak group ${seed}.${index}.${i}` }));
+    steps.push(() => upstream.control({ op: "inbound", account, peer: room, sender: peers[i % 2], body: `Soak group ${seed}.${index}.${i}` }));
   const sends = fixed ? 2 : between(0, 3);
   for (let i = 0; i < sends; i++)
     steps.push(async () => {
@@ -399,7 +317,7 @@ async function round(index) {
       steps.push(() => {
         totals.media += 1;
         if (kind === "sticker") totals.sidecarOnlyMedia += 1;
-        return control(
+        return upstream.control(
           kind === "sticker"
             ? { op: "receive_media", account, peer: room, sender: peers[index % 2], kind }
             : { op: "receive_media", account, peer: peers[index % 2], kind },
@@ -409,7 +327,7 @@ async function round(index) {
     if (index === 1) {
       steps.push(() => {
         totals.media += 1;
-        return control({ op: "advertise_image", account, peer: peers[0] });
+        return upstream.control({ op: "advertise_image", account, peer: peers[0] });
       });
     }
   } else if (random() < 0.7) {
@@ -417,7 +335,7 @@ async function round(index) {
     steps.push(() => {
       totals.media += 1;
       if (kind === "sticker") totals.sidecarOnlyMedia += 1;
-      return control(
+      return upstream.control(
         kind === "sticker"
           ? { op: "receive_media", account, peer: room, sender: peers[index % 2], kind }
           : { op: "receive_media", account, peer: peers[index % 2], kind },
@@ -439,7 +357,7 @@ async function round(index) {
       totals.folds += 1;
       return finishOperation("fold", await a.setThreadFolded(account, room, folded));
     });
-  if (fixed || random() < 0.5) steps.push(() => control({ op: "status_notification", account, operation_id: index % 2 === 0 ? 2 : 11 }));
+  if (fixed || random() < 0.5) steps.push(() => upstream.control({ op: "status_notification", account, operation_id: index % 2 === 0 ? 2 : 11 }));
   steps.push(...moments.steps(index, fixed, random));
   if (!fixed)
     for (let i = steps.length - 1; i > 0; i--) {
@@ -463,7 +381,7 @@ async function round(index) {
   if (index % 2 === 1) last = await racedGroupChange(index);
   else {
     last = `Soak round ${index}`;
-    await control({ op: "group_change", account, room, announcement: last });
+    await upstream.control({ op: "group_change", account, room, announcement: last });
     totals.groupChanges += 1;
   }
   totals.operations += 1;
@@ -847,7 +765,7 @@ async function seedLargeStore(username) {
 // file, so its cost isn't measured; the ones after it must be back to normal.
 async function saveFromLargeStore() {
   const before = await hubCounts();
-  await control({ op: "inbound", account, peer: peers[0], body: `Soak ${seed} large store` });
+  await upstream.control({ op: "inbound", account, peer: peers[0], body: `Soak ${seed} large store` });
   let work = counted.since(before, before);
   try {
     await waitFor("a save to the large position store", async () => {
@@ -982,14 +900,14 @@ async function checkRetention() {
 }
 
 try {
-  remote = await start("upstream");
-  controlToken = (await readFile(remote.ready.controlTokenFile, "utf8")).trim();
+  const remote = await processes.start("upstream");
+  upstream = new Upstream(remote.ready.upstream, (await readFile(remote.ready.controlTokenFile, "utf8")).trim());
   await startHub();
   await login();
   ownUsername = (await a.account(account)).ownUsername;
   const created = await finishOperation("create soak group", await a.createGroup(account, { members: peers, name: "Soak group" }, `soak-group-${seed}`));
   room = created.result.groupId;
-  moments = new MomentsActivity({ client: () => a, control, requests, waitFor, finishOperation, account, peers, seed });
+  moments = new MomentsActivity({ client: () => a, control: (input) => upstream.control(input), requests, waitFor, finishOperation, account, peers, seed });
   await moments.setup();
   await beginActivity();
   console.error(`soak: ${rounds} rounds, checkpoint every ${checkpointEvery}, idle ${idleSeconds}s, seed ${seed}`);
@@ -1024,26 +942,7 @@ try {
       process.env.SOAK_REPORT,
       JSON.stringify({ rounds, seed, totals, checkpoints, retention: retentionReport, largeStore: largeStoreReport, runCounts: ledger.run }, null, 2),
     );
-  if (remote && controlToken) {
-    await fetch(`http://${remote.ready.upstream}/shutdown`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${controlToken}` },
-      signal: AbortSignal.timeout(1000),
-    }).catch(() => {});
-  }
-  for (const child of processes) child.kill();
-  await Promise.all(
-    [...processes].map(
-      (child) =>
-        new Promise((resolve) => {
-          if (child.exitCode !== null || child.signalCode !== null) return resolve();
-          child.once("exit", resolve);
-          setTimeout(() => {
-            child.kill("SIGKILL");
-            resolve();
-          }, 3000).unref();
-        }),
-    ),
-  );
+  await upstream?.shutdown();
+  await processes.stopAll();
   if (temporary) await rm(temporary, { recursive: true, force: true });
 }

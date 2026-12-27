@@ -1,7 +1,9 @@
 name: Soak
 
 # Repeats ordinary activity against the local upstream simulator and checks that
-# the hub's own storage stops growing (scripts/smoke/soak.mjs). Pull requests
+# the hub's own storage stops growing (scripts/smoke/soak.mjs), and beside it puts
+# another hub through dropped connections, days of waiting messages and a very
+# large account (scripts/smoke/soak-extremes.mjs). Pull requests
 # call this with a short run beside the native jobs, so it adds no wall-clock
 # time. The nightly run is ten times longer and varies its seed; rerun a failure
 # with the seed it printed.
@@ -83,13 +85,25 @@ jobs:
           node-version-file: .node-version
       - name: Build the simulator and hub
         run: cargo build --profile test --locked -p wechat-simulator --bin wx-dev
-      - name: Repeat activity and check that storage stops growing
+      # Both mostly wait, so running them side by side takes about as long as
+      # one. Each has its own hub, simulator and data folder.
+      - name: Repeat activity, and put another hub through extremes
         env:
           SOAK_DATA_DIR: ${{ runner.temp }}/soak-data
           SOAK_REPORT: ${{ runner.temp }}/soak-report.json
+          SOAK_EXTREMES_DIR: ${{ runner.temp }}/soak-extremes-data
+          EXTREMES_LOG: ${{ runner.temp }}/soak-extremes.log
         run: |
           echo "Rounds $SOAK_ROUNDS, seed $SOAK_SEED"
-          node ../../scripts/smoke/soak.mjs
+          failed=()
+          node ../../scripts/smoke/soak-extremes.mjs > "$EXTREMES_LOG" 2>&1 &
+          extremes=$!
+          node ../../scripts/smoke/soak.mjs || failed+=(soak.mjs)
+          wait "$extremes" || failed+=(soak-extremes.mjs)
+          echo "--- soak-extremes.mjs"
+          cat "$EXTREMES_LOG"
+          for script in "${failed[@]}"; do echo "::error::$script failed"; done
+          [ "${#failed[@]}" -eq 0 ]
       # Synthetic accounts and data only.
       - name: Keep the measurements and data folder
         if: failure()
@@ -99,5 +113,6 @@ jobs:
           path: |
             ${{ runner.temp }}/soak-report.json
             ${{ runner.temp }}/soak-data
+            ${{ runner.temp }}/soak-extremes-data
           retention-days: 7
           if-no-files-found: ignore

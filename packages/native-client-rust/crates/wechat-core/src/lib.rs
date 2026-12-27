@@ -205,7 +205,7 @@ mod profile_databases;
 mod quote_send;
 mod quotes;
 mod read_view;
-pub use read_view::ReadTimings;
+pub use read_view::{ReadTimings, READERS_PER_ACCOUNT};
 mod contact_handle;
 mod long_link;
 mod readonly_summaries;

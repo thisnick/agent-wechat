@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt::Display, sync::Arc};
 use subtle::ConstantTimeEq;
-use wechat_core::{Core, LoopSnapshot, PositionSaveCounts};
+use wechat_core::{Core, LoopSnapshot, PositionSaveCounts, READERS_PER_ACCOUNT};
 use wechat_store::{StoreCounts, TransactionLabel};
 
 /// Where `wx-dev hub` serves the counts, outside the API's `/v1` paths.
@@ -186,6 +186,9 @@ pub struct CountsReport {
     /// before the store counts were read is in `started`, so these bound what
     /// a window ending at this report may contain.
     pub loops: LoopReport,
+    /// Requests that can read one account's profile at a time, each with its
+    /// own open databases ([`READERS_PER_ACCOUNT`]).
+    pub readers_per_account: usize,
 }
 
 fn counts<L: Display>(counts: &BTreeMap<L, u64>) -> Vec<Count> {
@@ -248,6 +251,7 @@ impl CountsReport {
             position_saves: PositionReport::default(),
             profile: ProfileReport::default(),
             loops: LoopReport::new(loops),
+            readers_per_account: READERS_PER_ACCOUNT,
         }
     }
 

@@ -83,6 +83,10 @@ and reason. Retention reads lifetimes from that list.
   unlike, comment or comment deletion, and no sync key behind one already
   returned. It checks the bytes each saved sync position costs in the official
   profile (`soak-positions.mjs`), once from a nearly full profile store, and that no
-  worker pass ends in an error while push is connected. Let CI run it on pull
-  requests and nightly
-  (`soak.yml`) instead of running it locally unless reproducing a soak failure.
+  worker pass ends in an error while push is connected. Beside it,
+  `scripts/smoke/soak-extremes.mjs` drops the connection, delivers days of
+  messages at once and opens a very large account, and pins what each request
+  reads of the profile's databases and how many files the hub holds open. When a
+  change makes a request read more there, look for the statement the failure
+  names before raising its limit. Let CI run both on pull requests and nightly
+  (`soak.yml`) instead of running them locally unless reproducing a soak failure.

@@ -229,12 +229,24 @@ positions published to the profile (`sync`). With
 after it has stopped and closed its store. The counts live in memory; reading
 them writes nothing. The daemon's own API (`wx serve`) has no such route.
 `scripts/smoke/soak.mjs` reads them to check the hub's idle, per-operation and
-shutdown work.
+shutdown work. `profile` counts what the hub's statements read in the
+official-format databases, by SQL, and `readersPerAccount` is how many requests
+can read one account at a time; `scripts/smoke/soak-extremes.mjs` checks both.
 
 `wx-dev queued --data-dir PATH` prints the runtime notes and staged sync replies
 each account of a running hub still has queued, by kind, such as a failed group
 refresh waiting for its retry time. The soak waits for it to be empty before it
 calls the hub idle. It doesn't list queued sends or media jobs.
+
+`wx-dev seed-account --data-dir PATH --account ID --peer USERNAME` fills a stopped
+hub's signed-in profile with a very large synthetic account: 150,000 saved people,
+3,300 of them friends, 180 groups of 200 and 2,000 chats, and gives the chat with
+`USERNAME`, which needs one saved text message, `--messages` older ones. Its
+options change each size.
+
+These controls prepare the other extremes: `backlog` queues thousands of messages
+of mixed kinds behind one notice, `large_group` adds the account to a group of up
+to 500 members, and `group_members` changes who is in it.
 
 ## Verification
 

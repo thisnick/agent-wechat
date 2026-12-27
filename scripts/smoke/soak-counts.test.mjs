@@ -39,6 +39,7 @@ function report({ store = {}, accountLocks = [], loops = {}, loopsBefore = loops
     accountLocks,
     sync,
     positionSaves: base.positionSaves,
+    profile: base.profile,
     loopsBefore: { ...base.loopsBefore, ...loopsBefore },
     loops: { ...base.loops, ...loops },
   };

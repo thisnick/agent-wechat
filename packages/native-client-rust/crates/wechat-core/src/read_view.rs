@@ -23,19 +23,24 @@ impl ReadTimings {
     }
 }
 
+/// Requests that can read one account's profile at a time. Each keeps its open
+/// databases for the next one, so this also bounds the files that reading an
+/// account leaves open.
+pub const READERS_PER_ACCOUNT: usize = 4;
+
 pub(crate) struct ReadPool {
     permits: Arc<tokio::sync::Semaphore>,
     idle: Mutex<Vec<OwnedReaderCache>>,
 }
 impl ReadPool {
     pub(crate) fn active(&self) -> bool {
-        self.permits.available_permits() != 4
+        self.permits.available_permits() != READERS_PER_ACCOUNT
     }
 }
 impl Default for ReadPool {
     fn default() -> Self {
         Self {
-            permits: Arc::new(tokio::sync::Semaphore::new(4)),
+            permits: Arc::new(tokio::sync::Semaphore::new(READERS_PER_ACCOUNT)),
             idle: Mutex::new(Vec::new()),
         }
     }

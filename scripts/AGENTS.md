@@ -54,7 +54,7 @@ to its job:
 | Tests | Workflow and job |
 | --- | --- |
 | `release/*.test.mjs`, except `preflight`, `merge` and `image` | `ci.yml` `release-tools`; `release/crates.test.mjs` also runs in `rust-crates.yml` |
-| `ci/*.test.*`, `boat/*.test.mjs`, `revyl/*.test.mjs`, `release/build.test.py`, `release/{preflight,merge,image}.test.mjs`, `smoke/media-assertions.test.mjs`, `smoke/soak-counts.test.mjs`, `smoke/soak-moments.test.mjs`, `smoke/soak-positions.test.mjs`, `smoke/soak-retention.test.mjs` | `ci.yml` `helpers` |
+| `ci/*.test.*`, `boat/*.test.mjs`, `revyl/*.test.mjs`, `release/build.test.py`, `release/{preflight,merge,image}.test.mjs`, `smoke/media-assertions.test.mjs`, `smoke/soak-*.test.mjs` | `ci.yml` `helpers` |
 | `interfaces/*.test.mjs` | `interfaces.yml` |
 | `i18n/*.test.mjs` | `ci.yml` `ts` and `docs` |
 
@@ -108,6 +108,7 @@ logs in to WeChat or sends a message.
 | `node scripts/smoke/package.mjs DIR` | `pnpm install`, and artifacts from `release/build.sh` or `release/portable-build.mjs` in `DIR` |
 | `node scripts/smoke/simulator.mjs` | Binaries from `cargo build --workspace --profile test`; `pnpm native:simulator:smoke` builds and runs it |
 | `node scripts/smoke/soak.mjs` | `wx-dev` from `cargo build --profile test -p wechat-simulator`. `SOAK_ROUNDS`, `SOAK_SEED`, `SOAK_CHECKPOINT_EVERY` and `SOAK_IDLE_SECONDS` size the run; CI runs 6 rounds on pull requests and 60 nightly (`soak.yml`). It checks the hub's work counts against `LIMITS` in the script and prints the measured numbers at each checkpoint, and its Moments requests against the soak's Moments activity (`soak-moments.mjs`). It also checks what each saved sync position costs (`soak-positions.mjs`), once from a nearly full official store. |
+| `node scripts/smoke/soak-extremes.mjs` | The same `wx-dev`. `SOAK_SEED` chooses when connections drop. Signs in and catches up on 1,000 waiting messages while the connection drops, then fills the account with 150,000 people and 2,000 chats. It checks the files the hub holds open (`soak-files.mjs`, Linux only) and what each request reads of the profile's databases (`soak-reads.mjs`) against `LIMITS` in the script. `soak.yml` runs it beside `soak.mjs`. |
 | `node --experimental-strip-types scripts/smoke/calls-api.mjs` | `pnpm build` and the same Rust binaries. `WX_BINARY` and `WX_CALLS_FIXTURE_BINARY` override their paths. |
 | `python3 scripts/smoke/container.py IMAGE` | Docker and an image from `pnpm build:image` |
 | `python3 scripts/smoke/service.py /abs/path/to/wx` | `systemd-analyze` with a running user session |

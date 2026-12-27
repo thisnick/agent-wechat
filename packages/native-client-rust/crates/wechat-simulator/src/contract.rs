@@ -681,7 +681,8 @@ pub enum Control {
         account: String,
         members: u32,
     },
-    /// Other people, named `sim_member_…`, join or leave a joined group.
+    /// Other people, named `sim_member_…` or `wxid_…`, join or leave a joined
+    /// group.
     GroupMembers {
         account: String,
         room: String,

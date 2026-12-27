@@ -5,7 +5,7 @@ import { createServer, connect } from "node:net";
 export class FlakyProxy {
   /** Connections the hub has made. */
   attempts = 0;
-  #mode = "pass";
+  #cut = false;
   #dropNext = 0;
   #sockets = new Set();
   #server;
@@ -26,20 +26,13 @@ export class FlakyProxy {
 
   /** Cuts every connection, and each new one at once, until `restore`. */
   cut() {
-    this.#mode = "cut";
+    this.#cut = true;
     for (const socket of this.#sockets) socket.destroy();
   }
 
-  /** Accepts connections but never answers, until `restore`. */
-  stall() {
-    this.#mode = "stall";
-  }
-
   restore() {
-    this.#mode = "pass";
+    this.#cut = false;
     this.#dropNext = 0;
-    // What was stalled was never sent on, so it can't be answered now.
-    for (const socket of this.#sockets) if (socket.stalled) socket.destroy();
   }
 
   /** Cuts the next `count` connections as their reply starts to arrive. */
@@ -55,11 +48,7 @@ export class FlakyProxy {
   #accept(client, host, port) {
     this.attempts += 1;
     this.#track(client);
-    if (this.#mode === "cut") return client.destroy();
-    if (this.#mode === "stall") {
-      client.stalled = true;
-      return client.resume();
-    }
+    if (this.#cut) return client.destroy();
     const upstream = connect(port, host);
     this.#track(upstream);
     client.pipe(upstream);
