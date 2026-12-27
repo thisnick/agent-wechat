@@ -76,6 +76,31 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
         )
         .unwrap();
     assert!(store.claim_media_job("a", "job-proj").unwrap());
+    let _ = store.running_continuable_send_jobs("a").unwrap();
+    store
+        .create_media_job(
+            "a",
+            "job-fence",
+            "send:fence-guard",
+            &"0".repeat(64),
+            "send",
+            &json!({}),
+            b"p",
+        )
+        .unwrap();
+    assert!(store.claim_media_job("a", "job-fence").unwrap());
+    let mut fence_row = store.media_job("a", "job-fence").unwrap();
+    fence_row.phase = "uploading".into();
+    store.save_media_job("a", &fence_row).unwrap();
+    store
+        .put_runtime("a", "logged-out", b"qpg-logout-epoch")
+        .unwrap();
+    store
+        .put_runtime("a", "logout-epoch", b"qpg-logout-epoch")
+        .unwrap();
+    store
+        .commit_login_authorization("a", b"qpg-state", Some(b"qpg-logout-epoch"), "qpg-gen")
+        .unwrap();
     let _ = store.cancel_media_job("a", "job-proj").unwrap();
     let _ = store.recover_media_jobs("a").unwrap();
     let cancelled = store.media_job("a", "job-proj").unwrap();

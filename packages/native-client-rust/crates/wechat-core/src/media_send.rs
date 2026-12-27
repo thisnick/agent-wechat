@@ -68,14 +68,23 @@ impl Core {
                 codes::SOURCE_SIZE_LIMIT
             );
         }
-        if row.phase == "readback"
-            && plan.request.kind == MediaKind::File
+        let phase = wechat_store::JobPhase::of(&row.phase);
+        if matches!(
+            phase,
+            Some(wechat_store::JobPhase::Uploading | wechat_store::JobPhase::Readback)
+        ) && plan.request.kind == MediaKind::File
             && source_len > MAX_ORDINARY_SOURCE_BYTES
         {
             ensure!(
-                plan.reservation.is_some() && plan.uploaded_file.is_some(),
+                plan.reservation.is_some(),
                 codes::FILE_RESERVATION_NEEDS_REVIEW
             );
+            if phase == Some(wechat_store::JobPhase::Readback) {
+                ensure!(
+                    plan.uploaded_file.is_some(),
+                    codes::FILE_RESERVATION_NEEDS_REVIEW
+                );
+            }
         }
         Ok(())
     }

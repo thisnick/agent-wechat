@@ -230,10 +230,18 @@ impl Store {
                 let state:String=tx.query_row("SELECT state FROM operations WHERE id=?1",[id],|r|r.get(0))?;
                 if matches!(state.as_str(),"cancelled"|"expired"|"failed"|"rejected"){bail!(codes::AUTHORIZATION_GENERATION_CHANGED);}
             }
+            let was_logged_out: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",
+                [],
+                |r| r.get(0),
+            )?;
             for (key, value) in [("account-state", encrypted), ("validated-generation", ownership_generation.as_bytes()), ("desired", b"connected".as_slice())] {
                 tx.execute("INSERT INTO runtime VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![key, value])?;
             }
             tx.execute("DELETE FROM runtime WHERE key='logged-out'", [])?;
+            if was_logged_out {
+                crate::media::fence_running_media_after_logout(&tx, account)?;
+            }
             accepted_projection_needed(&tx, encrypted)?;
             tx.commit()?;
             Ok(())

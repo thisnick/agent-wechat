@@ -49,7 +49,9 @@ impl Core {
         plan: &mut SendPlan,
         source_len: usize,
     ) -> Result<()> {
-        if plan.start_at(wechat_protocol::wire::unix_time()?, source_len)? {
+        let now =
+            u32::try_from(self.now_unix()).map_err(|_| anyhow::anyhow!("clock out of range"))?;
+        if plan.start_at(now, source_len)? {
             self.save_send_plan(account, id, plan)?;
         }
         Ok(())

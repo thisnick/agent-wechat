@@ -48,7 +48,8 @@ impl Core {
         let mut plan = SendPlan {
             request: request.sealed(),
             client_id: format!("aw_{}", uuid::Uuid::new_v4().simple()),
-            created_at: wechat_protocol::wire::unix_time()?,
+            created_at: u32::try_from(self.now_unix())
+                .map_err(|_| anyhow::anyhow!("clock out of range"))?,
             material: None,
             reservation: None,
             file_upload_progress_id: None,

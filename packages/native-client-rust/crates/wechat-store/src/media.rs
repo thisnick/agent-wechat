@@ -13,7 +13,8 @@ use ts_rs::TS;
 mod batch;
 #[path = "media_projection.rs"]
 mod projection;
-pub(crate) use projection::cancel_queued_media_for_logout;
+pub use batch::JobState;
+pub(crate) use projection::{cancel_queued_media_for_logout, fence_running_media_after_logout};
 pub use projection::{JobKind, JobPhase, MediaJobProjection, PauseOnStop};
 
 /// A file uploaded to the daemon, ready to be sent.
@@ -348,6 +349,30 @@ impl Store {
         }
         created
     }
+    fn query_media_source_row(
+        db: &rusqlite::Connection,
+        id: &str,
+    ) -> Result<(OwnedMediaSource, Option<String>)> {
+        db.query_row(
+            "SELECT name,media_type,byte_length,sha256,created_at,payload_file FROM media_sources WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    OwnedMediaSource {
+                        id: id.into(),
+                        name: r.get(0)?,
+                        media_type: r.get(1)?,
+                        byte_length: r.get(2)?,
+                        sha256: r.get(3)?,
+                        created_at: r.get(4)?,
+                    },
+                    r.get::<_, Option<String>>(5)?,
+                ))
+            },
+        )
+        .optional()?
+        .context(codes::MEDIA_SOURCE_MISSING)
+    }
     /// The upload's metadata and a reader of its encrypted bytes, for
     /// streaming. A deleted file is an error.
     pub fn media_source_reader(
@@ -356,25 +381,7 @@ impl Store {
         id: &str,
     ) -> Result<(OwnedMediaSource, Box<dyn std::io::Read + Send>)> {
         let files = self.media_directory(account)?;
-        let (source, file) = self.control(account, |db| {
-            Ok(db.query_row(
-                "SELECT name,media_type,byte_length,sha256,created_at,payload_file FROM media_sources WHERE id=?1",
-                [id],
-                |r| {
-                    Ok((
-                        OwnedMediaSource {
-                            id: id.into(),
-                            name: r.get(0)?,
-                            media_type: r.get(1)?,
-                            byte_length: r.get(2)?,
-                            sha256: r.get(3)?,
-                            created_at: r.get(4)?,
-                        },
-                        r.get::<_, Option<String>>(5)?,
-                    ))
-                },
-            )?)
-        })?;
+        let (source, file) = self.control(account, |db| Self::query_media_source_row(db, id))?;
         let reader: Box<dyn std::io::Read + Send> = match file {
             Some(file) => Box::new(std::io::BufReader::new(media_files::open(&files, &file)?)),
             // Earlier versions kept small payloads inside the database.
@@ -386,30 +393,14 @@ impl Store {
     pub fn media_source(&self, account: &str, id: &str) -> Result<(OwnedMediaSource, Vec<u8>)> {
         let files = self.media_directory(account)?;
         self.control(account, |db| {
-            let (source, file): (OwnedMediaSource, Option<String>) = db.query_row(
-                "SELECT name,media_type,byte_length,sha256,created_at,payload_file FROM media_sources WHERE id=?1",
-                [id],
-                |r| {
-                    Ok((
-                        OwnedMediaSource {
-                            id: id.into(),
-                            name: r.get(0)?,
-                            media_type: r.get(1)?,
-                            byte_length: r.get(2)?,
-                            sha256: r.get(3)?,
-                            created_at: r.get(4)?,
-                        },
-                        r.get(5)?,
-                    ))
-                },
-            )?;
+            let (source, file) = Self::query_media_source_row(db, id)?;
             let sealed = match file {
                 Some(file) => media_files::read(&files, &file)?,
-                None => db.query_row(
-                    "SELECT payload FROM media_sources WHERE id=?1",
-                    [id],
-                    |r| r.get(0),
-                )?,
+                None => {
+                    db.query_row("SELECT payload FROM media_sources WHERE id=?1", [id], |r| {
+                        r.get(0)
+                    })?
+                }
             };
             Ok((source, sealed))
         })

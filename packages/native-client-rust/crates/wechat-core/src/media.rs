@@ -34,6 +34,8 @@ mod chat_history_items;
 mod content;
 #[path = "media_favorites.rs"]
 pub(crate) mod favorites;
+#[path = "media_file_continue.rs"]
+mod file_continue;
 pub(crate) use content::VerifiedContent;
 #[path = "media_discovery.rs"]
 pub(crate) mod discovery;
@@ -1478,7 +1480,7 @@ impl Core {
             };
             if let Err(error) = outcome {
                 if core.stopping.load(Ordering::Acquire) && is_stop_interruption(&error) {
-                    match core.store.pause_media_job_on_stop(&account, &id)? {
+                    match core.pause_media_job_on_stop(&account, &id)? {
                         wechat_store::PauseOnStop::Paused
                         | wechat_store::PauseOnStop::AlreadySettled => return Ok(()),
                         wechat_store::PauseOnStop::Settle(settle_code) => {
@@ -1567,6 +1569,13 @@ impl Core {
         let row = self.store.media_job(account, id)?;
         ensure!(!row.cancel_requested, codes::MEDIA_CANCELLED);
         ensure!(
+            matches!(
+                wechat_store::JobState::of(&row.state),
+                Some(wechat_store::JobState::Queued | wechat_store::JobState::Running)
+            ),
+            codes::MEDIA_AUTHORIZATION_CHANGED
+        );
+        ensure!(
             self.store.runtime(account, "logged-out")?.is_none(),
             codes::AUTH_REQUIRED
         );
@@ -1626,14 +1635,18 @@ impl Core {
         ) {
             return Ok(());
         }
+        let reserved_readback_uncertain = self.is_reserved_readback_uncertain(account, &row, code);
         let uncertain =
             matches!(
                 row.kind.as_str(),
                 "send" | "sticker_saved" | "sticker_pack" | "sticker_send" | "sticker_acquire"
             ) && (matches!(row.phase.as_str(), "reserving" | "uploading" | "submitting")
+                || reserved_readback_uncertain
                 || matches!(
                     code,
                     "file_reservation_needs_review"
+                        | "file_upload_continue_expired"
+                        | "file_upload_reservation_rejected"
                         | "media_authorization_changed"
                         | "sticker_submission_needs_review"
                 ));
@@ -2501,7 +2514,10 @@ impl Core {
             return Ok(false);
         }
         ensure!(
-            self.store.media_job(account, id)?.phase != "reserving",
+            matches!(
+                wechat_store::JobPhase::of(&self.store.media_job(account, id)?.phase),
+                Some(wechat_store::JobPhase::Queued | wechat_store::JobPhase::Preparing)
+            ),
             codes::FILE_RESERVATION_NEEDS_REVIEW
         );
         // CGI6691 can create account state. Persist this boundary first and
@@ -2528,11 +2544,12 @@ impl Core {
             &format!("media-job:{id}"),
             &row.payload,
         )?)?;
+        self.preflight_reserved_file_continue(&row, &plan)?;
         self.progress_media(account, id, 0, None)?;
         // The upload is decrypted once into a private file, checked against its
         // record, and removed when this run returns. Large files and original
         // videos are read from it in steps; nothing here holds them in memory.
-        let (source, source_file) = self.source_file(account, &plan.request.source_id)?;
+        let (source, source_file) = self.load_send_source_file(account, id, &plan)?;
         let source_len = usize::try_from(source.byte_length)?;
         let job = send::SendUpload {
             account,
@@ -2632,12 +2649,22 @@ impl Core {
         receipt: wechat_protocol::media_send::MediaSendResult,
     ) -> Result<()> {
         let mut row = self.store.media_job(account, id)?;
+        let reserved_rejected = receipt.status == wechat_protocol::media_send::SendStatus::Rejected
+            && self.send_plan_has_reservation(account, &row);
         row.state = match receipt.status {
             wechat_protocol::media_send::SendStatus::ServerAccepted => "accepted",
+            wechat_protocol::media_send::SendStatus::Rejected if reserved_rejected => {
+                "needs_review"
+            }
             wechat_protocol::media_send::SendStatus::Rejected => "failed",
             wechat_protocol::media_send::SendStatus::NeedsReview => "needs_review",
         }
         .into();
+        row.error_code = if reserved_rejected {
+            Some(codes::FILE_UPLOAD_RESERVATION_REJECTED.as_str().into())
+        } else {
+            None
+        };
         row.phase = "completed".into();
         row.retryable = false;
         row.data["serverMessageId"] = receipt.server_message_id.clone().into();

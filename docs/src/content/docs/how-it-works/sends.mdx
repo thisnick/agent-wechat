@@ -49,7 +49,7 @@ A `needs_review` send keeps its full record for 7 days, or until 100 newer uncer
 
 ## After a restart
 
-Queued sends, downloads, read notices, the event log and the login all survive a restart. Work that was in the middle of something when the daemon stopped comes back as `needs_review`. It is not repeated, because the daemon can't know whether WeChat already received it.
+Queued sends, downloads, read notices, the event log and the login all survive a restart. A large file upload interrupted while its bytes were still transferring—after WeChat reserved the upload and before final submission started—continues automatically once the daemon restarts using the same upload reservation, so recipients see one file instead of an unfinished upload notice. Automatic continuation stops after 3 hours, after 3 attempts across restarts, if the prepared file is missing or changed, on cancellation or sign-out, or if WeChat rejects the saved reservation. Other sends that were in the middle of reserving, uploading or submitting when the daemon stopped still come back as `needs_review` and are not repeated, because the daemon can't know whether WeChat already received them.
 
 Stopping the daemon keeps your saved login. Signing out is a separate step. Use `wx auth logout` to sign out, or `wx auth logout --local` to skip the request to WeChat. Both stop automatic reconnection until you sign in again. See [Maintain your setup](/use/maintain/) for the sign-out options.
 

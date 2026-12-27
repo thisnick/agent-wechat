@@ -225,6 +225,41 @@ pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> 
     Ok(rows.len())
 }
 
+/// Fence any `running` `send` job in `uploading` or `readback` started before
+/// a sign-out so a subsequent sign-in clearing `logged-out` cannot let the
+/// stale pre-logout upload continue after a crash, graceful stop, or
+/// in-flight progress check. Other job kinds (`send_batch`, stickers,
+/// downloads, pre-upload `send`) keep their own durable fences and recovery
+/// rules untouched.
+pub(crate) fn fence_running_media_after_logout(tx: &Connection, account: &str) -> Result<usize> {
+    let rows = {
+        let mut q = tx.prepare(
+            "SELECT id,updated_at FROM media_jobs \
+             WHERE state='running' \
+               AND kind='send' \
+               AND phase IN ('uploading','readback') \
+             ORDER BY created_at,id",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let now = monotonic_now_after(rows.iter().map(|(_, u)| u.as_str()));
+    for (id, _) in &rows {
+        tx.execute(
+            "UPDATE media_jobs \
+             SET state='needs_review',error_code='media_authorization_changed',\
+                 retryable=0,updated_at=?2 \
+             WHERE id=?1 AND state='running'",
+            params![id, now],
+        )?;
+        job_event(tx, account, &read_job(tx, id)?)?;
+    }
+    Ok(rows.len())
+}
+
 impl Store {
     pub fn claim_media_job(&self, account: &str, id: &str) -> Result<bool> {
         self.control(account, |db| {
@@ -491,11 +526,129 @@ impl Store {
         })
     }
 
+    /// Stored request hash binding a durable media job to its original inputs.
+    pub fn media_job_request_hash(&self, account: &str, id: &str) -> Result<String> {
+        self.control(account, |db| {
+            crate::retention::expired_if_missing(
+                db,
+                crate::retention::MEDIA_ID,
+                id,
+                db.query_row(
+                    "SELECT request_hash FROM media_jobs WHERE id=?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .map_err(Into::into),
+            )
+        })
+    }
+
+    /// Running `send` jobs still in `uploading` or `readback`, inspected during
+    /// start-up recovery so `wechat-core` can verify whether a reserved large
+    /// file may safely continue with its saved reservation.
+    pub fn running_continuable_send_jobs(&self, account: &str) -> Result<Vec<MediaJobRecord>> {
+        self.control(account, |db| {
+            let mut q = db.prepare(
+                "SELECT id FROM media_jobs \
+                 WHERE state='running' AND kind='send' AND phase IN ('uploading','readback') \
+                 ORDER BY created_at,id",
+            )?;
+            let ids = q
+                .query_map([], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            ids.into_iter().map(|id| read_job(db, &id)).collect()
+        })
+    }
+
+    /// Settle or re-queue one crashed `running` `send` job in `uploading` or
+    /// `readback` after `wechat-core` verified its sealed plan.
+    ///
+    /// - When `needs_review` is `Some(code)`, settles directly to `needs_review`
+    ///   with `code` and `retryable = 0`.
+    /// - When `needs_review` is `None`, re-queues to `state = 'queued'` only if
+    ///   the account is not logged out, cancellation was not requested, and
+    ///   `attempts < 3`; otherwise settles directly to `needs_review` with
+    ///   `auth_required`, `media_cancelled`, or `restart_after_submission`.
+    pub fn recover_reserved_file_send_job(
+        &self,
+        account: &str,
+        id: &str,
+        needs_review: Option<wechat_error::ErrorCode>,
+    ) -> Result<bool> {
+        self.control(account, |db| {
+            let tx = db.transaction()?;
+            let old = read_job(&tx, id)?;
+            if JobState::of(&old.state) != Some(JobState::Running)
+                || JobKind::of(&old.kind) != Some(JobKind::Send)
+                || !matches!(
+                    JobPhase::of(&old.phase),
+                    Some(JobPhase::Uploading | JobPhase::Readback)
+                )
+            {
+                return Ok(false);
+            }
+            let now = monotonic_now(&old.updated_at);
+            let signed_out: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out') \
+                     OR NOT EXISTS(SELECT 1 FROM runtime WHERE key='account-state')",
+                [],
+                |r| r.get(0),
+            )?;
+            let settle_code = if signed_out {
+                Some(codes::AUTH_REQUIRED.as_str())
+            } else if old.cancel_requested {
+                Some(codes::MEDIA_CANCELLED.as_str())
+            } else if let Some(code) = needs_review {
+                Some(code.as_str())
+            } else if old.attempts >= 3 {
+                Some("restart_after_submission")
+            } else {
+                None
+            };
+            let changed = if let Some(code) = settle_code {
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET state='needs_review',error_code=?2,retryable=0,updated_at=?3 \
+                     WHERE id=?1 AND state='running'",
+                    params![id, code, now],
+                )? == 1
+            } else {
+                tx.execute(
+                    "UPDATE media_jobs \
+                     SET state='queued',retryable=0,error_code='worker_interrupted',updated_at=?2 \
+                     WHERE id=?1 AND state='running' AND cancel_requested=0",
+                    params![id, now],
+                )? == 1
+            };
+            if changed {
+                job_event(&tx, account, &read_job(&tx, id)?)?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
+    }
+
     /// Put a `running` media job back in `queued` when the daemon is stopping,
     /// only if it is in a phase that certainly sent nothing (or already saved
     /// its accepted receipt), is not cancelled or logged out, and still has
     /// attempts remaining.
     pub fn pause_media_job_on_stop(&self, account: &str, id: &str) -> Result<PauseOnStop> {
+        self.pause_media_job_on_stop_inner(account, id, false)
+    }
+
+    /// Same as [`Self::pause_media_job_on_stop`], allowing a `send` job in
+    /// `uploading` once the caller has verified it is a reserved large file
+    /// whose final submission never started and whose reservation is still fresh.
+    pub fn pause_uploading_send_on_stop(&self, account: &str, id: &str) -> Result<PauseOnStop> {
+        self.pause_media_job_on_stop_inner(account, id, true)
+    }
+
+    fn pause_media_job_on_stop_inner(
+        &self,
+        account: &str,
+        id: &str,
+        allow_uploading_send: bool,
+    ) -> Result<PauseOnStop> {
         self.control(account, |db| {
             let tx = db.transaction()?;
             let old = read_job(&tx, id)?;
@@ -504,10 +657,11 @@ impl Store {
             }
             let kind = JobKind::of(&old.kind);
             let phase = JobPhase::of(&old.phase);
-            if kind
-                .zip(phase)
-                .is_none_or(|(k, p)| !is_safe_to_pause_on_stop(k, p))
-            {
+            let allowed = kind.zip(phase).is_some_and(|(k, p)| {
+                is_safe_to_pause_on_stop(k, p)
+                    || (allow_uploading_send && k == JobKind::Send && p == JobPhase::Uploading)
+            });
+            if !allowed {
                 return Ok(PauseOnStop::Settle(codes::MEDIA_WORKER_STOPPING));
             }
             let logged_out: bool = tx.query_row(
@@ -515,7 +669,13 @@ impl Store {
                 [],
                 |r| r.get(0),
             )?;
-            if logged_out {
+            let missing_state = allow_uploading_send
+                && !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='account-state')",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )?;
+            if logged_out || missing_state {
                 return Ok(PauseOnStop::Settle(codes::AUTH_REQUIRED));
             }
             if old.cancel_requested {
@@ -713,6 +873,23 @@ mod tests {
             .create_media_job("a", "j1", "send:qpg-1", &hash, "send", &json!({}), b"p")
             .unwrap();
         assert!(store.claim_media_job("a", "j1").unwrap());
+        let _ = store.running_continuable_send_jobs("a").unwrap();
+        store
+            .create_media_job("a", "j_up", "send:qpg-up", &hash, "send", &json!({}), b"p")
+            .unwrap();
+        assert!(store.claim_media_job("a", "j_up").unwrap());
+        let mut j_up = store.media_job("a", "j_up").unwrap();
+        j_up.phase = "uploading".into();
+        store.save_media_job("a", &j_up).unwrap();
+        store.put_runtime("a", "logged-out", b"epoch-qpg").unwrap();
+        store
+            .put_runtime("a", "logout-epoch", b"epoch-qpg")
+            .unwrap();
+        store
+            .commit_login_authorization("a", b"new-state", Some(b"epoch-qpg"), "gen-qpg")
+            .unwrap();
+        assert_eq!(store.media_job("a", "j_up").unwrap().state, "needs_review");
+        assert_eq!(store.media_job("a", "j1").unwrap().state, "running");
         store.cancel_media_job("a", "j1").unwrap();
         store.recover_media_jobs("a").unwrap();
         let cancelled = store.media_job("a", "j1").unwrap();
@@ -846,5 +1023,18 @@ mod tests {
             store.pause_media_job_on_stop("a", "send-logout").unwrap(),
             PauseOnStop::Settle(codes::AUTH_REQUIRED)
         );
+    }
+
+    #[test]
+    fn control_db_uses_full_synchronous_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("data")).unwrap();
+        store.create_account("a").unwrap();
+        let sync_mode: i64 = store
+            .control("a", |db| {
+                Ok(db.query_row("PRAGMA synchronous", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(sync_mode, 2, "control.sqlite must use synchronous = FULL");
     }
 }
