@@ -31,18 +31,6 @@
   animation: ui-spinner-rotate 0.9s linear infinite;
 }
 
-.oa-search {
-  padding: 8px 10px;
-}
-
-.oa-search input[type="search"]::-webkit-search-cancel-button {
-  display: none;
-}
-
-.oa-search-clear.icon-btn {
-  color: var(--muted);
-}
-
 .oa-filters {
   display: flex;
   flex-wrap: wrap;

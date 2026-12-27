@@ -379,35 +379,6 @@ export function favoriteDisplaySubtitle(item: FavoriteSummary, detail?: Favorite
   return "";
 }
 
-export function matchesLocalSearch(item: FavoriteSummary, rawQuery: string, detail?: Favorite | null): boolean {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return true;
-  const parts: (string | null | undefined)[] = [
-    item.title,
-    item.description,
-    item.source.from,
-    item.source.chat,
-    ...item.tags.map((tag) => tag.name),
-    favoriteTypeLabel(item.type),
-  ];
-  if (detail) {
-    const channels = detail.channels;
-    parts.push(
-      detail.link?.title,
-      detail.link?.description,
-      detail.link?.url,
-      detail.location?.poiName,
-      detail.location?.label,
-      channels?.author,
-      channels?.description,
-    );
-    if (detail.type === "note") parts.push(noteBodyText(detail));
-    for (const data of detail.dataItems) parts.push(data.title, data.description);
-    for (const msg of detail.chatHistory ?? []) parts.push(msg.senderName, msg.description);
-  }
-  return parts.some((part) => typeof part === "string" && part.toLowerCase().includes(query));
-}
-
 /** Format Favorites cloud quota bytes cleanly (e.g. `128 MB`, `2 GB`). */
 export function formatQuotaBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";

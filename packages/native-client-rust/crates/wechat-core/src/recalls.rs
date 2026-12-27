@@ -80,10 +80,7 @@ fn notice(revoke: roxmltree::Node<'_, '_>, name: &str) -> Result<Option<String>>
 fn valid_notice(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 16 * 1024
-        && !text.chars().any(|c| {
-            (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
-                || matches!(c, '\u{fffe}' | '\u{ffff}')
-        })
+        && text.chars().all(crate::xml_writer::is_xml_1_0_char)
 }
 pub(crate) fn incoming_recall(message: &AddMessage, own: &str) -> Result<Option<IncomingRecall>> {
     if message.message_type == 10000
@@ -1147,3 +1144,7 @@ mod summary_recall_tests {
         assert!(recalled_partial["quote"].get("embeddedText").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "recall_notice_tests.rs"]
+mod recall_notice_tests;

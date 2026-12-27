@@ -47,28 +47,6 @@
   color: #f0f0f2;
 }
 
-.fav-search {
-  padding: 8px 10px;
-}
-
-.fav-search input[type="search"]::-webkit-search-cancel-button {
-  display: none;
-}
-
-.fav-search-clear.icon-btn {
-  color: var(--muted);
-}
-
-.fav-search-clear.icon-btn:hover:not(:disabled) {
-  background: #dedee0;
-  color: var(--ink);
-}
-
-.dark .fav-search-clear.icon-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  color: var(--ink);
-}
-
 .fav-sidebar-scroll {
   flex: 1;
   min-height: 0;

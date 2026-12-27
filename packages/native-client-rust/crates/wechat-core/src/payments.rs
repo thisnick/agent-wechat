@@ -134,7 +134,7 @@ pub(crate) fn notice_row(text: &str) -> Option<String> {
         w.decl_1_0();
         w.raw("\n");
         w.element("sysmsg", &[("type", "paymsg")], |w| {
-            w.cdata_element("content", text);
+            w.cdata_element_xml_1_0("content", text);
         });
         w.into_string()
     })

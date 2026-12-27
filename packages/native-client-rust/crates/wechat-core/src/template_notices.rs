@@ -179,9 +179,7 @@ fn parse(content: &str) -> Option<String> {
     let text = text.trim();
     let readable = !text.is_empty()
         && text.len() <= MAX_TEXT_BYTES
-        && !text
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
+        && text.chars().all(crate::xml_writer::is_xml_1_0_char);
     readable.then(|| text.to_owned())
 }
 
