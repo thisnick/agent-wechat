@@ -109,6 +109,7 @@ pub(super) fn row_values(
         .optional()
         .map_err(Into::into)
 }
+use crate::contact_ids::contact_id;
 pub(crate) use crate::known_tables::check_known_table;
 pub(crate) fn apply_row(
     c: &Connection,
@@ -263,16 +264,14 @@ pub fn apply_contact_pin_patch(
     check_known_table(&session, "SessionTable")?;
     let contact_tx = contact.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let session_tx = session.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let existing = contact_tx
-        .query_row(
-            "SELECT id,flag,local_type,delete_flag,is_in_chat_room,verify_flag FROM contact WHERE username=?1",
-            [username],
-            crate::reader::raw,
-        )
-        .optional()?;
-    let Some(fields) = existing else {
+    let Some(id) = contact_id(&contact_tx, username)? else {
         return Ok(None);
     };
+    let fields = contact_tx.query_row(
+        "SELECT flag,local_type,delete_flag,is_in_chat_room,verify_flag FROM contact WHERE id=?1",
+        [id],
+        crate::reader::raw,
+    )?;
     let Some(flag) = crate::reader::num(&fields, "flag").and_then(|flag| u32::try_from(flag).ok())
     else {
         return Ok(None);
@@ -291,7 +290,6 @@ pub fn apply_contact_pin_patch(
     if !ordinary || !crate::reader::contact_not_deleted(&fields) {
         return Ok(None);
     }
-    let id = crate::reader::num(&fields, "id").ok_or(ProfileError::InvalidMetadata)?;
     let existing_sort: Option<Option<i64>> = session_tx
         .query_row(
             "SELECT sort_timestamp FROM SessionTable WHERE username=?1",
@@ -492,13 +490,7 @@ pub fn apply_group_projection(
     let mut member_ids = vec![];
     for name in &input.members {
         identity(name)?;
-        let member = tx
-            .query_row("SELECT id FROM contact WHERE username=?1", [name], |r| {
-                r.get::<_, i64>(0)
-            })
-            .optional()?
-            .ok_or(ProfileError::InvalidMetadata)?;
-        member_ids.push(member)
+        member_ids.push(contact_id(&tx, name)?.ok_or(ProfileError::InvalidMetadata)?)
     }
     if input.complete_roster {
         let existing = tx
@@ -788,13 +780,7 @@ pub fn apply_contact_patch(
     let db = find_database(location, "contact.db")?;
     let c = open_write(location, &db, keys, options.allow_plaintext)?;
     check_known_table(&c, "contact")?;
-    let existing = c
-        .query_row(
-            "SELECT id FROM contact WHERE username=?1",
-            [&input.username],
-            |r| r.get::<_, i64>(0),
-        )
-        .optional()?;
+    let existing = contact_id(&c, &input.username)?;
     if let Some(id) = existing.filter(|_| input.fields.is_empty()) {
         return Ok(AppliedContact {
             local_id: id,
