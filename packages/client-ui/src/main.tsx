@@ -11,6 +11,7 @@ import { conversationCategory, conversationUnreadCounts, savedConversationCatego
 import { useConversationVisible, useSeenConversation } from "./conversation-visibility.ts";
 import { minimizedThreads } from "./minimized-groups.ts";
 import { useMinimizedSidebar } from "./use-minimized-sidebar.ts";
+import { useTheme } from "./use-theme.ts";
 import { useTypingIndicator } from "./use-typing-indicator.ts";
 import { useThreadPinPreview } from "./thread-pinning.tsx";
 import { t, useLanguage } from "./i18n.ts";
@@ -77,33 +78,6 @@ import { canMentionAll, validMentionTokens, type MentionToken } from "./mentions
 import { ConnectionForm, Login } from "./login.tsx";
 const EMPTY_MENTIONS: MentionToken[] = [];
 
-function useTheme() {
-  const [theme, setTheme] = useState(() => {
-    try {
-      return localStorage.getItem("agentwechat-theme") ?? "system";
-    } catch {
-      return "system";
-    }
-  });
-  useEffect(() => {
-    const media = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = theme === "dark" || (theme === "system" && media.matches);
-      document.body.classList.toggle("dark", dark);
-      document.documentElement.dataset.theme = dark ? "dark" : "light";
-      document.documentElement.style.colorScheme = dark ? "dark" : "light";
-    };
-    apply();
-    media.addEventListener("change", apply);
-    try {
-      localStorage.setItem("agentwechat-theme", theme);
-    } catch {
-      /* Optional preferences. */
-    }
-    return () => media.removeEventListener("change", apply);
-  }, [theme]);
-  return [theme, setTheme] as const;
-}
 /** Where a hub opens when the address names nothing usable: the account in use last, else the account list. */
 function homeRoute(connection: Connection, accounts: Account[]): Exclude<Route, { name: "servers" }> {
   const server = connection.serverId;
