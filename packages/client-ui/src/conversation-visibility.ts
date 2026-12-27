@@ -50,12 +50,8 @@ export function useSeenConversation(session: Pick<HubSession, "sight" | "snapsho
         return thread !== undefined && thread.markedUnread !== true && threadBadgeCount(thread) > 0 ? thread : null;
       };
       // Reloading instead would cancel a jump to a message and drop older pages being read.
-      // Any write to the profile outdates the read version, so a refused one gets a second try.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const latest = unread()?.lastMessage?.id;
-        if (!unread() || (latest && !session.snapshot().messages.some((message) => message.id === latest))) break;
-        await session.readOnInteraction(account, selected);
-      }
+      const latest = unread()?.lastMessage?.id;
+      if (unread() && (!latest || session.snapshot().messages.some((message) => message.id === latest))) await session.readOnInteraction(account, selected);
       if (sight.leftUnread === selected && !unread()) sight.leftUnread = null;
     };
     const onReturn = () => void catchUp();

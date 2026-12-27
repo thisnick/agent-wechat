@@ -182,7 +182,8 @@ when connecting this preview to an explicitly selected native daemon.
 
 Focusing or clicking the message composer clears the selected thread’s unread count
 (or its unread mark) against its displayed read-state version. Concurrent focus and reply actions share
-one request, and a conflict never clears a newer arrival automatically.
+one request. A conflict is retried once if the chat's unread count, unread mark and newest
+message are still the same; it never clears a newer arrival automatically.
 
 Replies show the sender and embedded excerpt from `message.quote` above the comment.
 Rendering text or link quotes makes no quote-resolution request and never substitutes

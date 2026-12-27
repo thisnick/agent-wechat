@@ -860,32 +860,34 @@ export class HubSession {
     }
     return result;
   }
-  async readOnInteraction(account: string, threadId: string): Promise<void> {
+  /** `retried` is the chat as reloaded after a conflict, for the one retry. */
+  async readOnInteraction(account: string, threadId: string, retried?: NativeThread): Promise<void> {
     if (this.stopped || account !== this.value.account || threadId !== this.value.selected || !this.historyLoaded || this.value.opening) return;
-    const thread = this.value.threads.find((item) => item.id === threadId);
+    const thread = retried ?? this.value.threads.find((item) => item.id === threadId);
     if (!thread?.readStateVersion || threadBadgeCount(thread) <= 0) return;
     const generation = this.generation;
     const version = thread.readStateVersion;
     const key = JSON.stringify([account, threadId, version]);
     if (this.interactionReads.has(key)) return;
     this.interactionReads.add(key);
+    let conflict = false;
+    let latest: NativeThread | undefined;
     try {
       // Focusing or replying acknowledges this view, never a newer unseen version.
       await this.client.markRead(account, threadId, version);
     } catch (error) {
-      if (
-        this.current(account, generation) &&
-        this.value.selected === threadId &&
-        !this.value.error &&
-        !(error instanceof NativeApiError && error.code === "read_state_conflict")
-      )
+      conflict = error instanceof NativeApiError && error.code === "read_state_conflict";
+      if (this.current(account, generation) && this.value.selected === threadId && !this.value.error && !conflict)
         this.publish({
           error: t("session.couldnTClearUnreadStatus", { name: readableError(error) }),
         });
     } finally {
-      if (this.current(account, generation)) await this.refreshThread(account, threadId, generation).catch(() => {});
+      if (this.current(account, generation)) latest = await this.refreshThread(account, threadId, generation).catch(() => undefined);
       this.interactionReads.delete(key);
     }
+    // Any write to the profile outdates the version. Try once more if this chat itself is still as it was.
+    if (!conflict || retried || latest?.lastMessage === undefined || latest.lastMessage?.id !== thread.lastMessage?.id) return;
+    if (latest.unreadCount === thread.unreadCount && latest.markedUnread === thread.markedUnread) await this.readOnInteraction(account, threadId, latest);
   }
   private loadCatalog(account: string, generation: number): Promise<void> {
     return this.refreshCoordinator.scheduleCatalog(account, generation, "explicit");
