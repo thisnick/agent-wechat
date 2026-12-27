@@ -804,7 +804,7 @@ export class HubSession {
         history: {},
       };
     }
-    if (this.current(account, generation) && this.refreshCoordinator.canPublishPointRead(token)) {
+    if (this.current(account, generation) && this.refreshCoordinator.claimPointReadPublish(token)) {
       const found = this.value.threads.some((item) => item.id === threadId);
       this.publish({
         threads: found

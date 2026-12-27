@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { NativeApiError } from "@agent-wechat/shared";
 import { conversationUnreadCounts } from "../src/conversation-filters.ts";
 import { buildChatSidebarItems } from "../src/minimized-groups.ts";
+import { setLanguagePreference } from "../src/i18n.ts";
 import { createRouter } from "../src/router.ts";
 import { parseRoute } from "../src/routes.ts";
 import { HubSession } from "../src/session.ts";
@@ -40,7 +41,7 @@ function hubWith(t, thread, overrides = {}) {
     accounts: async () => ({ items: [{ id: "a", authenticated: true, ownUsername: "wxid_self" }] }),
     capabilities: async () => ({ mediaKinds: [] }),
     threads: async () => page([{ ...thread }]),
-    thread: async () => ({ ...thread }),
+    thread: async () => (overrides.thread ? overrides.thread() : { ...thread }),
     contacts: async () => page([]),
     messages: async () => page([]),
     markRead: async (...args) => {
@@ -275,6 +276,121 @@ test("ThreadUnread preserves transient markUnread errors for retry and clears pa
   await hub.select("peer");
   assert.equal(controller.snapshot().unread, false);
   assert.equal(controller.snapshot().error, "");
+});
+
+/**
+ * A read chat whose Mark as unread succeeds locally but not on other devices, with single-chat
+ * reads held by the test: `reads[n]` captures the chat when the read starts and answers on release.
+ */
+async function partialUnreadWithHeldReads(t) {
+  const thread = {
+    id: "peer",
+    accountId: "a",
+    peerId: "peer",
+    kind: "direct",
+    displayName: "Peer",
+    history: {},
+    readStateVersion: "1",
+    unreadCount: 0,
+    markedUnread: false,
+    badgeCount: 0,
+  };
+  const reads = [];
+  let holding = false;
+  let started = () => {};
+  const retryFailure = { error: null };
+  const { hub, unreadCalls } = hubWith(t, thread, {
+    thread: () => {
+      const answer = { ...thread };
+      if (!holding) return answer;
+      return new Promise((resolve) => {
+        reads.push({ release: () => resolve(answer) });
+        started();
+      });
+    },
+    markUnread: async () => {
+      if (retryFailure.error) throw retryFailure.error;
+      Object.assign(thread, { markedUnread: true, badgeCount: 1, readStateVersion: "2" });
+      return { threadId: "peer", markedUnread: true, readStateVersion: "2", remoteSync: "failed", serviceCode: null };
+    },
+  });
+  await hub.activate("a");
+  const controller = new ThreadUnread(hub, "a", "peer");
+  t.after(() => controller.close());
+
+  holding = true;
+  const ownRead = new Promise((resolve) => {
+    started = resolve;
+  });
+  const marking = controller.markUnread();
+  await ownRead;
+  return {
+    hub,
+    controller,
+    marking,
+    reads,
+    unreadCalls,
+    retryFailure,
+    stopHolding: () => {
+      holding = false;
+    },
+    /** The event stream reports the mark, starting a second read while the action's own is in flight. */
+    markedEvent: () => hub.consume({ kind: "thread.updated", data: { threadId: "peer", markedUnread: true }, cursor: "21" }, "a"),
+    readElsewhere: () => {
+      Object.assign(thread, { markedUnread: false, unreadCount: 0, badgeCount: 0, readStateVersion: "3" });
+      return hub.consume({ kind: "thread.read-state", data: { threadId: "peer" }, cursor: "22" }, "a");
+    },
+  };
+}
+
+test("the partial unread warning survives an event-stream read that overlaps the action's own read", async (t) => {
+  const f = await partialUnreadWithHeldReads(t);
+  const { controller } = f;
+  const event = f.markedEvent();
+  assert.equal(f.reads.length, 2, "the event starts a newer read before the action's own read answers");
+
+  f.reads[0].release();
+  await f.marking;
+  assert.match(controller.snapshot().error, /could not notify other devices/i);
+  assert.equal(controller.snapshot().unread, true, "the older read still publishes: nothing newer has");
+  assert.equal(controller.snapshot().canRetry, true);
+
+  f.reads[1].release();
+  await event;
+  t.after(() => setLanguagePreference("system"));
+  setLanguagePreference("zh-CN");
+  setLanguagePreference("en");
+  assert.match(controller.snapshot().error, /could not notify other devices/i);
+
+  f.stopHolding();
+  await controller.retry();
+  assert.equal(f.unreadCalls.length, 2);
+  assert.match(controller.snapshot().error, /could not notify other devices/i);
+
+  f.retryFailure.error = new NativeApiError(503, "temporarily_unavailable", "Daemon busy");
+  await controller.retry();
+  assert.match(controller.snapshot().error, /temporarily_unavailable/i, "a failed Retry stays visible while the chat is unread");
+  assert.equal(controller.snapshot().canRetry, true);
+
+  await f.readElsewhere();
+  assert.equal(controller.snapshot().unread, false);
+  assert.equal(controller.snapshot().error, "", "reading the chat later clears the warning");
+  assert.equal(controller.snapshot().canRetry, false);
+});
+
+test("the partial unread warning is not left behind when the chat is read before its unread state was ever listed", async (t) => {
+  const f = await partialUnreadWithHeldReads(t);
+  const elsewhere = f.readElsewhere();
+  assert.equal(f.reads.length, 2);
+
+  // The newer read answers first, so the chat goes from read to read in the list.
+  f.reads[1].release();
+  await elsewhere;
+  f.reads[0].release();
+  await f.marking;
+  assert.equal(f.controller.snapshot().unread, false, "the older unread answer must not overwrite the newer one");
+  assert.equal(f.controller.snapshot().error, "");
+  assert.equal(f.controller.snapshot().canRetry, false);
 });
 
 test("ThreadUnread distinguishes empty-thread markRead failure (projection: null) from partial remote failure and rejected markUnread", async (t) => {

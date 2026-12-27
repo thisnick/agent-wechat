@@ -134,7 +134,6 @@ type CatalogWork = {
 export type PointReadToken = {
   key: string;
   seq: number;
-  request: number;
   previewRevision: number;
 };
 
@@ -175,6 +174,7 @@ export class SessionRefreshCoordinator {
   private threadsRequest = 0;
   private detailsRequest = 0;
   private threadRequests = new Map<string, number>();
+  private publishedPointReads = new Map<string, number>();
   private previewRequests = new Map<string, number>();
   private threadsWork?: ThreadsWork;
   private catalogWork?: CatalogWork;
@@ -198,9 +198,8 @@ export class SessionRefreshCoordinator {
   beginPointRead(account: string, threadId: string): PointReadToken {
     const key = threadKey(account, threadId);
     const seq = ++this.threadStateSeq;
-    const request = (this.threadRequests.get(key) ?? 0) + 1;
-    this.threadRequests.set(key, request);
-    return { key, seq, request, previewRevision: this.previewRequests.get(key) ?? 0 };
+    this.threadRequests.set(key, (this.threadRequests.get(key) ?? 0) + 1);
+    return { key, seq, previewRevision: this.previewRequests.get(key) ?? 0 };
   }
 
   /** Record that `updatePreview()` wrote a newer `lastMessage` summary onto one thread. */
@@ -210,12 +209,15 @@ export class SessionRefreshCoordinator {
   }
 
   /**
-   * Whether a point read may still publish into `threads`.
-   * Only a full thread inventory that started AFTER this point read and actually published supersedes it;
-   * merely scheduling a refresh, reloading contacts, or restarting an older inventory does not drop it.
+   * Claim the right to publish a point read into `threads`; the caller must publish when this returns true.
+   * Only a full thread inventory or a read of the same thread that started AFTER this point read and
+   * actually published supersedes it. A newer read still in flight does not drop it: an action that
+   * awaited its own read, such as Mark as unread, must find its result in `threads` once it settles.
    */
-  canPublishPointRead(token: PointReadToken): boolean {
-    return token.seq >= this.publishedInventorySeq && this.threadRequests.get(token.key) === token.request;
+  claimPointReadPublish(token: PointReadToken): boolean {
+    if (token.seq < this.publishedInventorySeq || token.seq < (this.publishedPointReads.get(token.key) ?? 0)) return false;
+    this.publishedPointReads.set(token.key, token.seq);
+    return true;
   }
 
   /** Merge a point-read thread without regressing a `lastMessage` updated while the read was in flight. */
