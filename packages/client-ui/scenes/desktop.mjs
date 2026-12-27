@@ -72,23 +72,46 @@ export const STOPPED_HUB_SETTINGS = {
 /**
  * Makes the page look like the desktop app before it loads. `bootstrapError`, when
  * set, is how opening the selected hub fails; `settings` answers `desktop_settings`.
- * Any other command resolves to `null`.
+ * With `ownHub`, the app opens the scene's hub as the one it runs itself, and requests
+ * to it go through the page. Any other command resolves to `null`.
  */
-export async function desktopBridge(page, { bootstrapError = null, settings }) {
+export async function desktopBridge(page, { bootstrapError = null, settings = null, ownHub = false }) {
   await page.addInitScript(
-    ({ bootstrapError, settings }) => {
+    ({ bootstrapError, settings, ownHub }) => {
       let callbacks = 0;
+      const uploads = new Map();
+      // The frames the native side sends for a response: a type byte, then its data.
+      const DATA = 0;
+      const END = 1;
+      const request = async ({ request: { id, path, method, headers, body }, channel }) => {
+        const { token } = await (await fetch("/__dev/session")).json();
+        const response = await fetch(path, {
+          method,
+          headers: { ...headers, Authorization: `Bearer ${token}` },
+          body: body ? new Blob(uploads.get(id)) : undefined,
+        });
+        uploads.delete(id);
+        const send = (type, data = []) => channel.onmessage(Uint8Array.of(type, ...data).buffer);
+        void (async () => {
+          for await (const chunk of response.body ?? []) send(DATA, chunk);
+          send(END);
+        })();
+        return { status: response.status, headers: Object.fromEntries(response.headers) };
+      };
       globalThis.isTauri = true;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
         transformCallback: () => ++callbacks,
         unregisterCallback: () => {},
         convertFileSrc: (path) => path,
-        invoke: async (command) => {
+        invoke: async (command, args, options) => {
           if (command === "desktop_bootstrap") {
             if (bootstrapError) throw bootstrapError;
-            return null;
+            return ownHub ? { id: "local", endpoint: location.origin, local: true } : null;
           }
+          if (command === "http_body_begin") uploads.set(args.id, []);
+          if (command === "http_body_chunk") uploads.get(options.headers["x-upload-id"]).push(args);
+          if (command === "http_request") return request(args);
           if (command === "desktop_settings") return settings;
           if (command === "desktop_save_token_file") return true;
           if (command === "plugin:autostart|is_enabled") return false;
@@ -96,6 +119,6 @@ export async function desktopBridge(page, { bootstrapError = null, settings }) {
         },
       };
     },
-    { bootstrapError, settings },
+    { bootstrapError, settings, ownHub },
   );
 }

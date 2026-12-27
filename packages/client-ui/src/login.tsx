@@ -153,6 +153,8 @@ export function Login({
     [clock, setClock] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const operationId = useRef<string | null>(null);
+  // Only the desktop app sets an ID; "local" is the hub it runs itself.
+  const appHub = connection.desktopId === "local";
   useEffect(() => {
     const controller = new AbortController();
     let url = "";
@@ -248,7 +250,7 @@ export function Login({
         }
       } catch (e) {
         if (controller.signal.aborted) return;
-        const fault = localFaultMessage(e);
+        const fault = localFaultMessage(e, appHub);
         if (fault) setStartFault(fault);
         else setError(readableError(e));
       }
@@ -268,7 +270,7 @@ export function Login({
     service?: string;
     serviceCode?: number;
   } | null;
-  const localFault = startFault || (state === "failed" && localFaultMessage(failure?.code));
+  const localFault = startFault || (state === "failed" && localFaultMessage(failure?.code, appHub));
   // Retrying `auto` repeats the saved sign-in. When it ended without showing a
   // QR code (refused, or the phone prompt went unanswered or was declined),
   // offer one for this same account so its profile and chats stay in place.
