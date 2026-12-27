@@ -756,7 +756,8 @@ impl Core {
         match result {
             Ok(receipt) => {
                 self.finish_media_send(account, id, receipt)?;
-                self.save_state(account, &state)
+                let _ = self.save_state(account, &state);
+                Ok(())
             }
             Err(error) => {
                 let _ = self.save_state(account, &state);

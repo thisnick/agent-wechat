@@ -104,6 +104,7 @@ const EXACT_MEDIA_ERROR_CODES: &[&str] = &[
     "file_upload_reservation_rejected",
     "media_authorization_changed",
     "media_source_missing",
+    "media_storage_full",
     "source_size_limit",
     "image_size_limit",
     "image_decode_limit",
@@ -163,6 +164,9 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
     }
     if wechat_error::codes::MEDIA_STORAGE_UNSAFE.is_in(error) {
         return wechat_error::codes::MEDIA_STORAGE_UNSAFE.as_str().into();
+    }
+    if wechat_error::codes::MEDIA_STORAGE_FULL.is_in(error) {
+        return wechat_error::codes::MEDIA_STORAGE_FULL.as_str().into();
     }
     if wechat_error::codes::TRANSPORT_UNAVAILABLE.is(error) {
         return wechat_error::codes::TRANSPORT_UNAVAILABLE.as_str().into();
@@ -272,6 +276,14 @@ pub(crate) fn classify_error(error: &anyhow::Error) -> String {
         return "transport_unavailable".into();
     }
     "media_processing_failed".into()
+}
+
+pub(super) fn is_storage_full_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull)
+    })
 }
 
 fn classify_cdn_download_failure(

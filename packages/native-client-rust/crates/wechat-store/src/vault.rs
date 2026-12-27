@@ -212,11 +212,15 @@ impl Vault {
             bail!("invalid protected media purpose");
         }
         let mut header = [0u8; RECORD_OVERHEAD];
-        input
-            .read_exact(&mut header)
-            .map_err(|_| anyhow::anyhow!("invalid protected record"))?;
+        input.read_exact(&mut header).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::UnexpectedEof {
+                anyhow::Error::new(VaultIntegrityError("invalid protected record"))
+            } else {
+                anyhow::Error::new(error)
+            }
+        })?;
         if header[0] != 1 {
-            bail!("invalid protected record");
+            return Err(VaultIntegrityError("invalid protected record").into());
         }
         let aad = format!("agent-wechat:1:{account}:{purpose}");
         let cipher = Cipher::aes_256_gcm();
@@ -235,18 +239,31 @@ impl Vault {
             };
             total += read as u64;
             if total > wechat_media::MAX_FILE_BYTES as u64 {
-                bail!("invalid protected record");
+                return Err(VaultIntegrityError("invalid protected record").into());
             }
             let count = crypter.update(&sealed[..read], &mut plain)?;
             output.write_all(&plain[..count])?;
         }
         let count = crypter.finalize(&mut plain).map_err(|_| {
-            anyhow::anyhow!("storage unlock/integrity failed; existing data preserved")
+            VaultIntegrityError("storage unlock/integrity failed; existing data preserved")
         })?;
         output.write_all(&plain[..count])?;
         Ok(total)
     }
 }
+
+/// Failure verifying or decoding a sealed vault record (corrupted header,
+/// truncated bytes, oversized record, or AES-GCM authentication mismatch).
+#[derive(Debug)]
+pub struct VaultIntegrityError(pub &'static str);
+
+impl std::fmt::Display for VaultIntegrityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for VaultIntegrityError {}
 
 /// Plaintext of one media record, decrypted as it is read, in the same format
 /// [`Vault::open_media_stream`] reads. The tag is checked when the end of the

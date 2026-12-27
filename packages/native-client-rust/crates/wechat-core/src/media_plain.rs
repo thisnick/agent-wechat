@@ -221,8 +221,31 @@ impl Core {
         id: &str,
     ) -> Result<(OwnedMediaSource, PlainFile)> {
         let mut source = None;
+        #[cfg(test)]
+        let inject_write_error = self.media_projection_hooks.take_source_write_error();
         let file = PlainFile::write_with("wechat-media-source-", |output| {
             let (meta, mut reader) = self.store.media_source_reader(account, id)?;
+            #[cfg(test)]
+            if let Some(kind) = inject_write_error {
+                struct FailingWriter(std::io::ErrorKind);
+                impl Write for FailingWriter {
+                    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                        Err(std::io::Error::from(self.0))
+                    }
+                    fn flush(&mut self) -> std::io::Result<()> {
+                        Ok(())
+                    }
+                }
+                let mut failing = FailingWriter(kind);
+                self.vault.open_media_stream(
+                    account,
+                    &format!("source:{id}"),
+                    &mut reader,
+                    &mut failing,
+                )?;
+                source = Some(meta);
+                return Ok(());
+            }
             self.vault
                 .open_media_stream(account, &format!("source:{id}"), &mut reader, output)?;
             source = Some(meta);

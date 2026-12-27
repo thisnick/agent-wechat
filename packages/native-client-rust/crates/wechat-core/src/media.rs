@@ -804,7 +804,7 @@ impl Core {
         if self.store.media_job(account, id)?.kind == SEND_BATCH_KIND {
             return self.retry_media_batch(account, id);
         }
-        let row = self.store.retry_media_job(account, id)?;
+        let row = self.retry_reserved_or_ordinary_media_job(account, id)?;
         self.spawn_media_worker(account, id);
         Ok(public_job(account, &row))
     }
@@ -1632,21 +1632,24 @@ impl Core {
         if matches!(
             row.state.as_str(),
             "available" | "accepted" | "needs_review"
-        ) {
+        ) || (row.kind == "send" && row.phase == "completed")
+        {
             return Ok(());
         }
         let reserved_readback_uncertain = self.is_reserved_readback_uncertain(account, &row, code);
+        let retryable_reserved_uploading =
+            self.is_retryable_reserved_uploading_failure(account, &row, code);
         let uncertain =
             matches!(
                 row.kind.as_str(),
                 "send" | "sticker_saved" | "sticker_pack" | "sticker_send" | "sticker_acquire"
-            ) && (matches!(row.phase.as_str(), "reserving" | "uploading" | "submitting")
+            ) && ((matches!(row.phase.as_str(), "reserving" | "uploading" | "submitting")
+                && !retryable_reserved_uploading)
                 || reserved_readback_uncertain
                 || matches!(
                     code,
                     "file_reservation_needs_review"
                         | "file_upload_continue_expired"
-                        | "file_upload_reservation_rejected"
                         | "media_authorization_changed"
                         | "sticker_submission_needs_review"
                 ));
@@ -1679,6 +1682,7 @@ impl Core {
                         | "media_cancelled"
                         | "media_disconnected"
                         | "auth_required"
+                        | "media_storage_full"
                         | "channels_download_failed"
                         | "channels_integrity_failed"
                 )
@@ -2653,9 +2657,6 @@ impl Core {
             && self.send_plan_has_reservation(account, &row);
         row.state = match receipt.status {
             wechat_protocol::media_send::SendStatus::ServerAccepted => "accepted",
-            wechat_protocol::media_send::SendStatus::Rejected if reserved_rejected => {
-                "needs_review"
-            }
             wechat_protocol::media_send::SendStatus::Rejected => "failed",
             wechat_protocol::media_send::SendStatus::NeedsReview => "needs_review",
         }

@@ -15,7 +15,9 @@ mod batch;
 mod projection;
 pub use batch::JobState;
 pub(crate) use projection::{cancel_queued_media_for_logout, fence_running_media_after_logout};
-pub use projection::{JobKind, JobPhase, MediaJobProjection, PauseOnStop};
+pub use projection::{
+    JobKind, JobPhase, MediaJobProjection, PauseOnStop, WORKER_INTERRUPTED_ERROR_CODE,
+};
 
 /// A file uploaded to the daemon, ready to be sent.
 #[derive(Clone, Debug, Serialize, Deserialize, TS, schemars::JsonSchema)]

@@ -10,6 +10,10 @@ use super::batch::JobState;
 use super::*;
 use wechat_error::codes;
 
+/// Error code stored on media jobs automatically re-queued after a daemon stop
+/// or crash, cleared by manual retries (`Store::retry_media_job`).
+pub const WORKER_INTERRUPTED_ERROR_CODE: &str = "worker_interrupted";
+
 /// Kind of a durable media job stored in `media_jobs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,14 +229,14 @@ pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> 
     Ok(rows.len())
 }
 
-/// Fence any `running` `send` job in `uploading` or `readback` started before
-/// a sign-out so a subsequent sign-in clearing `logged-out` cannot let the
-/// stale pre-logout upload continue after a crash, graceful stop, or
-/// in-flight progress check. Other job kinds (`send_batch`, stickers,
-/// downloads, pre-upload `send`) keep their own durable fences and recovery
-/// rules untouched.
+/// Fence any `running` or `failed` retryable `send` job in `uploading` or
+/// `readback` started before a sign-out so a subsequent sign-in clearing
+/// `logged-out` cannot let the stale pre-logout upload continue after a crash,
+/// graceful stop, manual retry, or in-flight progress check. Other job kinds
+/// (`send_batch`, stickers, downloads, pre-upload `send`) keep their own
+/// durable fences and recovery rules untouched.
 pub(crate) fn fence_running_media_after_logout(tx: &Connection, account: &str) -> Result<usize> {
-    let rows = {
+    let running_rows = {
         let mut q = tx.prepare(
             "SELECT id,updated_at FROM media_jobs \
              WHERE state='running' \
@@ -243,11 +247,28 @@ pub(crate) fn fence_running_media_after_logout(tx: &Connection, account: &str) -
         let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    if rows.is_empty() {
+    let failed_uploading_rows = {
+        let mut q = tx.prepare(
+            "SELECT id,updated_at FROM media_jobs \
+             WHERE state='failed' \
+               AND retryable=1 \
+               AND kind='send' \
+               AND phase IN ('uploading','readback') \
+             ORDER BY created_at,id",
+        )?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if running_rows.is_empty() && failed_uploading_rows.is_empty() {
         return Ok(0);
     }
-    let now = monotonic_now_after(rows.iter().map(|(_, u)| u.as_str()));
-    for (id, _) in &rows {
+    let now = monotonic_now_after(
+        running_rows
+            .iter()
+            .chain(failed_uploading_rows.iter())
+            .map(|(_, u)| u.as_str()),
+    );
+    for (id, _) in &running_rows {
         tx.execute(
             "UPDATE media_jobs \
              SET state='needs_review',error_code='media_authorization_changed',\
@@ -257,7 +278,16 @@ pub(crate) fn fence_running_media_after_logout(tx: &Connection, account: &str) -
         )?;
         job_event(tx, account, &read_job(tx, id)?)?;
     }
-    Ok(rows.len())
+    for (id, _) in &failed_uploading_rows {
+        tx.execute(
+            "UPDATE media_jobs \
+             SET error_code='media_authorization_changed',retryable=0,updated_at=?2 \
+             WHERE id=?1 AND state='failed' AND retryable=1",
+            params![id, now],
+        )?;
+        job_event(tx, account, &read_job(tx, id)?)?;
+    }
+    Ok(running_rows.len() + failed_uploading_rows.len())
 }
 
 impl Store {
@@ -398,26 +428,74 @@ impl Store {
     }
 
     pub fn retry_media_job(&self, account: &str, id: &str) -> Result<MediaJobRecord> {
+        self.retry_media_job_inner(account, id, false)
+    }
+
+    /// Retry a `failed`, `retryable` reserved large-file `send` job in
+    /// `uploading` after the caller verified its saved reservation and confirmed
+    /// final submission never started. Refuses while the account is signed out.
+    pub fn retry_reserved_uploading_media_job(
+        &self,
+        account: &str,
+        id: &str,
+    ) -> Result<MediaJobRecord> {
+        self.retry_media_job_inner(account, id, true)
+    }
+
+    fn retry_media_job_inner(
+        &self,
+        account: &str,
+        id: &str,
+        allow_reserved_uploading: bool,
+    ) -> Result<MediaJobRecord> {
         self.control(account, |db| {
             let tx = db.transaction()?;
             let old = read_job(&tx, id)?;
+            let phase = JobPhase::of(&old.phase);
+            let allowed_reserved_uploading = allow_reserved_uploading
+                && JobState::of(&old.state) == Some(JobState::Failed)
+                && JobKind::of(&old.kind) == Some(JobKind::Send)
+                && phase == Some(JobPhase::Uploading);
             if !old.retryable
                 || !matches!(
                     JobState::of(&old.state),
                     Some(JobState::Failed | JobState::Cancelled)
                 )
                 || old.attempts >= 3
-                || matches!(
-                    JobPhase::of(&old.phase),
+                || (matches!(
+                    phase,
                     Some(
                         JobPhase::Reserving
                             | JobPhase::Uploading
                             | JobPhase::Submitting
+                            | JobPhase::Completed
                             | JobPhase::Rejected
                     )
-                )
+                ) && !allowed_reserved_uploading)
             {
                 bail!(codes::MEDIA_JOB_NOT_RETRYABLE);
+            }
+            if allowed_reserved_uploading {
+                let signed_out: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out') \
+                         OR NOT EXISTS(SELECT 1 FROM runtime WHERE key='account-state')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if signed_out {
+                    bail!(codes::AUTH_REQUIRED);
+                }
+            } else if JobKind::of(&old.kind) == Some(JobKind::Send)
+                && phase == Some(JobPhase::Readback)
+            {
+                let logged_out: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if logged_out {
+                    bail!(codes::AUTH_REQUIRED);
+                }
             }
             let queued: u32 = tx.query_row(
                 "SELECT count(*) FROM media_jobs WHERE state IN ('queued','running')",
@@ -615,9 +693,9 @@ impl Store {
             } else {
                 tx.execute(
                     "UPDATE media_jobs \
-                     SET state='queued',retryable=0,error_code='worker_interrupted',updated_at=?2 \
+                     SET state='queued',retryable=0,error_code=?2,updated_at=?3 \
                      WHERE id=?1 AND state='running' AND cancel_requested=0",
-                    params![id, now],
+                    params![id, WORKER_INTERRUPTED_ERROR_CODE, now],
                 )? == 1
             };
             if changed {
@@ -636,10 +714,12 @@ impl Store {
         self.pause_media_job_on_stop_inner(account, id, false)
     }
 
-    /// Same as [`Self::pause_media_job_on_stop`], allowing a `send` job in
-    /// `uploading` once the caller has verified it is a reserved large file
-    /// whose final submission never started and whose reservation is still fresh.
-    pub fn pause_uploading_send_on_stop(&self, account: &str, id: &str) -> Result<PauseOnStop> {
+    /// Same as [`Self::pause_media_job_on_stop`], allowing a reserved large-file
+    /// `send` job in `uploading` or `readback` once the caller has verified
+    /// final submission never started and the reservation is still fresh. Marks
+    /// `error_code = 'worker_interrupted'` so preflight applies the automatic
+    /// continuation window without affecting manual retries (which clear it).
+    pub fn pause_reserved_file_send_on_stop(&self, account: &str, id: &str) -> Result<PauseOnStop> {
         self.pause_media_job_on_stop_inner(account, id, true)
     }
 
@@ -647,7 +727,7 @@ impl Store {
         &self,
         account: &str,
         id: &str,
-        allow_uploading_send: bool,
+        reserved_file_send: bool,
     ) -> Result<PauseOnStop> {
         self.control(account, |db| {
             let tx = db.transaction()?;
@@ -658,8 +738,11 @@ impl Store {
             let kind = JobKind::of(&old.kind);
             let phase = JobPhase::of(&old.phase);
             let allowed = kind.zip(phase).is_some_and(|(k, p)| {
-                is_safe_to_pause_on_stop(k, p)
-                    || (allow_uploading_send && k == JobKind::Send && p == JobPhase::Uploading)
+                if reserved_file_send {
+                    k == JobKind::Send && matches!(p, JobPhase::Uploading | JobPhase::Readback)
+                } else {
+                    is_safe_to_pause_on_stop(k, p)
+                }
             });
             if !allowed {
                 return Ok(PauseOnStop::Settle(codes::MEDIA_WORKER_STOPPING));
@@ -669,7 +752,7 @@ impl Store {
                 [],
                 |r| r.get(0),
             )?;
-            let missing_state = allow_uploading_send
+            let missing_state = reserved_file_send
                 && !tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='account-state')",
                     [],
@@ -685,11 +768,12 @@ impl Store {
                 return Ok(PauseOnStop::Settle(codes::MEDIA_WORKER_STOPPING));
             }
             let now = monotonic_now(&old.updated_at);
+            let error_code = reserved_file_send.then_some(WORKER_INTERRUPTED_ERROR_CODE);
             let changed = tx.execute(
                 "UPDATE media_jobs \
-                 SET state='queued',retryable=0,error_code=NULL,updated_at=?2 \
+                 SET state='queued',retryable=0,error_code=?2,updated_at=?3 \
                  WHERE id=?1 AND state='running' AND cancel_requested=0",
-                params![id, now],
+                params![id, error_code, now],
             )? == 1;
             if !changed {
                 return Ok(PauseOnStop::AlreadySettled);
@@ -881,6 +965,24 @@ mod tests {
         let mut j_up = store.media_job("a", "j_up").unwrap();
         j_up.phase = "uploading".into();
         store.save_media_job("a", &j_up).unwrap();
+        store
+            .create_media_job(
+                "a",
+                "j_fail_up",
+                "send:qpg-fail-up",
+                &hash,
+                "send",
+                &json!({}),
+                b"p",
+            )
+            .unwrap();
+        assert!(store.claim_media_job("a", "j_fail_up").unwrap());
+        let mut j_fail_up = store.media_job("a", "j_fail_up").unwrap();
+        j_fail_up.state = "failed".into();
+        j_fail_up.phase = "uploading".into();
+        j_fail_up.retryable = true;
+        j_fail_up.error_code = Some("media_storage_full".into());
+        store.save_media_job("a", &j_fail_up).unwrap();
         store.put_runtime("a", "logged-out", b"epoch-qpg").unwrap();
         store
             .put_runtime("a", "logout-epoch", b"epoch-qpg")
@@ -889,7 +991,46 @@ mod tests {
             .commit_login_authorization("a", b"new-state", Some(b"epoch-qpg"), "gen-qpg")
             .unwrap();
         assert_eq!(store.media_job("a", "j_up").unwrap().state, "needs_review");
+        let fenced_fail = store.media_job("a", "j_fail_up").unwrap();
+        assert_eq!(fenced_fail.state, "failed");
+        assert!(!fenced_fail.retryable);
+        assert_eq!(
+            fenced_fail.error_code.as_deref(),
+            Some("media_authorization_changed")
+        );
         assert_eq!(store.media_job("a", "j1").unwrap().state, "running");
+        store
+            .create_media_job(
+                "a",
+                "j_retry_up",
+                "send:qpg-retry-up",
+                &hash,
+                "send",
+                &json!({}),
+                b"p",
+            )
+            .unwrap();
+        assert!(store.claim_media_job("a", "j_retry_up").unwrap());
+        let mut j_retry_up = store.media_job("a", "j_retry_up").unwrap();
+        j_retry_up.phase = "uploading".into();
+        store.save_media_job("a", &j_retry_up).unwrap();
+        assert_eq!(
+            store
+                .pause_reserved_file_send_on_stop("a", "j_retry_up")
+                .unwrap(),
+            PauseOnStop::Paused
+        );
+        assert!(store.claim_media_job("a", "j_retry_up").unwrap());
+        let mut j_retry_up = store.media_job("a", "j_retry_up").unwrap();
+        j_retry_up.state = "failed".into();
+        j_retry_up.retryable = true;
+        j_retry_up.error_code = Some("media_storage_full".into());
+        store.save_media_job("a", &j_retry_up).unwrap();
+        let retried_up = store
+            .retry_reserved_uploading_media_job("a", "j_retry_up")
+            .unwrap();
+        assert_eq!(retried_up.state, "queued");
+        assert!(retried_up.error_code.is_none());
         store.cancel_media_job("a", "j1").unwrap();
         store.recover_media_jobs("a").unwrap();
         let cancelled = store.media_job("a", "j1").unwrap();
@@ -1023,6 +1164,27 @@ mod tests {
             store.pause_media_job_on_stop("a", "send-logout").unwrap(),
             PauseOnStop::Settle(codes::AUTH_REQUIRED)
         );
+
+        // Reserved file pause marks `worker_interrupted` on `uploading` and `readback`.
+        store.clear_runtime("a", "logged-out").unwrap();
+        store.put_runtime("a", "account-state", b"state").unwrap();
+        for (id, phase) in [("res-up", "uploading"), ("res-rb", "readback")] {
+            seed(id, "send", phase);
+            assert_eq!(
+                store.pause_reserved_file_send_on_stop("a", id).unwrap(),
+                PauseOnStop::Paused,
+                "{id}"
+            );
+            let row = store.media_job("a", id).unwrap();
+            assert_eq!(row.state, "queued", "{id}");
+            assert_eq!(row.phase, phase, "{id}");
+            assert_eq!(
+                row.error_code.as_deref(),
+                Some(WORKER_INTERRUPTED_ERROR_CODE),
+                "{id}"
+            );
+            assert!(!row.retryable, "{id}");
+        }
     }
 
     #[test]

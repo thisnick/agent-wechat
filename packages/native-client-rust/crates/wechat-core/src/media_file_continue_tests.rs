@@ -27,7 +27,7 @@ pub(super) struct LargeFileTestUpstream {
     released: (Mutex<bool>, Condvar),
     fail_uploads: AtomicBool,
     pub(super) reject_submit_code: AtomicI32,
-    on_submit: Mutex<Option<Box<dyn Fn() + Send>>>,
+    pub(super) on_submit: Mutex<Option<Box<dyn Fn() + Send>>>,
     pub(super) upload_calls: AtomicUsize,
     pub(super) submit_calls: AtomicUsize,
     in_flight: AtomicUsize,
@@ -52,14 +52,14 @@ impl LargeFileTestUpstream {
         })
     }
 
-    fn arm_hold(&self) -> mpsc::Receiver<()> {
+    pub(super) fn arm_hold(&self) -> mpsc::Receiver<()> {
         let (tx, rx) = mpsc::channel();
         *self.released.0.lock().unwrap() = false;
         *self.hold_upload.lock().unwrap() = Some(tx);
         rx
     }
 
-    fn release(&self) {
+    pub(super) fn release(&self) {
         *self.released.0.lock().unwrap() = true;
         self.released.1.notify_all();
     }
@@ -351,7 +351,7 @@ pub(super) async fn drop_core_and_release_store(core: Arc<Core>) {
     }
 }
 
-async fn restart_gracefully(
+pub(super) async fn restart_gracefully(
     dir: &Path,
     core: Arc<Core>,
     upstream: Arc<LargeFileTestUpstream>,
@@ -467,7 +467,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
     }
 }
 
-async fn wait_idle(core: &Arc<Core>, job_id: &str) {
+pub(super) async fn wait_idle(core: &Arc<Core>, job_id: &str) {
     tokio::time::timeout(
         TEST_WAIT,
         core.media_projection_hooks.wait_workers_idle(job_id),
@@ -508,7 +508,10 @@ async fn graceful_stop_mid_upload_continues_same_reservation_once() {
     assert_eq!(paused.state, "queued");
     assert_eq!(paused.phase, "uploading");
     assert_eq!(paused.attempts, 1);
-    assert_eq!(paused.error_code, None);
+    assert_eq!(
+        paused.error_code.as_deref(),
+        Some(wechat_store::WORKER_INTERRUPTED_ERROR_CODE)
+    );
     assert!(!paused.retryable);
     assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 0);
 
@@ -755,7 +758,7 @@ async fn age_limit_and_rejected_reservation_settle_to_needs_review() {
     let (dir, core, upstream, clock) = setup(0x22);
     let source = upload_large_source(&core, "window.bin", 0x22);
 
-    // 1. Just before 3h (10,799 s): continues and finishes.
+    // 1. Just before 3h (10,799 s): auto-continued job continues and finishes.
     seed_reserved_file_job(
         &core,
         "fresh-edge",
@@ -765,6 +768,12 @@ async fn age_limit_and_rejected_reservation_settle_to_needs_review() {
         "uploading",
         1,
     );
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET error_code=?1 WHERE id='fresh-edge'",
+            [wechat_store::WORKER_INTERRUPTED_ERROR_CODE],
+        )
+        .unwrap();
     clock.store(
         BASE_TIME + FILE_UPLOAD_CONTINUE_WINDOW_SECONDS - 1,
         Ordering::SeqCst,
@@ -776,7 +785,8 @@ async fn age_limit_and_rejected_reservation_settle_to_needs_review() {
         "accepted"
     );
 
-    // 2. Paused fresh, then past 3h before worker claims: preflight rejects without upload.
+    // 2. Paused fresh by stop/crash (`worker_interrupted`), then past 3h before
+    // worker claims: preflight rejects without upload.
     seed_reserved_file_job(
         &core,
         "expired-preflight",
@@ -786,6 +796,12 @@ async fn age_limit_and_rejected_reservation_settle_to_needs_review() {
         "uploading",
         1,
     );
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET error_code=?1 WHERE id='expired-preflight'",
+            [wechat_store::WORKER_INTERRUPTED_ERROR_CODE],
+        )
+        .unwrap();
     clock.store(
         BASE_TIME + FILE_UPLOAD_CONTINUE_WINDOW_SECONDS,
         Ordering::SeqCst,
@@ -840,7 +856,8 @@ async fn age_limit_and_rejected_reservation_settle_to_needs_review() {
     }
     assert_eq!(recovered.resume_media_jobs().unwrap(), 0);
 
-    // 4. Saved reservation rejected by WeChat settles to needs_review with serviceCode.
+    // 4. Saved reservation rejected by WeChat stays `failed` (`retryable: false`)
+    // with `file_upload_reservation_rejected` and `serviceCode` preserved.
     clock.store(BASE_TIME + 60, Ordering::SeqCst);
     seed_reserved_file_job(
         &recovered,
@@ -855,13 +872,15 @@ async fn age_limit_and_rejected_reservation_settle_to_needs_review() {
     assert_eq!(recovered.resume_media_jobs().unwrap(), 1);
     wait_idle(&recovered, "rejected-token").await;
     let rejected = recovered.store.media_job("one", "rejected-token").unwrap();
-    assert_eq!(rejected.state, "needs_review");
+    assert_eq!(rejected.state, "failed");
+    assert_eq!(rejected.phase, "completed");
     assert_eq!(
         rejected.error_code.as_deref(),
         Some("file_upload_reservation_rejected")
     );
     assert_eq!(rejected.data["result"]["serviceCode"], json!(-24));
     assert!(!rejected.retryable);
+    assert!(recovered.retry_media_job("one", "rejected-token").is_err());
     assert_eq!(recovered.resume_media_jobs().unwrap(), 0);
 }
 

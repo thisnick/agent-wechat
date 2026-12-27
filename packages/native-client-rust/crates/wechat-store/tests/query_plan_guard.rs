@@ -118,6 +118,7 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
     let _ = store.retry_media_job("a", "job-proj").unwrap();
     assert!(store.claim_media_job("a", "job-proj").unwrap());
     let _ = store.pause_media_job_on_stop("a", "job-proj").unwrap();
+    exercise_reserved_file_continue_queries(&store);
     let _ = store.media_assets("a", "msg-1").unwrap();
     let _ = store.pending_recall_projections("a").unwrap();
     let _ = store.pending_recall_markers("a").unwrap();
@@ -150,6 +151,36 @@ fn executed_sql_across_store_operations_has_no_disallowed_plans() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+fn exercise_reserved_file_continue_queries(store: &Store) {
+    store
+        .create_media_job(
+            "a",
+            "job-reserved-qpg",
+            "send:reserved-qpg",
+            &"0".repeat(64),
+            "send",
+            &json!({}),
+            b"p",
+        )
+        .unwrap();
+    assert!(store.claim_media_job("a", "job-reserved-qpg").unwrap());
+    let mut job_up = store.media_job("a", "job-reserved-qpg").unwrap();
+    job_up.phase = "uploading".into();
+    store.save_media_job("a", &job_up).unwrap();
+    let _ = store
+        .pause_reserved_file_send_on_stop("a", "job-reserved-qpg")
+        .unwrap();
+    assert!(store.claim_media_job("a", "job-reserved-qpg").unwrap());
+    let mut job_fail = store.media_job("a", "job-reserved-qpg").unwrap();
+    job_fail.state = "failed".into();
+    job_fail.retryable = true;
+    job_fail.error_code = Some("media_storage_full".into());
+    store.save_media_job("a", &job_fail).unwrap();
+    let _ = store
+        .retry_reserved_uploading_media_job("a", "job-reserved-qpg")
+        .unwrap();
 }
 
 #[test]

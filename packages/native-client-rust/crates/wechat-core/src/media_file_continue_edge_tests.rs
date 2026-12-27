@@ -1,10 +1,12 @@
 //! Edge-case regression tests for automatic continuation of interrupted
 //! large-file uploads (logout/re-login ABA fence, reserved readback settlement,
 //! submission-receipt guards, and completed-upload reuse rejection).
+use super::super::storage::release_finished_uploads_with;
 use super::super::tests::{accepted_media_state, reservation};
 use super::tests::{
-    control_conn, drop_core_and_release_store, open_core, seed_reserved_file_job, setup,
-    upload_large_source, BASE_TIME,
+    control_conn, drop_core_and_release_store, open_core, restart_gracefully,
+    seed_reserved_file_job, setup, upload_large_source, wait_idle, BASE_TIME, LARGE_FILE_BYTES,
+    TEST_WAIT,
 };
 use super::*;
 use std::sync::atomic::Ordering;
@@ -312,7 +314,7 @@ async fn reserved_readback_with_existing_submission_receipt_never_requeues() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn reuse_completed_upload_rejected_reservation_settles_to_needs_review() {
+async fn reuse_completed_upload_rejected_reservation_stays_failed() {
     let (_dir, core, _upstream, _clock) = setup(0x64);
     let source = upload_large_source(&core, "reuse-rejected.bin", 0x64);
     let mut plan = seed_reserved_file_job(
@@ -347,13 +349,15 @@ async fn reuse_completed_upload_rejected_reservation_settles_to_needs_review() {
     .unwrap();
 
     let row = core.store.media_job("one", "reuse-rej").unwrap();
-    assert_eq!(row.state, "needs_review");
+    assert_eq!(row.state, "failed");
+    assert_eq!(row.phase, "completed");
     assert_eq!(
         row.error_code.as_deref(),
         Some("file_upload_reservation_rejected")
     );
     assert!(!row.retryable);
     assert_eq!(row.data["result"]["serviceCode"], -24);
+    assert!(core.retry_media_job("one", "reuse-rej").is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -403,4 +407,658 @@ async fn reuse_completed_upload_crashed_readback_cancel_and_attempts_settle_to_n
         assert_eq!(row.error_code.as_deref(), code, "{id}");
         assert!(!row.retryable, "{id}");
     }
+}
+
+fn uploaded_large_file(source: &OwnedMediaSource, fill: u8) -> UploadedMedia {
+    let mut md5 = md5::Md5::new();
+    let chunk = [fill; 65_536];
+    let mut remaining = LARGE_FILE_BYTES;
+    while remaining > 0 {
+        let take = remaining.min(chunk.len());
+        md5::Digest::update(&mut md5, &chunk[..take]);
+        remaining -= take;
+    }
+    let md5_hex = format!("{:x}", md5::Digest::finalize(md5));
+    UploadedMedia {
+        descriptor: MediaDescriptor {
+            file_id: format!("large-{}", source.name),
+            aes_key: vec![0x11; 16],
+            quality: MediaQuality::LargeFile,
+            expected_bytes: Some(LARGE_FILE_BYTES as u64),
+            expected_md5: Some(md5_hex.clone()),
+            strict_size: true,
+            expires_at: None,
+        },
+        plaintext_bytes: LARGE_FILE_BYTES as u32,
+        md5: md5_hex,
+        sha256: source.sha256.clone(),
+        file_name: source.name.clone(),
+        width: None,
+        height: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn manual_retry_of_readback_after_three_hours_submits_once() {
+    let (_dir, core, upstream, clock) = setup(0x66);
+    let source = upload_large_source(&core, "manual-rb.bin", 0x66);
+    let mut rb_plan = seed_reserved_file_job(
+        &core,
+        "manual-rb-old",
+        &source,
+        BASE_TIME as u32,
+        "failed",
+        "readback",
+        1,
+    );
+    rb_plan.uploaded_file = Some(uploaded_large_file(&source, 0x66));
+    core.save_send_plan("one", "manual-rb-old", &rb_plan)
+        .unwrap();
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET retryable=1,error_code='transport_unavailable' \
+             WHERE id='manual-rb-old'",
+            [],
+        )
+        .unwrap();
+
+    clock.store(
+        BASE_TIME + FILE_UPLOAD_CONTINUE_WINDOW_SECONDS + 3_600,
+        Ordering::SeqCst,
+    );
+    let retried = core.retry_media_job("one", "manual-rb-old").unwrap();
+    assert_eq!(retried.state, "queued");
+    assert!(retried.reason.is_none());
+    wait_idle(&core, "manual-rb-old").await;
+    let done = core.store.media_job("one", "manual-rb-old").unwrap();
+    assert_eq!(done.state, "accepted");
+    assert_eq!(done.phase, "completed");
+    assert_eq!(done.attempts, 2);
+    assert_eq!(done.error_code, None);
+    assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_auto_continuations_expire_past_three_hours_and_cancel_on_logout() {
+    let (dir, core, upstream, clock) = setup(0x66);
+    let source = upload_large_source(&core, "auto-queue-wait.bin", 0x66);
+    clock.store(BASE_TIME + 60, Ordering::SeqCst);
+
+    // 1. Graceful stop mid-upload while fresh marks `worker_interrupted`.
+    seed_reserved_file_job(
+        &core,
+        "graceful-queue-wait",
+        &source,
+        BASE_TIME as u32,
+        "queued",
+        "preparing",
+        0,
+    );
+    let entered = upstream.arm_hold();
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    entered.recv_timeout(TEST_WAIT).unwrap();
+    core.stopping.store(true, Ordering::SeqCst);
+    upstream.release();
+    wait_idle(&core, "graceful-queue-wait").await;
+    let paused = core.store.media_job("one", "graceful-queue-wait").unwrap();
+    assert_eq!(paused.state, "queued");
+    assert_eq!(paused.phase, "uploading");
+    assert_eq!(
+        paused.error_code.as_deref(),
+        Some(wechat_store::WORKER_INTERRUPTED_ERROR_CODE)
+    );
+
+    // 2. Graceful stop in `readback` while fresh also marks `worker_interrupted`.
+    let mut rb_stop = seed_reserved_file_job(
+        &core,
+        "graceful-rb-wait",
+        &source,
+        BASE_TIME as u32,
+        "running",
+        "readback",
+        1,
+    );
+    rb_stop.uploaded_file = Some(uploaded_large_file(&source, 0x66));
+    core.save_send_plan("one", "graceful-rb-wait", &rb_stop)
+        .unwrap();
+    assert_eq!(
+        core.pause_media_job_on_stop("one", "graceful-rb-wait")
+            .unwrap(),
+        PauseOnStop::Paused
+    );
+    assert_eq!(
+        core.store
+            .media_job("one", "graceful-rb-wait")
+            .unwrap()
+            .error_code
+            .as_deref(),
+        Some(wechat_store::WORKER_INTERRUPTED_ERROR_CODE)
+    );
+
+    // 3. Crash recovery while fresh re-queues with `worker_interrupted`.
+    seed_reserved_file_job(
+        &core,
+        "crash-queue-wait",
+        &source,
+        BASE_TIME as u32,
+        "running",
+        "uploading",
+        1,
+    );
+    let restarted = restart_gracefully(dir.path(), core, upstream.clone(), clock.clone()).await;
+    assert_eq!(
+        restarted
+            .store
+            .media_job("one", "crash-queue-wait")
+            .unwrap()
+            .state,
+        "queued"
+    );
+
+    // All three queued continuations wait past 3h and expire in preflight.
+    clock.store(
+        BASE_TIME + FILE_UPLOAD_CONTINUE_WINDOW_SECONDS,
+        Ordering::SeqCst,
+    );
+    let uploads_before = upstream.upload_calls.load(Ordering::SeqCst);
+    let submits_before = upstream.submit_calls.load(Ordering::SeqCst);
+    assert_eq!(restarted.resume_media_jobs().unwrap(), 3);
+    for id in [
+        "graceful-queue-wait",
+        "graceful-rb-wait",
+        "crash-queue-wait",
+    ] {
+        wait_idle(&restarted, id).await;
+        let row = restarted.store.media_job("one", id).unwrap();
+        assert_eq!(row.state, "needs_review", "{id}");
+        assert_eq!(
+            row.error_code.as_deref(),
+            Some("file_upload_continue_expired"),
+            "{id}"
+        );
+        assert!(!row.retryable, "{id}");
+    }
+    assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), uploads_before);
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), submits_before);
+
+    // 4. A queued paused reserved upload before sign-out cancels cleanly.
+    clock.store(BASE_TIME + 60, Ordering::SeqCst);
+    seed_reserved_file_job(
+        &restarted,
+        "paused-then-logout",
+        &source,
+        BASE_TIME as u32,
+        "running",
+        "uploading",
+        1,
+    );
+    assert_eq!(
+        restarted
+            .pause_media_job_on_stop("one", "paused-then-logout")
+            .unwrap(),
+        PauseOnStop::Paused
+    );
+    restarted
+        .store
+        .begin_logout(
+            &Operation {
+                id: "op-logout-queued".into(),
+                account_id: "one".into(),
+                kind: "logout".into(),
+                state: "queued".into(),
+                result: json!({}),
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+            },
+            b"epoch-queued-logout",
+        )
+        .unwrap();
+    let cancelled = restarted
+        .store
+        .media_job("one", "paused-then-logout")
+        .unwrap();
+    assert_eq!(cancelled.state, "cancelled");
+    assert_eq!(
+        cancelled.error_code.as_deref(),
+        Some("logout_before_submission")
+    );
+    assert!(!cancelled.retryable);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_uninterrupted_large_file_refusal_stays_failed_and_releases_source() {
+    let (_dir, core, upstream, _clock) = setup(0x67);
+    let source = upload_large_source(&core, "first-refused.bin", 0x67);
+    seed_reserved_file_job(
+        &core,
+        "first-refused",
+        &source,
+        BASE_TIME as u32,
+        "queued",
+        "preparing",
+        0,
+    );
+    upstream.reject_submit_code.store(-24, Ordering::SeqCst);
+
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    wait_idle(&core, "first-refused").await;
+
+    let row = core.store.media_job("one", "first-refused").unwrap();
+    assert_eq!(row.state, "failed");
+    assert_eq!(row.phase, "completed");
+    assert_eq!(row.attempts, 1);
+    assert!(!row.retryable);
+    assert_eq!(
+        row.error_code.as_deref(),
+        Some("file_upload_reservation_rejected")
+    );
+    assert_eq!(row.data["result"]["serviceCode"], json!(-24));
+    assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 1);
+    assert!(core.retry_media_job("one", "first-refused").is_err());
+    assert_eq!(core.resume_media_jobs().unwrap(), 0);
+
+    // Retention releases the prepared file for `failed` (`retryable = false`)
+    // jobs after the 24-hour upload grace period.
+    let old_ts = (chrono::Utc::now() - chrono::Duration::hours(25)).to_rfc3339();
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET updated_at=?1 WHERE id='first-refused'",
+            [&old_ts],
+        )
+        .unwrap();
+    assert_eq!(
+        release_finished_uploads_with(&core.store, &core.vault, "one").unwrap(),
+        1
+    );
+    assert!(core.store.media_source_metadata("one", &source.id).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_disk_during_continued_upload_does_not_loop_and_allows_retry() {
+    let (dir, core, upstream, clock) = setup(0x68);
+    let source = upload_large_source(&core, "disk-full.bin", 0x68);
+
+    // Full disk during continued `uploading` settles to `failed` with
+    // `media_storage_full`, does not loop across restarts, and retries cleanly.
+    seed_reserved_file_job(
+        &core,
+        "disk-full-up",
+        &source,
+        BASE_TIME as u32,
+        "queued",
+        "uploading",
+        1,
+    );
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET error_code=?1 WHERE id='disk-full-up'",
+            [wechat_store::WORKER_INTERRUPTED_ERROR_CODE],
+        )
+        .unwrap();
+    core.media_projection_hooks
+        .fail_next_source_write(std::io::ErrorKind::StorageFull);
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    wait_idle(&core, "disk-full-up").await;
+
+    let failed = core.store.media_job("one", "disk-full-up").unwrap();
+    assert_eq!(failed.state, "failed");
+    assert_eq!(failed.phase, "uploading");
+    assert_eq!(failed.attempts, 2);
+    assert!(failed.retryable);
+    assert_eq!(failed.error_code.as_deref(), Some("media_storage_full"));
+    assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(core.resume_media_jobs().unwrap(), 0);
+
+    // Restarting while failed must not loop or re-queue automatically.
+    let restarted = restart_gracefully(dir.path(), core, upstream.clone(), clock.clone()).await;
+    assert_eq!(restarted.resume_media_jobs().unwrap(), 0);
+    assert_eq!(
+        restarted
+            .store
+            .media_job("one", "disk-full-up")
+            .unwrap()
+            .state,
+        "failed"
+    );
+
+    // Manual retry after freeing space finishes on attempt 3 with 0 new reservations.
+    restarted.retry_media_job("one", "disk-full-up").unwrap();
+    wait_idle(&restarted, "disk-full-up").await;
+    let finished = restarted.store.media_job("one", "disk-full-up").unwrap();
+    assert_eq!(finished.state, "accepted");
+    assert_eq!(finished.phase, "completed");
+    assert_eq!(finished.attempts, 3);
+    assert_eq!(finished.error_code, None);
+    assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unrelated_source_errors_stay_in_chain_and_readback_disk_full_retries() {
+    let (_dir, core, upstream, clock) = setup(0x69);
+    let source = upload_large_source(&core, "disk-full-rb.bin", 0x69);
+
+    // 1. Unrelated I/O errors keep their original `std::io::Error` in the chain
+    // and are never misclassified as `source_integrity_failed`.
+    let plan = seed_reserved_file_job(
+        &core,
+        "perm-denied-check",
+        &source,
+        BASE_TIME as u32,
+        "queued",
+        "uploading",
+        1,
+    );
+    core.media_projection_hooks
+        .fail_next_source_write(std::io::ErrorKind::PermissionDenied);
+    let perm_err = core
+        .load_send_source_file("one", "perm-denied-check", &plan)
+        .err()
+        .expect("permission denied must fail source decryption");
+    assert!(
+        perm_err.chain().any(|cause| {
+            cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+        }),
+        "original io::Error must remain in the chain"
+    );
+    assert_eq!(
+        super::super::error_codes::classify_error(&perm_err),
+        "media_processing_failed"
+    );
+    assert!(!codes::SOURCE_INTEGRITY_FAILED.is_in(&perm_err));
+    control_conn(&core)
+        .execute("DELETE FROM media_jobs WHERE id='perm-denied-check'", [])
+        .unwrap();
+
+    // 2. Full disk during continued `readback` stays `failed` + `retryable`
+    // without looping, and retries cleanly even past 3 hours.
+    let mut rb_plan = seed_reserved_file_job(
+        &core,
+        "disk-full-rb",
+        &source,
+        BASE_TIME as u32,
+        "queued",
+        "readback",
+        1,
+    );
+    rb_plan.uploaded_file = Some(uploaded_large_file(&source, 0x69));
+    core.save_send_plan("one", "disk-full-rb", &rb_plan)
+        .unwrap();
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET error_code=?1 WHERE id='disk-full-rb'",
+            [wechat_store::WORKER_INTERRUPTED_ERROR_CODE],
+        )
+        .unwrap();
+    core.media_projection_hooks
+        .fail_next_source_write(std::io::ErrorKind::StorageFull);
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    wait_idle(&core, "disk-full-rb").await;
+    let rb_failed = core.store.media_job("one", "disk-full-rb").unwrap();
+    assert_eq!(rb_failed.state, "failed");
+    assert_eq!(rb_failed.phase, "readback");
+    assert!(rb_failed.retryable);
+    assert_eq!(rb_failed.error_code.as_deref(), Some("media_storage_full"));
+    assert_eq!(core.resume_media_jobs().unwrap(), 0);
+
+    clock.store(
+        BASE_TIME + FILE_UPLOAD_CONTINUE_WINDOW_SECONDS + 7_200,
+        Ordering::SeqCst,
+    );
+    core.retry_media_job("one", "disk-full-rb").unwrap();
+    wait_idle(&core, "disk-full-rb").await;
+    assert_eq!(
+        core.store.media_job("one", "disk-full-rb").unwrap().state,
+        "accepted"
+    );
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 1);
+
+    // 3. Unreserved `uploading` or `submitting` sends hitting `media_storage_full`
+    // stay `needs_review` (`retryable = false`) and refuse retry.
+    let mut unreserved = super::super::tests::file_plan();
+    unreserved.request.source_id = source.id.clone();
+    initialize_file_upload_ids(&mut unreserved, LARGE_FILE_BYTES).unwrap();
+    let sealed = core
+        .vault
+        .seal(
+            "one",
+            "media-job:unres-disk",
+            &serde_json::to_vec(&unreserved).unwrap(),
+        )
+        .unwrap();
+    core.store
+        .create_media_job(
+            "one",
+            "unres-disk",
+            "send:unres-disk",
+            &"7".repeat(64),
+            "send",
+            &json!({"sourceId": source.id}),
+            &sealed,
+        )
+        .unwrap();
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET state='running',phase='uploading',attempts=1 WHERE id='unres-disk'",
+            [],
+        )
+        .unwrap();
+    core.fail_media_job("one", "unres-disk", codes::MEDIA_STORAGE_FULL.as_str())
+        .unwrap();
+    let unres_row = core.store.media_job("one", "unres-disk").unwrap();
+    assert_eq!(unres_row.state, "needs_review");
+    assert!(!unres_row.retryable);
+    assert!(core.retry_media_job("one", "unres-disk").is_err());
+
+    seed_reserved_file_job(
+        &core,
+        "sub-disk",
+        &source,
+        BASE_TIME as u32,
+        "running",
+        "submitting",
+        1,
+    );
+    core.fail_media_job("one", "sub-disk", codes::MEDIA_STORAGE_FULL.as_str())
+        .unwrap();
+    let sub_row = core.store.media_job("one", "sub-disk").unwrap();
+    assert_eq!(sub_row.state, "needs_review");
+    assert!(!sub_row.retryable);
+    assert!(core.retry_media_job("one", "sub-disk").is_err());
+}
+
+#[test]
+fn unmapped_readback_source_error_and_unsafe_storage_never_fall_through() {
+    let (_dir, core, _upstream, _clock) = setup(0x6a);
+    let source = upload_large_source(&core, "rb-unmapped.bin", 0x6a);
+
+    // 1. Set an invalid `media_sources.payload_file` so `media_source_reader`
+    // returns an unmapped error (neither `NotFound` nor `MEDIA_STORAGE_UNSAFE`).
+    // A reserved `readback` job must settle to `needs_review` instead of
+    // falling through to non-reserved stop/recovery.
+    let conn = control_conn(&core);
+    let payload_file: String = conn
+        .query_row(
+            "SELECT payload_file FROM media_sources WHERE id=?1",
+            [&source.id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    conn.execute(
+        "UPDATE media_sources SET payload_file='invalid-name' WHERE id=?1",
+        [&source.id],
+    )
+    .unwrap();
+
+    for (id, signed_out, cancelled, expected_code) in [
+        (
+            "rb-unmapped-stop",
+            false,
+            false,
+            "file_reservation_needs_review",
+        ),
+        (
+            "rb-unmapped-crash",
+            false,
+            false,
+            "file_reservation_needs_review",
+        ),
+        ("rb-unmapped-logout", true, false, "auth_required"),
+        ("rb-unmapped-cancel", false, true, "media_cancelled"),
+    ] {
+        core.store.clear_runtime("one", "logged-out").unwrap();
+        seed_reserved_file_job(
+            &core,
+            id,
+            &source,
+            BASE_TIME as u32,
+            "running",
+            "readback",
+            1,
+        );
+        if cancelled {
+            conn.execute("UPDATE media_jobs SET cancel_requested=1 WHERE id=?1", [id])
+                .unwrap();
+        }
+        if signed_out {
+            core.store.put_runtime("one", "logged-out", b"1").unwrap();
+        }
+        if id == "rb-unmapped-stop" {
+            assert_eq!(
+                core.pause_media_job_on_stop("one", id).unwrap(),
+                PauseOnStop::Settle(codes::FILE_RESERVATION_NEEDS_REVIEW)
+            );
+            core.fail_media_job("one", id, codes::FILE_RESERVATION_NEEDS_REVIEW.as_str())
+                .unwrap();
+        } else {
+            assert_eq!(core.recover_media_jobs("one").unwrap(), 1, "{id}");
+        }
+        let row = core.store.media_job("one", id).unwrap();
+        assert_eq!(row.state, "needs_review", "{id}");
+        assert!(!row.retryable, "{id}");
+        assert_eq!(row.error_code.as_deref(), Some(expected_code), "{id}");
+        conn.execute("DELETE FROM media_jobs WHERE id=?1", [id])
+            .unwrap();
+    }
+    core.store.clear_runtime("one", "logged-out").unwrap();
+    conn.execute(
+        "UPDATE media_sources SET payload_file=?1 WHERE id=?2",
+        rusqlite::params![&payload_file, &source.id],
+    )
+    .unwrap();
+
+    // 2. Replacing the payload file with a directory triggers `media_storage_unsafe`.
+    // Reserved `readback` must settle to `needs_review` consistently across stop,
+    // runtime `fail_media_job`, and crash recovery.
+    let payload_path = core
+        .store
+        .root
+        .join("accounts/one/agent/media")
+        .join(payload_file);
+    std::fs::remove_file(&payload_path).unwrap();
+    std::fs::create_dir(&payload_path).unwrap();
+
+    seed_reserved_file_job(
+        &core,
+        "rb-unsafe-stop",
+        &source,
+        BASE_TIME as u32,
+        "running",
+        "readback",
+        1,
+    );
+    assert_eq!(
+        core.pause_media_job_on_stop("one", "rb-unsafe-stop")
+            .unwrap(),
+        PauseOnStop::Settle(codes::MEDIA_STORAGE_UNSAFE)
+    );
+    core.fail_media_job(
+        "one",
+        "rb-unsafe-stop",
+        codes::MEDIA_STORAGE_UNSAFE.as_str(),
+    )
+    .unwrap();
+    let stop_row = core.store.media_job("one", "rb-unsafe-stop").unwrap();
+    assert_eq!(stop_row.state, "needs_review");
+    assert!(!stop_row.retryable);
+    assert_eq!(stop_row.error_code.as_deref(), Some("media_storage_unsafe"));
+
+    seed_reserved_file_job(
+        &core,
+        "rb-unsafe-crash",
+        &source,
+        BASE_TIME as u32,
+        "running",
+        "readback",
+        1,
+    );
+    assert_eq!(core.recover_media_jobs("one").unwrap(), 1);
+    let crash_row = core.store.media_job("one", "rb-unsafe-crash").unwrap();
+    assert_eq!(crash_row.state, "needs_review");
+    assert!(!crash_row.retryable);
+    assert_eq!(
+        crash_row.error_code.as_deref(),
+        Some("media_storage_unsafe")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn logout_during_rejected_submit_preserves_failed_reservation_state() {
+    let (_dir, core, upstream, _clock) = setup(0x6b);
+    let source = upload_large_source(&core, "logout-rejected.bin", 0x6b);
+    let mut plan = seed_reserved_file_job(
+        &core,
+        "logout-rej",
+        &source,
+        BASE_TIME as u32,
+        "queued",
+        "readback",
+        1,
+    );
+    plan.uploaded_file = Some(uploaded_large_file(&source, 0x6b));
+    core.save_send_plan("one", "logout-rej", &plan).unwrap();
+
+    upstream.reject_submit_code.store(-44, Ordering::SeqCst);
+    let store_for_hook = core.store.clone();
+    *upstream.on_submit.lock().unwrap() = Some(Box::new(move || {
+        store_for_hook
+            .put_runtime("one", "logged-out", b"1")
+            .unwrap();
+    }));
+
+    assert_eq!(core.resume_media_jobs().unwrap(), 1);
+    wait_idle(&core, "logout-rej").await;
+
+    let row = core.store.media_job("one", "logout-rej").unwrap();
+    assert_eq!(row.state, "failed");
+    assert_eq!(row.phase, "completed");
+    assert!(!row.retryable);
+    assert_eq!(
+        row.error_code.as_deref(),
+        Some("file_upload_reservation_rejected")
+    );
+    assert_eq!(row.data["result"]["serviceCode"], json!(-44));
+
+    // Post-settlement `fail_media_job` must be a no-op and `retry_media_job`
+    // must reject `phase = "completed"`.
+    core.fail_media_job("one", "logout-rej", codes::AUTH_REQUIRED.as_str())
+        .unwrap();
+    let after = core.store.media_job("one", "logout-rej").unwrap();
+    assert_eq!(
+        after.error_code.as_deref(),
+        Some("file_upload_reservation_rejected")
+    );
+    assert!(!after.retryable);
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET retryable=1 WHERE id='logout-rej'",
+            [],
+        )
+        .unwrap();
+    assert!(core.retry_media_job("one", "logout-rej").is_err());
 }

@@ -533,6 +533,7 @@ struct ProjectionHookState {
     worker_idle: std::collections::HashMap<String, Vec<tokio::sync::oneshot::Sender<()>>>,
     before_native_account: Option<Box<dyn FnOnce() + Send>>,
     after_native_account: Option<Box<dyn FnOnce() + Send>>,
+    fail_next_source_write: Option<std::io::ErrorKind>,
 }
 
 #[cfg(test)]
@@ -658,6 +659,14 @@ impl ProjectionTestHooks {
         if let Some(hook) = hook {
             hook();
         }
+    }
+
+    pub(crate) fn fail_next_source_write(&self, kind: std::io::ErrorKind) {
+        self.state.lock().unwrap().fail_next_source_write = Some(kind);
+    }
+
+    pub(crate) fn take_source_write_error(&self) -> Option<std::io::ErrorKind> {
+        self.state.lock().unwrap().fail_next_source_write.take()
     }
 }
 

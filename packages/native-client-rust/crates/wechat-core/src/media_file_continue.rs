@@ -31,6 +31,18 @@ pub(super) fn is_reserved_file_plan(plan: &SendPlan) -> bool {
         && plan.reuse_completed_upload.is_none()
 }
 
+fn has_valid_reserved_file_plan(plan: &SendPlan) -> bool {
+    is_reserved_file_plan(plan)
+        && plan
+            .reservation
+            .as_ref()
+            .is_some_and(|reservation| reservation.validate().is_ok())
+        && plan
+            .file_upload_progress_id
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+}
+
 fn check_reservation_age(
     now: i64,
     created_at: u32,
@@ -45,24 +57,33 @@ fn check_reservation_age(
     Ok(())
 }
 
-fn map_source_open_error(error: &anyhow::Error) -> wechat_error::ErrorCode {
+fn map_source_open_error(error: &anyhow::Error) -> Option<wechat_error::ErrorCode> {
+    if codes::MEDIA_STORAGE_UNSAFE.is_in(error) {
+        return None;
+    }
     if codes::MEDIA_SOURCE_MISSING.is_in(error) || codes::MEDIA_NOT_CACHED.is_in(error) {
-        return codes::MEDIA_SOURCE_MISSING;
+        return Some(codes::MEDIA_SOURCE_MISSING);
     }
     if codes::MEDIA_SOURCE_CHANGED.is_in(error) {
-        return codes::MEDIA_SOURCE_CHANGED;
+        return Some(codes::MEDIA_SOURCE_CHANGED);
     }
     if codes::SOURCE_INTEGRITY_FAILED.is_in(error) {
-        return codes::SOURCE_INTEGRITY_FAILED;
+        return Some(codes::SOURCE_INTEGRITY_FAILED);
     }
     for cause in error.chain() {
+        if cause
+            .downcast_ref::<wechat_store::vault::VaultIntegrityError>()
+            .is_some()
+        {
+            return Some(codes::SOURCE_INTEGRITY_FAILED);
+        }
         if let Some(io_err) = cause.downcast_ref::<std::io::Error>() {
             if io_err.kind() == std::io::ErrorKind::NotFound {
-                return codes::MEDIA_SOURCE_MISSING;
+                return Some(codes::MEDIA_SOURCE_MISSING);
             }
         }
     }
-    codes::SOURCE_INTEGRITY_FAILED
+    None
 }
 
 impl Core {
@@ -79,6 +100,42 @@ impl Core {
             .is_some_and(|plan| plan.request.kind == MediaKind::File && plan.reservation.is_some())
     }
 
+    pub(super) fn is_retryable_reserved_uploading_failure(
+        &self,
+        account: &str,
+        row: &MediaJobRecord,
+        code: &str,
+    ) -> bool {
+        code == codes::MEDIA_STORAGE_FULL.as_str()
+            && JobKind::of(&row.kind) == Some(JobKind::Send)
+            && JobPhase::of(&row.phase) == Some(JobPhase::Uploading)
+            && no_final_media_submission(row)
+            && self
+                .open_send_plan(account, row)
+                .is_some_and(|plan| has_valid_reserved_file_plan(&plan))
+    }
+
+    pub(super) fn retry_reserved_or_ordinary_media_job(
+        &self,
+        account: &str,
+        id: &str,
+    ) -> Result<MediaJobRecord> {
+        let row = self.store.media_job(account, id)?;
+        if row.retryable
+            && JobState::of(&row.state) == Some(JobState::Failed)
+            && JobKind::of(&row.kind) == Some(JobKind::Send)
+            && JobPhase::of(&row.phase) == Some(JobPhase::Uploading)
+            && row.attempts < 3
+            && no_final_media_submission(&row)
+            && self
+                .open_send_plan(account, &row)
+                .is_some_and(|plan| has_valid_reserved_file_plan(&plan))
+        {
+            return self.store.retry_reserved_uploading_media_job(account, id);
+        }
+        self.store.retry_media_job(account, id)
+    }
+
     pub(super) fn is_reserved_readback_uncertain(
         &self,
         account: &str,
@@ -90,6 +147,7 @@ impl Core {
             && (code == codes::MEDIA_SOURCE_MISSING.as_str()
                 || code == codes::MEDIA_SOURCE_CHANGED.as_str()
                 || code == codes::SOURCE_INTEGRITY_FAILED.as_str()
+                || code == codes::MEDIA_STORAGE_UNSAFE.as_str()
                 || code == codes::MEDIA_WORKER_STOPPING.as_str()
                 || code == codes::AUTH_REQUIRED.as_str()
                 || code == codes::MEDIA_CANCELLED.as_str())
@@ -147,18 +205,7 @@ impl Core {
         if !is_reserved_file_plan(plan) {
             return ReservedFileContinue::NotApplicable;
         }
-        if !no_final_media_submission(row) {
-            return ReservedFileContinue::NeedsReview(codes::FILE_RESERVATION_NEEDS_REVIEW);
-        }
-        let valid_reservation = plan
-            .reservation
-            .as_ref()
-            .is_some_and(|reservation| reservation.validate().is_ok());
-        let has_progress_id = plan
-            .file_upload_progress_id
-            .as_deref()
-            .is_some_and(|value| !value.is_empty());
-        if !valid_reservation || !has_progress_id {
+        if !no_final_media_submission(row) || !has_valid_reserved_file_plan(plan) {
             return ReservedFileContinue::NeedsReview(codes::FILE_RESERVATION_NEEDS_REVIEW);
         }
         if let Err(code) = check_reservation_age(self.now_unix(), plan.created_at) {
@@ -172,7 +219,15 @@ impl Core {
                 drop(reader);
                 source
             }
-            Err(error) => return ReservedFileContinue::NeedsReview(map_source_open_error(&error)),
+            Err(error) => {
+                return match map_source_open_error(&error) {
+                    Some(code) => ReservedFileContinue::NeedsReview(code),
+                    None if codes::MEDIA_STORAGE_UNSAFE.is_in(&error) => {
+                        ReservedFileContinue::NeedsReview(codes::MEDIA_STORAGE_UNSAFE)
+                    }
+                    None => ReservedFileContinue::NeedsReview(codes::FILE_RESERVATION_NEEDS_REVIEW),
+                };
+            }
         };
         if let Err(code) = self.check_reserved_file_source_binding(account, id, plan, &source) {
             return ReservedFileContinue::NeedsReview(code);
@@ -200,25 +255,21 @@ impl Core {
                         | JobPhase::Readback
                 )
             ) && no_final_media_submission(row)
-                && plan
-                    .reservation
-                    .as_ref()
-                    .is_some_and(|reservation| reservation.validate().is_ok())
-                && plan
-                    .file_upload_progress_id
-                    .as_deref()
-                    .is_some_and(|value| !value.is_empty()),
+                && has_valid_reserved_file_plan(plan),
             codes::FILE_RESERVATION_NEEDS_REVIEW
         );
-        if let Err(code) = check_reservation_age(self.now_unix(), plan.created_at) {
-            bail!(code);
+        if row.error_code.as_deref() == Some(wechat_store::WORKER_INTERRUPTED_ERROR_CODE) {
+            if let Err(code) = check_reservation_age(self.now_unix(), plan.created_at) {
+                bail!(code);
+            }
         }
         Ok(())
     }
 
     /// Open and cryptographically verify a send job's prepared source. For a
-    /// reserved file continuation, maps missing or tampered sources to explicit
-    /// error codes and checks the source against the job's original request hash.
+    /// reserved file continuation, maps known missing/corrupted source errors
+    /// while preserving the original error chain, and leaves unrelated errors
+    /// (such as a full disk while decrypting) untouched.
     pub(super) fn load_send_source_file(
         &self,
         account: &str,
@@ -228,7 +279,15 @@ impl Core {
         let reserved = is_reserved_file_plan(plan);
         let (source, file) = match self.source_file(account, &plan.request.source_id) {
             Ok(pair) => pair,
-            Err(error) if reserved => bail!(map_source_open_error(&error)),
+            Err(error) if reserved => {
+                return Err(match map_source_open_error(&error) {
+                    Some(code) => error.context(code),
+                    None if super::error_codes::is_storage_full_error(&error) => {
+                        error.context(codes::MEDIA_STORAGE_FULL)
+                    }
+                    None => error,
+                });
+            }
             Err(error) => return Err(error),
         };
         if reserved {
@@ -240,8 +299,9 @@ impl Core {
     }
 
     /// Graceful-stop pause hook for `run_media_worker`. Allows a verified fresh
-    /// reserved `File` send in `uploading` to pause to `queued` while keeping
-    /// all other `uploading`, `reserving`, and `submitting` jobs in `needs_review`.
+    /// reserved `File` send in `uploading` or `readback` to pause to `queued`
+    /// while keeping all other `uploading`, `reserving`, and `submitting` jobs
+    /// in `needs_review`.
     pub(super) fn pause_media_job_on_stop(&self, account: &str, id: &str) -> Result<PauseOnStop> {
         let row = self.store.media_job(account, id)?;
         let phase = JobPhase::of(&row.phase);
@@ -259,18 +319,15 @@ impl Core {
                     if row.cancel_requested {
                         return Ok(PauseOnStop::Settle(codes::MEDIA_CANCELLED));
                     }
-                    match self.check_reserved_file_metadata(account, id, &row, &plan) {
-                        ReservedFileContinue::Eligible if phase == Some(JobPhase::Uploading) => {
-                            return self.store.pause_uploading_send_on_stop(account, id);
-                        }
+                    return match self.check_reserved_file_metadata(account, id, &row, &plan) {
                         ReservedFileContinue::Eligible => {
-                            return self.store.pause_media_job_on_stop(account, id);
+                            self.store.pause_reserved_file_send_on_stop(account, id)
                         }
-                        ReservedFileContinue::NeedsReview(code) => {
-                            return Ok(PauseOnStop::Settle(code));
+                        ReservedFileContinue::NeedsReview(code) => Ok(PauseOnStop::Settle(code)),
+                        ReservedFileContinue::NotApplicable => {
+                            Ok(PauseOnStop::Settle(codes::MEDIA_WORKER_STOPPING))
                         }
-                        ReservedFileContinue::NotApplicable => {}
-                    }
+                    };
                 }
             }
         }
