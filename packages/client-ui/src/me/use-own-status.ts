@@ -32,7 +32,7 @@ export type OwnStatusHandle = {
  * Live state hook for the logged-in account's 24-hour personal status.
  * Reads live from WeChat; publish idempotency receipts stay in the daemon sidecar.
  */
-export function useOwnStatus(connection: Connection, accountId: string | null): OwnStatusHandle {
+export function useOwnStatus(connection: Connection, accountId: string | null, connected = true): OwnStatusHandle {
   const [status, setStatusState] = useState<OwnTextStatus | null>(null);
   const [loading, setLoading] = useState(Boolean(accountId));
   const [refreshing, setRefreshing] = useState(false);
@@ -40,6 +40,9 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState("");
   const [routeUnsupported, setRouteUnsupported] = useState(false);
+  const routeUnsupportedRef = useRef(false);
+  routeUnsupportedRef.current = routeUnsupported;
+  const wasConnectedRef = useRef(connected);
   const mountedRef = useRef(true);
   const activeAccountRef = useRef<string | null>(accountId);
   activeAccountRef.current = accountId;
@@ -98,6 +101,7 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
     mountedRef.current = true;
     abortRef.current?.abort();
     requestIdRef.current += 1;
+    routeUnsupportedRef.current = false;
     setStatusState(null);
     setSaving(false);
     setClearing(false);
@@ -113,6 +117,14 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
       abortRef.current?.abort();
     };
   }, [accountId, load]);
+
+  useEffect(() => {
+    const wasConnected = wasConnectedRef.current;
+    wasConnectedRef.current = connected;
+    if (!wasConnected && connected && accountId && routeUnsupportedRef.current) {
+      void load(true);
+    }
+  }, [connected, accountId, load]);
 
   useEffect(
     () => () => {

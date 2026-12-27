@@ -75,6 +75,7 @@ export function OmniSearchDialog({
   account,
   here,
   initialScope,
+  connected = true,
   requests,
   contacts = [],
   suspended,
@@ -90,6 +91,7 @@ export function OmniSearchDialog({
   account: string;
   here: { server: string; account: string };
   initialScope: string;
+  connected?: boolean;
   requests: NativeContactRequest[];
   contacts?: NativeContact[];
   suspended: boolean;
@@ -116,8 +118,8 @@ export function OmniSearchDialog({
   const queryKey = `${account}\0${scope}\0${trimmed}`;
   const lookupKey = `${account}\0${trimmed}`;
 
-  const local = useOmniLocalSearch({ connection, account, query, scope, composing });
-  const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache });
+  const local = useOmniLocalSearch({ connection, account, query, scope, composing, connected });
+  const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache, connected });
   const { invalidateTarget, refreshFound } = wechat;
   const personEntry = wechat.entries.person;
   const foundPerson = personEntry.status === "found" && personEntry.payload.target === "person" ? personEntry.payload.result : null;

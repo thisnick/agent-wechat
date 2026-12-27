@@ -173,8 +173,8 @@ function createFakeConnection(client) {
   };
 }
 
-function OfficialAccountsHarness({ connection, selectedId, onChange }) {
-  onChange(useOfficialAccounts({ connection, account: "acc-1", active: true, selectedId }));
+function OfficialAccountsHarness({ connection, selectedId, connected = true, onChange }) {
+  onChange(useOfficialAccounts({ connection, account: "acc-1", active: true, selectedId, connected }));
   return null;
 }
 
@@ -748,6 +748,137 @@ test("useOfficialAccounts distinguishes older hub 404s from coded 404s, 5xx erro
   assert.equal(itemCalls > 0, true);
   assert.equal(latest.routeUnsupported, false);
   assert.equal(latest.selectedAccount, null);
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts still fetches a deep-linked account when the first list load fails with 5xx", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let itemCalls = 0;
+  const deepLinked = makeAccount("gh_deeplink", "Deep Linked OA");
+  const client = {
+    async officialAccounts() {
+      throw new NativeApiError(503, "service_unavailable");
+    },
+    async officialAccount(_account, id) {
+      itemCalls += 1;
+      assert.equal(id, "gh_deeplink");
+      return deepLinked;
+    },
+    async officialAccountsFeed() {
+      return { items: [makeFeedItem("m_dl", "gh_deeplink", "Deep Link Article")], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const root = createRoot(container);
+
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_deeplink", onChange: (v) => (latest = v) }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+  assert.equal(latest.routeUnsupported, false);
+  assert.ok(latest.accountsError);
+  assert.equal(itemCalls, 1);
+  assert.equal(latest.selectedAccount?.id, "gh_deeplink");
+  assert.equal(latest.selectedAccount?.displayName, "Deep Linked OA");
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts rechecks once on reconnect while routeUnsupported is set, without looping against an older hub", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let upgraded = false;
+  let listCalls = 0;
+  let feedCalls = 0;
+  const client = {
+    async officialAccounts() {
+      listCalls += 1;
+      if (!upgraded) throw new NativeApiError(404, "request_failed");
+      return { items: [makeAccount("gh_alpha", "Alpha OA")], total: 1 };
+    },
+    async officialAccount(_account, id) {
+      return makeAccount(id, "Alpha OA");
+    },
+    async officialAccountsFeed() {
+      feedCalls += 1;
+      if (!upgraded) throw new NativeApiError(404, "request_failed");
+      return { items: [makeFeedItem("m_1", "gh_alpha", "Upgraded Post")], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    latest = value;
+  };
+  const root = createRoot(container);
+
+  // Initial load on older hub -> unsupported, exactly 1 list + 1 feed call.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: true, onChange }));
+  });
+  assert.equal(latest.routeUnsupported, true);
+  assert.equal(listCalls, 1);
+  assert.equal(feedCalls, 1);
+
+  // Disconnect -> no requests.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: false, onChange }));
+  });
+  assert.equal(listCalls, 1);
+  assert.equal(feedCalls, 1);
+
+  // Reconnect while hub is still old -> rechecks once, stays unsupported, no request loop.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: true, onChange }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(latest.routeUnsupported, true);
+  assert.equal(listCalls, 2);
+  assert.equal(feedCalls, 2);
+
+  // Disconnect, upgrade hub, reconnect -> rechecks once and clears notice with loaded data.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: false, onChange }));
+  });
+  upgraded = true;
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: true, onChange }));
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(listCalls, 3);
+  assert.equal(feedCalls, 3);
+  assert.deepEqual(
+    latest.accounts.map((a) => a.id),
+    ["gh_alpha"],
+  );
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_1"],
+  );
 
   await act(async () => {
     root.unmount();

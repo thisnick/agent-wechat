@@ -75,6 +75,13 @@ async function renderNode(t, element) {
   const doc = ensureFakeDom();
   if (typeof globalThis.addEventListener !== "function") globalThis.addEventListener = () => {};
   if (typeof globalThis.removeEventListener !== "function") globalThis.removeEventListener = () => {};
+  if (typeof globalThis.IntersectionObserver !== "function") {
+    globalThis.IntersectionObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
   const container = doc.createElement("div");
   doc.body.appendChild(container);
   const root = createRoot(container);
@@ -138,19 +145,28 @@ function fakeOfficialAccountsState(overrides = {}) {
 
 const dummyConnection = {
   serverId: "srv-1",
-  session: { client: {} },
-  avatars: { get: () => "" },
+  session: {
+    client: {},
+    subscribe: () => () => {},
+    snapshot: () => ({ opening: false }),
+  },
+  avatars: {
+    get: () => "",
+    subscribeKey: () => () => {},
+    pin: () => () => {},
+    request: () => {},
+  },
 };
 
 const here = { server: "srv-1", account: "acc-1" };
 
-function LocalProbe({ connection, account, scope, query, onState }) {
-  onState(useOmniLocalSearch({ connection, account, query, scope, composing: false }));
+function LocalProbe({ connection, account, scope, query, connected = true, onState }) {
+  onState(useOmniLocalSearch({ connection, account, query, scope, composing: false, connected }));
   return null;
 }
 
-function WechatProbe({ connection, account, query, cache, now, onState }) {
-  onState(useOmniWechatLookup({ connection, account, query, cache, now }));
+function WechatProbe({ connection, account, query, cache, now, connected = true, onState }) {
+  onState(useOmniWechatLookup({ connection, account, query, cache, now, connected }));
   return null;
 }
 
@@ -284,6 +300,33 @@ test("OfficialAccountsWorkspace collapses identical ordinary list/feed errors in
   assert.equal(distinctAlerts.length, 2);
   assert.match(textOf(distinctAlerts[0]), /Couldn’t load Official Accounts/);
   assert.match(textOf(distinctAlerts[1]), /Couldn’t load articles/);
+
+  // Deep-linked account profile card still renders below an ordinary list error.
+  await ws.rerender(
+    createElement(OfficialAccountsWorkspace, {
+      connection: dummyConnection,
+      here,
+      view: { name: "official-account", ...here, officialAccount: "gh_deeplink" },
+      officialAccounts: fakeOfficialAccountsState({
+        accountsError: "agent-wechat hub request failed (service_unavailable).",
+        selectedAccount: {
+          id: "gh_deeplink",
+          displayName: "Deep Linked OA",
+          kind: "subscription",
+          followed: true,
+          starred: false,
+          pinned: false,
+          muted: false,
+          hasMenu: false,
+          menuItemCount: 0,
+        },
+      }),
+      onOpenChat: () => {},
+    }),
+  );
+  assert.equal(findAll(ws.container, (n) => n.getAttribute("role") === "alert").length, 1);
+  assert.match(textOf(ws.container), /Deep Linked OA/);
+  assert.match(textOf(ws.container), /Open chat/);
 });
 
 test("MeStatusCard renders a calm notice without Set status or Retry when status route is unsupported", async (t) => {
@@ -760,4 +803,168 @@ test("OmniSearch suppresses older-hub 404/400 errors in All scope, shows calm no
     await settle();
   });
   assert.equal(wechatLatest.entries.official_account.status, "found");
+});
+
+test("OmniSearch clears stale unsupported state on reconnect after a hub upgrade without looping", async (t) => {
+  let upgraded = false;
+  let oaCalls = 0;
+  let favCalls = 0;
+  let lookupCalls = 0;
+  const fakeConnection = {
+    session: {
+      snapshot: () => ({ account: "acc-1", accounts: [], threads: [], contacts: [] }),
+      client: {
+        contacts: async () => ({ items: [], nextCursor: null }),
+        groups: async () => ({ items: [], nextCursor: null }),
+        officialAccounts: async () => {
+          oaCalls += 1;
+          if (!upgraded) throw new NativeApiError(404, "request_failed");
+          return {
+            items: [{ id: "gh_harbour", displayName: "Harbour Weather", kind: "subscription", starred: false }],
+            nextCursor: null,
+          };
+        },
+        officialAccountsFeed: async () => ({ items: [], nextCursor: null }),
+        searchMessages: async () => ({ items: [], nextCursor: null }),
+        favorites: async () => {
+          favCalls += 1;
+          if (!upgraded) throw new NativeApiError(400, "request_failed");
+          return {
+            items: [{ id: 7, type: "note", title: "Harbour notes", updatedAt: "2026-12-25T00:00:00Z" }],
+            nextCursor: null,
+          };
+        },
+        moments: async () => ({ items: [], next: null }),
+        searchContacts: async () => {
+          throw new NativeApiError(404, "contact_not_found");
+        },
+        searchOfficialAccounts: async () => {
+          lookupCalls += 1;
+          if (!upgraded) throw new NativeApiError(404, "request_failed");
+          return {
+            id: "gh_harbour",
+            displayName: "Harbour Weather",
+            kind: "subscription",
+            followed: false,
+            expiresAt: 1_900_000_000,
+          };
+        },
+      },
+    },
+  };
+
+  // 1. Local search: unsupported on old hub -> reconnect to still-old hub rechecks once (no loop) -> reconnect after upgrade populates hits.
+  let localLatest = null;
+  const onLocalState = (next) => {
+    localLatest = next;
+  };
+  const localProbe = await renderNode(
+    t,
+    createElement(LocalProbe, { connection: fakeConnection, account: "acc-1", scope: "all", query: "harbour", connected: true, onState: onLocalState }),
+  );
+  await act(async () => {
+    await settle();
+  });
+  assert.equal(localLatest.pages.officialAccounts?.unsupported, true);
+  assert.equal(localLatest.pages.favorites?.unsupported, true);
+  assert.equal(oaCalls, 1);
+  assert.equal(favCalls, 1);
+
+  // Disconnect -> no requests.
+  await localProbe.rerender(
+    createElement(LocalProbe, { connection: fakeConnection, account: "acc-1", scope: "all", query: "harbour", connected: false, onState: onLocalState }),
+  );
+  assert.equal(oaCalls, 1);
+  assert.equal(favCalls, 1);
+
+  // Reconnect to still-old hub -> rechecks once each, stays unsupported, no loop.
+  await localProbe.rerender(
+    createElement(LocalProbe, { connection: fakeConnection, account: "acc-1", scope: "all", query: "harbour", connected: true, onState: onLocalState }),
+  );
+  await act(async () => {
+    await settle(40);
+  });
+  assert.equal(localLatest.pages.officialAccounts?.unsupported, true);
+  assert.equal(localLatest.pages.favorites?.unsupported, true);
+  assert.equal(oaCalls, 2);
+  assert.equal(favCalls, 2);
+
+  // Disconnect, upgrade hub, reconnect -> rechecks once, clears unsupported, populates hits.
+  await localProbe.rerender(
+    createElement(LocalProbe, { connection: fakeConnection, account: "acc-1", scope: "all", query: "harbour", connected: false, onState: onLocalState }),
+  );
+  upgraded = true;
+  await localProbe.rerender(
+    createElement(LocalProbe, { connection: fakeConnection, account: "acc-1", scope: "all", query: "harbour", connected: true, onState: onLocalState }),
+  );
+  await act(async () => {
+    await settle();
+  });
+  assert.equal(localLatest.pages.officialAccounts?.unsupported, undefined);
+  assert.equal(localLatest.pages.favorites?.unsupported, undefined);
+  assert.equal(oaCalls, 3);
+  assert.equal(favCalls, 3);
+  assert.ok(localLatest.hits.some((hit) => hit.kind === "officialAccounts" && hit.id === "gh_harbour"));
+  assert.ok(localLatest.hits.some((hit) => hit.kind === "favorites" && hit.id === "7"));
+
+  // 2. WeChat lookup: "unsupported" resets to "idle" on reconnect without firing an automatic WeChat API call.
+  upgraded = false;
+  let fakeNow = 1_700_000_000_000;
+  const cache = new OmniWechatCache();
+  let wechatLatest = null;
+  const onWechatState = (next) => {
+    wechatLatest = next;
+  };
+  const wechatProbe = await renderNode(
+    t,
+    createElement(WechatProbe, {
+      connection: fakeConnection,
+      account: "acc-1",
+      query: "harbour",
+      cache,
+      now: () => fakeNow,
+      connected: true,
+      onState: onWechatState,
+    }),
+  );
+  await act(async () => {
+    wechatLatest.lookup("official_account");
+    await settle();
+  });
+  assert.equal(wechatLatest.entries.official_account.status, "unsupported");
+  assert.equal(lookupCalls, 1);
+
+  await wechatProbe.rerender(
+    createElement(WechatProbe, {
+      connection: fakeConnection,
+      account: "acc-1",
+      query: "harbour",
+      cache,
+      now: () => fakeNow,
+      connected: false,
+      onState: onWechatState,
+    }),
+  );
+  upgraded = true;
+  await wechatProbe.rerender(
+    createElement(WechatProbe, {
+      connection: fakeConnection,
+      account: "acc-1",
+      query: "harbour",
+      cache,
+      now: () => fakeNow,
+      connected: true,
+      onState: onWechatState,
+    }),
+  );
+  assert.equal(wechatLatest.entries.official_account.status, "idle");
+  assert.equal(lookupCalls, 1);
+
+  fakeNow += 5_000;
+  await act(async () => {
+    wechatLatest.lookup("official_account");
+    await settle();
+  });
+  assert.equal(wechatLatest.entries.official_account.status, "found");
+  assert.equal(lookupCalls, 2);
 });

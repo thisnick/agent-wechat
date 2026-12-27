@@ -107,11 +107,13 @@ export function useOfficialAccounts({
   account,
   active,
   selectedId,
+  connected = true,
 }: {
   connection: Connection;
   account: string | null;
   active: boolean;
   selectedId: string | null;
+  connected?: boolean;
 }): OfficialAccountsState {
   const { session } = connection;
   const [accounts, setAccounts] = useState<OfficialAccount[]>([]);
@@ -171,6 +173,7 @@ export function useOfficialAccounts({
     silentFeedRequestRef.current += 1;
     feedPagedRef.current = false;
     loadingMoreRef.current = false;
+    routeUnsupportedRef.current = false;
     setAccounts([]);
     setAccountsLoading(false);
     setAccountsLoaded(false);
@@ -371,7 +374,7 @@ export function useOfficialAccounts({
 
   useEffect(() => {
     const request = ++fallbackRequestRef.current;
-    if (!active || !account || !selectedId || inListSelected || accountsLoading || !accountsLoaded || routeUnsupported) {
+    if (!active || !account || !selectedId || inListSelected || accountsLoading || (!accountsLoaded && !accountsError) || routeUnsupported) {
       setFallbackAccount(null);
       setFallbackLoading(false);
       return;
@@ -391,7 +394,21 @@ export function useOfficialAccounts({
         setFallbackAccount(null);
         setFallbackLoading(false);
       });
-  }, [active, account, selectedId, inListSelected, accountsLoading, accountsLoaded, routeUnsupported, session.client]);
+  }, [active, account, selectedId, inListSelected, accountsLoading, accountsLoaded, accountsError, routeUnsupported, session.client]);
+
+  const wasConnectedRef = useRef(connected);
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    const wasConnected = wasConnectedRef.current;
+    const wasActive = wasActiveRef.current;
+    wasConnectedRef.current = connected;
+    wasActiveRef.current = active;
+    if (!wasConnected && connected && wasActive && active && account && routeUnsupportedRef.current) {
+      const generation = generationRef.current;
+      void fetchAccounts(account, generation, true);
+      void fetchFeed(account, generation, selectedIdRef.current, { silent: true });
+    }
+  }, [connected, active, account, fetchAccounts, fetchFeed]);
 
   useEffect(() => {
     if (!account) return;

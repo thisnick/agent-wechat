@@ -75,18 +75,23 @@ export function useOmniLocalSearch({
   query,
   scope,
   composing,
+  connected = true,
 }: {
   connection: Connection;
   account: string;
   query: string;
   scope: OmniScope;
   composing: boolean;
+  connected?: boolean;
 }): OmniLocalSearchState {
   const search = query.trim();
   const requestKey = `${account}\0${scope}\0${search}`;
   const [hits, setHits] = useState<LocalHit[]>([]);
   const [hitsKey, setHitsKey] = useState<string | null>(null);
   const [pages, setPages] = useState<Partial<Record<LocalSearchSource, SourcePageState>>>({});
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
+  const wasConnectedRef = useRef(connected);
   const [debouncing, setDebouncing] = useState(false);
   const [favoritesCoverage, setFavoritesCoverage] = useState<FavoritesCoverage | null>(null);
   const [momentsCoverage, setMomentsCoverage] = useState<MomentsCoverage | null>(null);
@@ -127,6 +132,7 @@ export function useOmniLocalSearch({
           nextCursor: cursors.get(source) ?? null,
           loading: true,
           error: "",
+          unsupported: current[source]?.unsupported,
           scanComplete: current[source]?.scanComplete,
         },
       }));
@@ -211,6 +217,7 @@ export function useOmniLocalSearch({
         setHits([]);
         setHitsKey(sources.length === 0 ? requestKey : null);
       }
+      pagesRef.current = {};
       setPages({});
       setFavoritesCoverage(null);
       setMomentsCoverage(null);
@@ -224,6 +231,7 @@ export function useOmniLocalSearch({
     };
 
     if (isTypingUpdate && sources.length > 0) {
+      pagesRef.current = {};
       setDebouncing(true);
       const timer = setTimeout(start, LOCAL_SEARCH_DEBOUNCE_MS);
       return () => {
@@ -237,6 +245,18 @@ export function useOmniLocalSearch({
       abort.abort();
     };
   }, [connection, account, search, scope, composing, requestKey]);
+
+  useEffect(() => {
+    const wasConnected = wasConnectedRef.current;
+    wasConnectedRef.current = connected;
+    if (wasConnected || !connected || composing) return;
+    const unsupportedSources = (Object.entries(pagesRef.current) as [LocalSearchSource, SourcePageState | undefined][])
+      .filter(([, page]) => Boolean(page?.unsupported))
+      .map(([source]) => source);
+    for (const source of unsupportedSources) {
+      readMoreRef.current(source);
+    }
+  }, [connected, composing]);
 
   const anyLoading = debouncing || Object.values(pages).some((page) => page?.loading);
   const pending = hitsKey !== requestKey;
