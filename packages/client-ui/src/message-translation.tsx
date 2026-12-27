@@ -12,8 +12,8 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { Connection } from "./connection.ts";
-import { emojiText } from "./emoji-text.ts";
 import { t } from "./i18n.ts";
+import { MessageText } from "./message-text.tsx";
 import { isMessageAnchorVisible } from "./message-menu-position.ts";
 import {
   canTranslateMessage,
@@ -384,7 +384,9 @@ export function MessageTranslationPanel({ message, connection }: { message: Nati
 
       {hasTranslation && translation && (
         <>
-          <p className="translation-text">{emojiText(translation.text)}</p>
+          <p className="translation-text">
+            <MessageText text={translation.text} />
+          </p>
           <div className="translation-foot">
             <TranslationLanguagePicker
               activeCode={activeCode}

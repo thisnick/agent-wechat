@@ -1,21 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { messagePresentation, recallText, textMessageLink, textUnavailable } from "../src/message-presentation.ts";
+import { messagePresentation, recallText, textUnavailable } from "../src/message-presentation.ts";
+import { splitMessageText } from "../src/message-text-links.ts";
 import { formatSummaryPreview } from "../src/message-summary-text.ts";
 
-test("application text shares display as text and only whole safe URLs become links", () => {
+test("application text shares display as text and inline links use validated http(s) URLs", () => {
   const message = {
     type: 49,
     appMessageType: 1,
     body: "https://example.com/article?a=1&b=2",
   };
   assert.equal(messagePresentation(message), "text");
-  assert.equal(textMessageLink(message).href, message.body);
-  for (const body of ["Shared text", "https://example.com/ with a comment", "javascript:alert(1)", "https://user:password@example.com/"])
-    assert.equal(textMessageLink({ ...message, body }), null);
+  assert.deepEqual(splitMessageText(message.body), [{ kind: "link", start: 0, text: message.body, href: message.body }]);
+  for (const body of ["Shared text", "javascript:alert(1)", "https://user:password@example.com/"]) {
+    assert.deepEqual(splitMessageText(body), [{ kind: "text", start: 0, text: body }]);
+  }
   for (const body of [null, "", "   "]) assert.equal(messagePresentation({ ...message, body }), "unsupported");
   assert.equal(messagePresentation({ ...message, recall: {} }), "recalled");
-  assert.equal(textMessageLink({ ...message, recall: {} }), null);
 });
 
 test("a text share whose text could not be read is told apart from an unknown kind", () => {
@@ -58,7 +59,6 @@ test("a file still uploading is a summary card until the file replaces it", () =
 test("static locations use a card without map downloads and recalls suppress coordinates", () => {
   const message = { type: 48, location: { latitude: 12.5, longitude: -45.25 }, body: "[Location]\nExample park\nLatitude: 12.5\nLongitude: -45.25" };
   assert.equal(messagePresentation(message), "location");
-  assert.equal(textMessageLink(message), null);
   assert.equal(messagePresentation({ ...message, location: null }), "unsupported");
   assert.equal(messagePresentation({ ...message, body: null }), "unsupported");
   assert.equal(messagePresentation({ ...message, recall: {} }), "recalled");
@@ -67,7 +67,7 @@ test("static locations use a card without map downloads and recalls suppress coo
 test("plain system notices do not use chat bubbles or clickable message text", () => {
   const notice = { type: 10000, senderId: "transport-peer", direction: "incoming", body: "Location sharing has ended." };
   assert.equal(messagePresentation(notice), "system");
-  assert.equal(textMessageLink({ ...notice, body: "https://example.invalid" }), null);
+  assert.equal(messagePresentation({ ...notice, body: "https://example.invalid" }), "system");
   assert.equal(messagePresentation({ ...notice, recall: {} }), "recalled");
 });
 
@@ -169,7 +169,6 @@ test("typed message summaries render via summary presentation and never linkify"
   ];
   for (const msg of summaries) {
     assert.equal(messagePresentation(msg), "summary");
-    assert.equal(textMessageLink(msg), null);
   }
   assert.equal(messagePresentation({ type: 11000, body: "" }), "unsupported");
   assert.equal(messagePresentation({ type: 49, appMessageType: 2003, body: null }), "unsupported");

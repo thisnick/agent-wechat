@@ -2,9 +2,9 @@ import { useState } from "react";
 import type { MessageSummary, NativeMessage } from "@agent-wechat/shared";
 import { ListOrdered } from "lucide-react";
 import type { Connection } from "./connection.ts";
-import { emojiText } from "./emoji-text.ts";
 import { GroupNoteDialog } from "./group-note-dialog.tsx";
 import { t } from "./i18n.ts";
+import { MessageText } from "./message-text.tsx";
 import "./group-note.css";
 
 export type GroupNoteSummary = Extract<MessageSummary, { kind: "group_note" }>;
@@ -46,7 +46,9 @@ export function GroupNoteBubble({ message, connection }: { message: NativeMessag
   const joinable = !!snapshot?.account && canSendGroupNote(snapshot.capabilities, message.threadId);
   return (
     <div className="bubble group-note">
-      <p>{emojiText(message.body?.trim() ? message.body : groupNoteText(message.summary))}</p>
+      <p>
+        <MessageText text={message.body?.trim() ? message.body : groupNoteText(message.summary)} />
+      </p>
       <div className="group-note-foot">
         <span className="group-note-count">
           <ListOrdered size={12} aria-hidden="true" />

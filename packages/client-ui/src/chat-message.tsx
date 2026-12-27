@@ -13,8 +13,9 @@ import { formatLocale, t } from "./i18n.ts";
 import { LocationMessage } from "./location-message.tsx";
 import { MediaCard } from "./media.tsx";
 import { MessageActions } from "./message-actions.tsx";
-import { messagePresentation, recallText, textMessageLink, textUnavailable } from "./message-presentation.ts";
+import { messagePresentation, recallText, textUnavailable } from "./message-presentation.ts";
 import { MessageSummaryCard } from "./message-summary.tsx";
+import { MessageText } from "./message-text.tsx";
 import { MessageTranslationPanel } from "./message-translation.tsx";
 import { messageDate as date, messageTime as time } from "./message-time.ts";
 import { PatLine } from "./pat-line.tsx";
@@ -186,7 +187,9 @@ export function Pending({
     >
       <div className="bubble">
         {send.quote && <PendingQuote preview={send.quotePreview} />}
-        <p>{emojiText(send.text)}</p>
+        <p>
+          <MessageText text={send.text} />
+        </p>
       </div>
     </PendingMessage>
   );
@@ -246,7 +249,6 @@ export function Message({
   const article = useRef<HTMLElement>(null);
   const own = m.direction === "outgoing";
   const presentation = messagePresentation(m);
-  const textLink = textMessageLink(m);
   if (presentation === "system") {
     return (
       <SystemNotice
@@ -318,13 +320,7 @@ export function Message({
             ) : presentation === "text" ? (
               <div className="bubble">
                 <p data-partial-quote-message-id={canPartialQuoteMessage(m) ? m.id : undefined}>
-                  {textLink ? (
-                    <a href={textLink.href} target="_blank" rel="noopener noreferrer">
-                      {m.body}
-                    </a>
-                  ) : (
-                    emojiText(m.body || (m.type >= 10000 ? t("main.systemMessage") : ""))
-                  )}
+                  <MessageText text={m.body || (m.type >= 10000 ? t("main.systemMessage") : "")} />
                 </p>
                 <MessageTranslationPanel message={m} connection={connection} />
               </div>
@@ -343,7 +339,7 @@ export function Message({
                   </div>
                 )}
                 <p data-partial-quote-message-id={presentation === "reply" && canPartialQuoteMessage(m) ? m.id : undefined}>
-                  {emojiText(m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable")))}
+                  <MessageText text={m.body || (presentation === "reply" ? t("main.replyTextUnavailable") : t("main.forwardedContentUnavailable"))} />
                 </p>
                 {presentation === "reply" && <MessageTranslationPanel message={m} connection={connection} />}
               </div>
