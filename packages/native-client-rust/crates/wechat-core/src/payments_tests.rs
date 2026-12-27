@@ -536,12 +536,17 @@ fn transfer_notice_with_xml_1_0_controls_in_display_name_is_stored_and_preserved
             .is_none());
         assert_eq!(by_server(&core, "peer", server)["body"], notice);
     }
-    for bad in [
-        '\u{0000}', '\u{0001}', '\u{000b}', '\u{001f}', '\u{fffe}', '\u{ffff}',
-    ] {
+    for bad in ['\u{0000}', '\u{0001}', '\u{000b}', '\u{001f}'] {
         assert_eq!(
             notice_row(&format!("\"{bad}Ann\" received your transfer")),
             None
         );
+    }
+    // The row is XML, which can't hold these two, so they are left out of it.
+    let clean = notice_row("\"Ann\" received your transfer");
+    assert!(clean.is_some());
+    for left_out in ['\u{fffe}', '\u{ffff}'] {
+        let notice = format!("\"{left_out}Ann\" received your transfer");
+        assert_eq!(notice_row(&notice), clean);
     }
 }

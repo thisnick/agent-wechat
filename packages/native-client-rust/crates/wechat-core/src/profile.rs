@@ -644,11 +644,15 @@ fn detect_image_media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The text of a notice that is stored as text, not XML. Names in it may hold any character but
+/// the C0 controls other than tab and line breaks.
 pub(crate) fn plain_system_notice(text: &str) -> Option<&str> {
     (!text.trim().is_empty()
         && text.len() <= 16 * 1024
         && !crate::system_notices::is_raw_markup(text)
-        && text.chars().all(crate::xml_writer::is_xml_1_0_char))
+        && !text
+            .chars()
+            .any(|c| c < ' ' && !matches!(c, '\n' | '\r' | '\t')))
     .then_some(text)
 }
 

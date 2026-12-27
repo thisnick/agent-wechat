@@ -415,7 +415,8 @@ fn plain_system_notice_updates_preview_without_raising_unread() {
 #[test]
 fn template_and_plain_notices_accept_xml_1_0_controls_in_names_and_reject_disallowed_chars() {
     let (_temp, core) = joined_fixture();
-    for (index, ch) in ['\u{007f}', '\u{0085}', '\u{009f}'].into_iter().enumerate() {
+    let names = ['\u{007f}', '\u{0085}', '\u{009f}'];
+    for (index, ch) in names.into_iter().enumerate() {
         let server_id = 990 + index as u64;
         let xml = RENAME_XML
             .replace("Ada", &format!("{ch}Ada"))
@@ -449,7 +450,11 @@ fn template_and_plain_notices_accept_xml_1_0_controls_in_names_and_reject_disall
         let id = crate::message_id(&rows[0].id).unwrap();
         let expected = format!("\"{ch}Ada\" changed the group name to \"{ch}Team\"");
         assert_eq!(core.message("one", &id).unwrap()["body"], expected);
+    }
 
+    // A plain notice is text rather than XML, so it may also hold the two noncharacters.
+    let names = names.into_iter().chain(['\u{fffe}', '\u{ffff}']);
+    for (index, ch) in names.enumerate() {
         let plain_server_id = 1000 + index as u64;
         let plain = format!("\"{ch}Ada\" joined the group chat");
         core.apply_sync_command(
@@ -479,7 +484,8 @@ fn template_and_plain_notices_accept_xml_1_0_controls_in_names_and_reject_disall
         '\u{0000}', '\u{0001}', '\u{000b}', '\u{001f}', '\u{fffe}', '\u{ffff}',
     ] {
         let plain = format!("\"{bad}Ada\" joined the group chat");
-        assert!(crate::profile::plain_system_notice(&plain).is_none());
+        let shown = crate::profile::plain_system_notice(&plain);
+        assert_eq!(shown.is_some(), bad >= '\u{fffe}', "U+{:04X}", bad as u32);
         let xml = RENAME_XML.replace("Ada", &format!("{bad}Ada"));
         assert!(crate::template_notices::stored_notice(&xml).is_none());
     }
