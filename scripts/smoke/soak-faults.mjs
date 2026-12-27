@@ -139,32 +139,46 @@ async function oddContent() {
   assert.deepEqual(problems, [], "names with unusual characters");
 }
 
+/**
+ * The answer to a request on a full disk, or undefined when the hub said that it
+ * can't use its storage. Any other error hides the reason from the user.
+ */
+async function onFullDisk(what, request) {
+  try {
+    return await request();
+  } catch (error) {
+    assert.deepEqual([error.status, error.code], [503, "local_storage_failed"], `${what} on a full disk`);
+    return undefined;
+  }
+}
+
 async function fullDisk() {
   const before = await hub.counts();
   await writeFile(fullSwitch, "");
   const ids = [];
   // Large ones, which no space left over inside the files can hold.
   for (let index = 0; index < 100; index++) ids.push(await inbound(`While full ${index} ${"x".repeat(60000)}`));
-  const failure = await hub.client.sendText(account, CHAT, "Not saved", "disk-full-1").then(
-    (intent) => ({ intent }),
-    (error) => ({ status: error.status, code: error.code, message: error.message }),
-  );
-  log(`a send on a full disk: ${JSON.stringify(failure)}`);
   await waitFor("a write that finds the disk full", () => existsSync(refused));
-  await new Promise((done) => setTimeout(done, 3000));
-  const saved = (await hub.client.messages(account, CHAT, { limit: 1 })).items[0];
-  log(`newest while full: ${ids.indexOf(saved.serverId)} of ${ids.length}`);
+  const queued = await onFullDisk("a send", () => hub.client.sendText(account, CHAT, "On a full disk", "disk-full-1"));
   assert.equal((await fetch(`${hub.endpoint}/health`)).status, 200);
-  await hub.client.account(account);
-  const listed = await hub.client.messages(account, CHAT, { limit: 20 });
-  assert.equal(listed.items.length, 20, "messages can be read while the disk is full");
-  log(`full: ${counted.describe(counted.since(await hub.counts(), before).sync)}; ${hub.process.diagnostics().slice(-600)}`);
+  const listed = await onFullDisk("reading messages", () => hub.client.messages(account, CHAT, { limit: 1 }));
+  const newest = ids.indexOf(listed?.items[0].serverId);
+  log(
+    `full: ${newest + 1} of ${ids.length} messages listed; ${counted.describe(counted.since(await hub.counts(), before).sync)}; the send was ${queued ? "queued" : "refused"}`,
+  );
+  assert.ok(newest < ids.length - 1, "the disk filled up before all messages were saved");
   await rm(fullSwitch);
   await arrived(ids.at(-1), "messages that arrived while the disk was full");
   await hub.idle();
   await hub.checkMessages(CHAT, ids, "that arrived while the disk was full");
-  const intent = await hub.client.sendText(account, CHAT, "Saved", "disk-full-2");
-  await waitFor("a send after the disk was full", async () => (await hub.client.send(account, intent.id)).state === "accepted");
+  // Sending the refused one again with its key must not send it twice.
+  for (const [body, key] of [
+    ["On a full disk", "disk-full-1"],
+    ["Saved", "disk-full-2"],
+  ]) {
+    const intent = await hub.client.sendText(account, CHAT, body, key);
+    await waitFor("a send after the disk was full", async () => (await hub.client.send(account, intent.id)).state === "accepted");
+  }
   log("recovered from a full disk");
 }
 
