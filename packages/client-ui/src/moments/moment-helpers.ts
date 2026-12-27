@@ -1,4 +1,4 @@
-import type { Moment, MomentLike, MomentLocation, NativeContact } from "@agent-wechat/shared";
+import type { Moment, MomentComment, MomentLike, MomentLocation, NativeContact } from "@agent-wechat/shared";
 import { formatLocale, t } from "../i18n.ts";
 import { sharedLinkTarget } from "../shared-link-target.ts";
 import type { Account } from "../session.ts";
@@ -30,6 +30,17 @@ export function resolveMomentAuthor(username: string, fallbackName: string | nul
   }
   if (fallbackName?.trim()) return fallbackName.trim();
   return username;
+}
+
+/** Everyone a post names: its author, who liked it, and who commented or was replied to. */
+export function momentPeople(post: Pick<Moment, "author" | "likes" | "comments">): string[] {
+  const commenters = post.comments.flatMap((comment) => [comment.user, comment.replyTo?.user]);
+  return [...new Set([post.author, ...post.likes.map((like) => like.user), ...commenters])].filter((user): user is string => !!user);
+}
+
+/** Name the person a comment replies to, whose own comment on the post also carries it. */
+export function resolveReplyTarget(user: string, comments: readonly MomentComment[], contacts: readonly NativeContact[], account?: Account): string {
+  return resolveMomentAuthor(user, comments.find((comment) => comment.user === user)?.name, contacts, account);
 }
 
 /** Format a Moments Unix timestamp as a concise relative string for feed cards and comments. */

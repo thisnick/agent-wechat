@@ -9,7 +9,7 @@ import type { Account } from "../session.ts";
 import { CloseButton } from "../ui.tsx";
 import { MomentCommentController, type MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { momentErrorMessage } from "./moment-errors.ts";
-import { formatMomentTime, resolveMomentAuthor } from "./moment-helpers.ts";
+import { formatMomentTime, resolveMomentAuthor, resolveReplyTarget } from "./moment-helpers.ts";
 
 /** Renders up to two comments plus a "View all N comments" link on feed cards. */
 export function MomentCommentPreview({
@@ -32,7 +32,7 @@ export function MomentCommentPreview({
       {shown.map((comment) => {
         const author = resolveMomentAuthor(comment.user, comment.name, contacts, account);
         const replyUser = comment.replyTo?.user;
-        const replyTarget = replyUser ? resolveMomentAuthor(replyUser, null, contacts, account) : null;
+        const replyTarget = replyUser ? resolveReplyTarget(replyUser, comments, contacts, account) : null;
         return (
           <div key={comment.id} className="moments-comment-preview-row">
             <div className="moments-comment-preview-body">
@@ -118,7 +118,7 @@ export function MomentCommentThread({
         post.comments.map((comment) => {
           const author = resolveMomentAuthor(comment.user, comment.name, contacts, account);
           const replyUser = comment.replyTo?.user;
-          const replyTarget = replyUser ? resolveMomentAuthor(replyUser, null, contacts, account) : null;
+          const replyTarget = replyUser ? resolveReplyTarget(replyUser, post.comments, contacts, account) : null;
           const isOwn = Boolean(ownUsername) && comment.user === ownUsername;
           const confirming = confirmDeleteId === comment.id;
           return (

@@ -10,6 +10,7 @@ import { OwnProfileHero } from "../me/own-profile-hero.tsx";
 import { useOwnProfile } from "../me/use-own-profile.ts";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
+import { usePeople } from "../session-people.ts";
 import { useMomentComposer } from "./moment-composer-context.tsx";
 import { formatMomentDuration, groupMomentsByMonth, resolveMomentAuthor } from "./moment-helpers.ts";
 import { MomentMediaTile } from "./moment-media.tsx";
@@ -88,6 +89,7 @@ export function MomentsAlbum({
     void list.refresh();
   };
 
+  usePeople(connection.session, [username]);
   const contact = contacts.find((item) => item.id === username || item.username === username);
   const authorName = resolveMomentAuthor(username, list.items[0]?.authorName, contacts, account);
   const pinnedPosts = list.pinned;

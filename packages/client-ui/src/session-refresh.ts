@@ -21,7 +21,7 @@ export async function inventory<T>(read: (cursor?: string) => Promise<NativePage
   let next: string | undefined;
   let boundary = "0";
   const seen = new Set<string>();
-  for (let pageNumber = 0; pageNumber < 500; pageNumber++) {
+  while (true) {
     if (shouldStop?.()) return { items: [], cursor: boundary };
     const page = await read(next);
     if (!next) boundary = page.asOfEventCursor ?? "0";
@@ -35,7 +35,6 @@ export async function inventory<T>(read: (cursor?: string) => Promise<NativePage
     seen.add(page.nextCursor);
     next = page.nextCursor;
   }
-  throw new Error("Inventory exceeds the supported view size");
 }
 
 /**
@@ -442,6 +441,12 @@ export class SessionRefreshCoordinator {
       }
     })();
     return result;
+  }
+
+  /** Resolves once the catalog pass now waiting or running has ended, whatever its outcome. */
+  async catalogIdle(): Promise<void> {
+    const work = this.catalogWork;
+    if (work) await addWaiter(work.waiters, work.completedPass + 1).catch(() => {});
   }
 
   private async pauseCatalogDebounce(work: CatalogWork): Promise<void> {

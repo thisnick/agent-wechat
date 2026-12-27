@@ -22,6 +22,7 @@ import { canReply } from "./reply.ts";
 import { isMediaReply, pendingQuotePreview, quoteTargetMatches } from "./quote-preview.ts";
 import { buildQuoteSendReference, unwrapReplyDraft, type ReplyDraft } from "./selection-quote.ts";
 import { ContactQueries } from "./contact-queries.ts";
+import { SessionPeople } from "./session-people.ts";
 import { compareMessages, mergeMessage, patchMessageInList, timestamp } from "./message-patch.ts";
 export { mergeMessage };
 import {
@@ -62,6 +63,7 @@ export type SessionState = {
   account: string | null;
   accounts: Account[];
   threads: NativeThread[];
+  /** Every friend, in the hub's order, then the other people `HubSession.people` has read. */
   contacts: NativeContact[];
   messages: NativeMessage[];
   sends: PendingSend[];
@@ -115,6 +117,7 @@ function isSignOut(event: NativeEvent): boolean {
 /** Each account activation and thread selection fences every late response. */
 export class HubSession {
   readonly contactQueries: ContactQueries;
+  readonly people: SessionPeople;
   private value = initial();
   private listeners = new Set<() => void>();
   private eventListeners = new Set<(event: NativeEvent, account: string) => void>();
@@ -223,20 +226,28 @@ export class HubSession {
         this.persist();
       },
       refreshSelectedGroup: (account, threadId, generation) => this.refreshGroup(account, threadId, generation, this.threadGeneration),
-      fetchContacts: (account, cursor, signal) => this.client.contacts(account, { cursor, limit: 200, relation: "all" }, signal),
+      fetchContacts: (account, cursor, signal) => this.client.contacts(account, { cursor, limit: 200, relation: "friend" }, signal),
       fetchCapabilities: (account) => this.client.capabilities(account),
       fetchAccountsIfStale: () => (this.now() - this.accountsCheckedAt < 5000 ? Promise.resolve({ items: this.value.accounts }) : this.client.accounts()),
       captureCatalogPrivacy: (account) => this.contactQueries.captureCatalog(account),
       applyCatalog: (account, generation, contacts, capabilities, accounts, applyPrivacy) => {
         this.acceptAccounts(accounts.filter((item) => typeof item.id === "string") as Account[]);
         if (!this.current(account, generation)) return;
-        this.publish({
-          contacts: contacts.map(({ privacy, privacyVersion, privacyPending, ...contact }) => contact),
-          capabilities,
-        });
+        this.publish({ contacts: this.people.setFriends(contacts), capabilities });
         applyPrivacy(contacts);
         this.persist();
       },
+    });
+    this.people = new SessionPeople({
+      client,
+      isCurrent: (account, generation) => this.current(account, generation),
+      selectedThread: () => this.value.selected,
+      ownUsername: () => this.value.accounts.find((item) => item.id === this.value.account)?.ownUsername,
+      publish: (contacts) => this.publish(contacts ? { contacts } : {}),
+      capturePrivacy: (account) => this.contactQueries.captureCatalog(account),
+      friendsIdle: () => this.refreshCoordinator.catalogIdle(),
+      reloadFriends: (account, generation) => this.refreshCoordinator.scheduleCatalog(account, generation, "debounced"),
+      now: this.now,
     });
     if (initialAccounts) {
       this.value.accounts = initialAccounts;
@@ -339,6 +350,7 @@ export class HubSession {
     this.revealAbort = undefined;
     this.selectFlight = undefined;
     this.contactQueries.reset(null);
+    this.people.stop();
     this.publish(initial());
     this.stopped = true;
     this.mediaListeners.clear();
@@ -379,6 +391,7 @@ export class HubSession {
     this.restored.clear();
     this.cursor = "0";
     this.contactQueries.reset(null);
+    this.people.stop();
     this.publish({
       ...initial(),
       accounts: this.value.accounts.map((item) => (signedOut && item.id === account ? { ...item, authenticated: false, connection: "disconnected" } : item)),
@@ -407,6 +420,7 @@ export class HubSession {
     this.selectFlight = undefined;
     const generation = ++this.generation;
     this.contactQueries.reset(account);
+    this.people.start(account, generation);
     this.threadGeneration++;
     this.refreshCoordinator.reset();
     this.cursor = "0";
@@ -441,7 +455,7 @@ export class HubSession {
       }
       if (saved) {
         this.cursor = saved.cursor;
-        this.publish({ threads: saved.threads, contacts: saved.contacts });
+        this.publish({ threads: saved.threads, contacts: this.people.restore(saved.contacts) });
         for (const [thread, history] of saved.histories) {
           this.histories.set(account, thread, history);
           this.restored.add(JSON.stringify([account, thread]));
@@ -515,7 +529,12 @@ export class HubSession {
       this.restoring = false;
       this.persist();
       void this.watch(account, generation, controller.signal);
-      void this.refreshCoordinator.scheduleCatalog(account, generation, "background").catch(() => {});
+      void this.refreshCoordinator.scheduleCatalog(account, generation, "background").catch((error) => {
+        if (!this.current(account, generation)) return;
+        this.people.friendsSettled();
+        // Friends saved by the last session stay usable, and the next contact event tries again.
+        if (!this.people.hasFriends()) this.publish({ error: readableError(error) });
+      });
       for (const send of this.value.sends) if (shouldCheckPendingSendOnActivate(send)) void this.checkSend(send.key);
     }
   }
@@ -578,6 +597,7 @@ export class HubSession {
       opening: true,
       error: null,
     });
+    this.people.open(threadId);
     let settled = false;
     const promise: Promise<ThreadOpenResult> = (async () => {
       try {
@@ -892,6 +912,7 @@ export class HubSession {
     if (catalog && this.current(account, generation) && this.value.selected?.endsWith("@chatroom")) this.invalidateAllMentionPermission();
     const threads = await this.refreshCoordinator.refreshThreads(account, generation);
     if (catalog && this.current(account, generation)) {
+      this.people.expire();
       const selected = this.value.selected;
       await Promise.all([
         this.loadCatalog(account, generation),
@@ -899,6 +920,12 @@ export class HubSession {
       ]);
     }
     return threads.cursor;
+  }
+  /** One contact changed: the thread list shows its name, and the contact is read alone unless the friend list changed. */
+  private async contactChanged(account: string, contactId: string | null | undefined): Promise<void> {
+    if (!contactId) return this.refreshConversations(account, true);
+    if (this.value.selected?.endsWith("@chatroom")) this.invalidateAllMentionPermission();
+    await Promise.all([this.refreshCoordinator.scheduleThreads(account, this.generation, true), this.people.changed(contactId)]);
   }
   /** Coalesce metadata events and mutation completion without opening a chat. */
   refreshConversations(account = this.value.account, catalog = false, group?: string): Promise<void> {
@@ -1007,7 +1034,9 @@ export class HubSession {
         this.histories.set(account, thread, { ...history, messages: history.messages.filter((message) => message.id !== messageId) });
   }
   private updatePreview(message: NativeMessage): void {
-    const senderName = this.value.contacts.find((item) => item.id === message.senderId)?.displayName ?? null;
+    const senderName = this.people.knownName(message.senderId) ?? null;
+    // The thread refresh that follows a message names a member who isn't known here yet.
+    if (!senderName && message.senderId && message.direction === "incoming" && message.threadId.endsWith("@chatroom")) return;
     let updated = false;
     const threads = this.value.threads.map((thread) => {
       if (thread.id !== message.threadId) return thread;
@@ -1120,15 +1149,14 @@ export class HubSession {
       );
     } else if (["account.updated", "account.connection"].includes(event.kind)) {
       await this.accounts();
-    } else if (isContactListChange(event) && event.data.origin === "contact_sync") {
-      void this.refreshConversations(account, true).catch((error) => {
+    } else if (isEventKind(event, "contact.updated")) {
+      const applied = this.contactChanged(account, event.data.contactId);
+      if (!isContactListChange(event) || event.data.origin !== "contact_sync") return applied;
+      void applied.catch((error) => {
         if (this.current(account, generation)) this.publish({ error: readableError(error) });
       });
-    } else if (
-      event.kind === "contact.updated" ||
-      isEventKind(event, "contacts.labels.updated") ||
-      (event.kind === "metadata.changed" && event.data.kind !== "avatar")
-    ) {
+    } else if (isEventKind(event, "contacts.labels.updated") || (event.kind === "metadata.changed" && event.data.kind !== "avatar")) {
+      if (event.data.kind === "contacts") this.people.expire();
       await this.refreshConversations(account, true);
     }
     // Push hints and control diagnostics carry no conversation content.
@@ -1269,10 +1297,7 @@ export class HubSession {
       this.publish({ error: t("session.messageCanTQuotedChoose") });
       return false;
     }
-    const senderLabel =
-      target?.direction === "outgoing"
-        ? t("session.you")
-        : (this.value.contacts.find((c) => c.id === target?.senderId)?.displayName ?? target?.senderId ?? null);
+    const senderLabel = target?.direction === "outgoing" ? t("session.you") : (this.people.knownName(target?.senderId) ?? target?.senderId ?? null);
     const quotePreview = target ? pendingQuotePreview(target, senderLabel, replyPartial) : undefined;
     const key = crypto.randomUUID();
     this.publish({

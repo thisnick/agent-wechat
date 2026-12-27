@@ -9,6 +9,7 @@ import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
 import { PlayBadge } from "../primitives/play-badge.tsx";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import type { Account } from "../session.ts";
+import { usePeople } from "../session-people.ts";
 import { useVisible } from "../visible.tsx";
 import { useMomentComposer } from "./moment-composer-context.tsx";
 import { isMomentNotFoundError } from "./moment-errors.ts";
@@ -317,6 +318,7 @@ function MomentNoticeRow({
   account: Account | undefined;
   onOpenDetail: (postId: string) => void;
 }) {
+  usePeople(connection.session, [notice.from, notice.replyTo?.user]);
   const actorName = resolveMomentAuthor(notice.from, notice.fromName, contacts, account);
   const excerpt = notice.text.trim();
 
