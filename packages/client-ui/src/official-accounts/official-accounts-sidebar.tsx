@@ -1,14 +1,15 @@
 import { useMemo } from "react";
-import { BadgeCheck, Newspaper, Plus, RefreshCw, Search, Star } from "lucide-react";
+import { BadgeCheck, Newspaper, Plus, RefreshCw, Star } from "lucide-react";
 import type { OfficialAccount, OfficialAccountKind } from "@agent-wechat/shared";
 import { HubAvatar } from "../avatars.tsx";
 import type { Connection } from "../connection.ts";
 import type { LocalHubStatus } from "../desktop.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
+import type { OmniScope } from "../omni-search/omni-search-types.ts";
+import { SearchTrigger } from "../primitives/search-trigger.tsx";
 import { router } from "../router.ts";
 import type { Account, SessionState } from "../session.ts";
-import { CloseButton } from "../ui.tsx";
 import type { OfficialAccountFilterId, OfficialAccountsState } from "./use-official-accounts.ts";
 import "../primitives/spinner.css";
 import "./official-accounts.css";
@@ -39,18 +40,11 @@ function filterChipLabel(filter: OfficialAccountFilterId): string {
   }
 }
 
-function matchesFilter(account: OfficialAccount, filter: OfficialAccountFilterId, query: string): boolean {
+function matchesFilter(account: OfficialAccount, filter: OfficialAccountFilterId): boolean {
   if (filter === "subscription" && account.kind !== "subscription") return false;
   if (filter === "service" && account.kind !== "service") return false;
   if (filter === "starred" && !account.starred) return false;
-  const trimmed = query.trim().toLowerCase();
-  if (!trimmed) return true;
-  const terms = trimmed.split(/\s+/).filter(Boolean);
-  const haystack = [account.displayName, account.nickname, account.alias, account.id, account.signature, account.verifyInfo]
-    .filter((value): value is string => Boolean(value))
-    .join(" ")
-    .toLowerCase();
-  return terms.every((term) => haystack.includes(term));
+  return true;
 }
 
 /** Left-hand sidebar for the Official Accounts tab: filters, combined feed shortcut, and followed accounts. */
@@ -62,6 +56,7 @@ export function OfficialAccountsSidebar({
   here,
   selectedId,
   officialAccounts,
+  setOmniScope,
   onOpenFeed,
   localHubBanner,
   localHubStatus,
@@ -74,14 +69,15 @@ export function OfficialAccountsSidebar({
   here: { server: string; account: string };
   selectedId: string | null;
   officialAccounts: OfficialAccountsState;
+  setOmniScope: (scope: OmniScope) => void;
   onOpenFeed: () => void;
   localHubBanner: string | null;
   localHubStatus: LocalHubStatus | null;
   setFocusTroubleshoot: (focus: boolean) => void;
 }) {
   const visibleAccounts = useMemo(
-    () => officialAccounts.accounts.filter((item) => matchesFilter(item, officialAccounts.filter, officialAccounts.searchQuery)),
-    [officialAccounts.accounts, officialAccounts.filter, officialAccounts.searchQuery],
+    () => officialAccounts.accounts.filter((item) => matchesFilter(item, officialAccounts.filter)),
+    [officialAccounts.accounts, officialAccounts.filter],
   );
 
   return (
@@ -112,26 +108,7 @@ export function OfficialAccountsSidebar({
             </button>
           </div>
         </div>
-        <div className="search oa-search">
-          <Search size={15} strokeWidth={1.8} aria-hidden="true" />
-          <input
-            type="search"
-            value={officialAccounts.searchQuery}
-            placeholder={t("officialAccounts.filterPlaceholder")}
-            aria-label={t("officialAccounts.filterPlaceholder")}
-            onChange={(event) => officialAccounts.setSearchQuery(event.target.value)}
-          />
-          {officialAccounts.searchQuery && (
-            <CloseButton
-              size="xs"
-              shape="circle"
-              className="oa-search-clear"
-              label={t("officialAccounts.clearFilter")}
-              title={false}
-              onClick={() => officialAccounts.setSearchQuery("")}
-            />
-          )}
-        </div>
+        <SearchTrigger title={t("officialAccounts.searchAccounts")} onOpen={() => setOmniScope("officialAccounts")} />
         <div className="oa-filters" role="toolbar" aria-label={t("officialAccounts.filterByKind")}>
           {FILTER_OPTIONS.map((option) => (
             <button
@@ -176,9 +153,7 @@ export function OfficialAccountsSidebar({
             </div>
           ) : visibleAccounts.length === 0 ? (
             <p className="no-results oa-no-results">
-              {officialAccounts.searchQuery || officialAccounts.filter !== "all"
-                ? t("officialAccounts.noMatchingAccounts")
-                : t("officialAccounts.noFollowedAccounts")}
+              {officialAccounts.filter !== "all" ? t("officialAccounts.noMatchingAccounts") : t("officialAccounts.noFollowedAccounts")}
             </p>
           ) : (
             <div className="oa-list">

@@ -58,6 +58,27 @@ function scopeLabel(scope: OmniScope): string {
 }
 
 const scopeScrollStep = (viewportWidth: number) => Math.max(120, viewportWidth * 0.75);
+const SCOPE_SCROLL_MARGIN = 16;
+
+function scrollActiveScopeIntoView(scopesBar: HTMLElement) {
+  const active = scopesBar.querySelector<HTMLElement>('.omni-scope-pill[aria-pressed="true"]');
+  if (!active) return;
+  const viewport = scopesBar.querySelector<HTMLElement>(".ui-horizontal-scroller-viewport");
+  if (viewport?.contains(active) && viewport.scrollWidth > viewport.clientWidth) {
+    const viewportRect = viewport.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.left < viewportRect.left + SCOPE_SCROLL_MARGIN) {
+      viewport.scrollLeft = Math.max(0, viewport.scrollLeft - (viewportRect.left + SCOPE_SCROLL_MARGIN - activeRect.left));
+    } else if (activeRect.right > viewportRect.right - SCOPE_SCROLL_MARGIN) {
+      viewport.scrollLeft = Math.min(
+        viewport.scrollWidth - viewport.clientWidth,
+        viewport.scrollLeft + (activeRect.right - (viewportRect.right - SCOPE_SCROLL_MARGIN)),
+      );
+    }
+    return;
+  }
+  active.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
 
 function requestKind(request: NativeContactRequest): "contacts" | "otherPeople" {
   return request.isContact ? "contacts" : "otherPeople";
@@ -108,7 +129,7 @@ export function OmniSearchDialog({
   const requestLimits = requestLimitsState.key === requestLimitsKey ? requestLimitsState : { key: requestLimitsKey, contacts: 15, otherPeople: 15 };
   const pendingPersonRefreshQueryRef = useRef<string | null>(null);
   const cardOpenedForQueryRef = useRef<string | null>(null);
-  const scopesBarRef = useRef<HTMLDivElement | null>(null);
+  const [scopesBarEl, setScopesBarEl] = useState<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const trimmed = query.trim();
@@ -123,11 +144,15 @@ export function OmniSearchDialog({
   const wechatTargets = useMemo(() => (composing ? [] : classifyWechatLookupTargets(query, scope)), [composing, query, scope]);
   const personTargetVisible = wechatTargets.includes("person");
 
-  // Keep the active scope pill scrolled into view (for example when Contacts `+` opens on `Other people`).
+  // Keep the active scope pill scrolled into view once the dialog portal mounts
+  // (for example on phone widths or when opening Favorites / Official accounts / Other people).
   useEffect(() => {
-    const active = scopesBarRef.current?.querySelector<HTMLElement>('.omni-scope-pill[aria-pressed="true"]');
-    active?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [scope]);
+    if (!scopesBarEl) return;
+    scrollActiveScopeIntoView(scopesBarEl);
+    if (typeof requestAnimationFrame !== "function") return;
+    const frame = requestAnimationFrame(() => scrollActiveScopeIntoView(scopesBarEl));
+    return () => cancelAnimationFrame(frame);
+  }, [scope, scopesBarEl]);
 
   const filteredRequests = useMemo(() => {
     const folded = trimmed.toLowerCase();
@@ -427,7 +452,7 @@ export function OmniSearchDialog({
         </button>
       </div>
 
-      <div ref={scopesBarRef} className="omni-scopes-bar" role="toolbar" aria-label={t("omniSearch.filterScope")} onKeyDown={stopButtonCommandKey}>
+      <div ref={setScopesBarEl} className="omni-scopes-bar" role="toolbar" aria-label={t("omniSearch.filterScope")} onKeyDown={stopButtonCommandKey}>
         <button type="button" className="omni-scope-pill" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
           {scopeLabel("all")}
         </button>

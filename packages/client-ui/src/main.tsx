@@ -2,6 +2,7 @@ import { contactSelectionKey, useContactRequests, type ContactCardTarget, type R
 import { ContactDetailDialog } from "./contact-detail-dialog.tsx";
 import { useContactLabels } from "./contact-labels-queries.ts";
 import { OmniSearchHost, nextOmniContactSendEvent, type OmniContactSendEvent } from "./omni-search.tsx";
+import type { OmniScope } from "./omni-search/omni-search-types.ts";
 import "./contact-requests.css";
 import "./contact-details.css";
 import "./contact-labels.css";
@@ -560,7 +561,7 @@ function Chats({
   const [focusTroubleshoot, setFocusTroubleshoot] = useState(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection | undefined>(undefined);
   const [query] = useState("");
-  const [omniScope, setOmniScope] = useState<string | null>(null);
+  const [omniScope, setOmniScope] = useState<OmniScope | null>(null);
   const [requestSelection, setRequestSelection] = useState<RequestSelection | null>(null);
   const [contactSendEvent, setContactSendEvent] = useState<OmniContactSendEvent | undefined>(undefined);
   const requests = useContactRequests(connection, state.account!);
@@ -1107,6 +1108,7 @@ function Chats({
           here={here}
           selectedId={selectedFavoriteId}
           favorites={favorites}
+          setOmniScope={setOmniScope}
           localHubBanner={localHubBanner}
           localHubStatus={localHubStatus}
           setFocusTroubleshoot={setFocusTroubleshoot}
@@ -1120,6 +1122,7 @@ function Chats({
           here={here}
           selectedId={selectedOfficialAccountId}
           officialAccounts={officialAccounts}
+          setOmniScope={setOmniScope}
           onOpenFeed={() => {
             setMobileOfficialFeedOpen(true);
             if (route.name !== "official-accounts") {

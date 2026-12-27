@@ -1,4 +1,4 @@
-import { isNativeTombstone, type NativeGroup, type NativeMessage } from "@agent-wechat/shared";
+import { isNativeTombstone, type Favorite, type NativeGroup, type NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { isOfficialAccountContact } from "../contact-card-helpers.ts";
 import { favoriteDisplaySubtitle, favoriteDisplayTitle } from "../favorites/favorites-helpers.ts";
@@ -24,6 +24,59 @@ export type LocalSourcePageResult = {
   favoritesCoverage?: FavoritesCoverage;
   momentsCoverage?: MomentsCoverage;
 };
+
+const FAVORITE_ENRICH_BATCH_SIZE = 6;
+
+async function fetchFavoritesSourcePage({
+  client,
+  account,
+  search,
+  limit,
+  cursor,
+  signal,
+}: {
+  client: Connection["session"]["client"];
+  account: string;
+  search: string;
+  limit: number;
+  cursor?: string;
+  signal: AbortSignal;
+}): Promise<LocalSourcePageResult> {
+  const page = await client.favorites(account, { search, limit, cursor }, signal);
+  const detailsById = new Map<number, Favorite>();
+  if (typeof client.favorite === "function") {
+    const untitled = page.items.filter((fav) => fav.status === "complete" && !fav.title?.trim() && !fav.description?.trim());
+    for (let index = 0; index < untitled.length; index += FAVORITE_ENRICH_BATCH_SIZE) {
+      if (signal.aborted) break;
+      const batch = await Promise.all(
+        untitled.slice(index, index + FAVORITE_ENRICH_BATCH_SIZE).map((fav) => client.favorite(account, fav.id, signal).catch(() => null)),
+      );
+      for (const detail of batch) {
+        if (detail) detailsById.set(detail.id, detail);
+      }
+    }
+    if (signal.aborted) {
+      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+    }
+  }
+  const rows: LocalHit[] = page.items.map((fav) => {
+    const detail = detailsById.get(fav.id);
+    return {
+      id: String(fav.id),
+      name: favoriteDisplayTitle(fav, detail),
+      subtitle: favoriteDisplaySubtitle(fav, detail) || undefined,
+      kind: "favorites",
+      source: "favorites",
+      createdAt: toIsoDate(fav.updatedAt ?? fav.createdAt),
+      favorite: fav,
+    };
+  });
+  const favoritesCoverage =
+    typeof page.synced === "boolean" || typeof page.pendingDetailsCount === "number"
+      ? { synced: page.synced ?? true, pendingDetailsCount: page.pendingDetailsCount ?? 0 }
+      : undefined;
+  return { rows, nextCursor: page.nextCursor ?? null, scanComplete: page.scanComplete, favoritesCoverage };
+}
 
 /** Fetch one page of strictly local results for a single OmniSearch source. */
 export async function fetchLocalSourcePage({
@@ -96,21 +149,7 @@ export async function fetchLocalSourcePage({
   }
 
   if (source === "favorites") {
-    const page = await client.favorites(account, { search, limit, cursor }, signal);
-    const rows: LocalHit[] = page.items.map((fav) => ({
-      id: String(fav.id),
-      name: favoriteDisplayTitle(fav),
-      subtitle: favoriteDisplaySubtitle(fav) || undefined,
-      kind: "favorites",
-      source,
-      createdAt: toIsoDate(fav.updatedAt ?? fav.createdAt),
-      favorite: fav,
-    }));
-    const favoritesCoverage =
-      typeof page.synced === "boolean" || typeof page.pendingDetailsCount === "number"
-        ? { synced: page.synced ?? true, pendingDetailsCount: page.pendingDetailsCount ?? 0 }
-        : undefined;
-    return { rows, nextCursor: page.nextCursor ?? null, scanComplete: page.scanComplete, favoritesCoverage };
+    return fetchFavoritesSourcePage({ client, account, search, limit, cursor, signal });
   }
 
   if (source === "moments") {

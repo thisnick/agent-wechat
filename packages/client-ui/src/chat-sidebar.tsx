@@ -11,6 +11,8 @@ import type { Connection } from "./connection.ts";
 import { RemindersHeaderButton } from "./message-reminders.tsx";
 import { buildChatSidebarItems } from "./minimized-groups.ts";
 import { MinimizedGroupsEmpty, MinimizedGroupsHeader, MinimizedGroupsRow } from "./minimized-groups.tsx";
+import type { OmniScope } from "./omni-search/omni-search-types.ts";
+import { SearchTrigger } from "./primitives/search-trigger.tsx";
 import { PullToRefreshIndicator, usePullToRefresh } from "./pull-to-refresh.tsx";
 import { readableError, type Account, type SessionState } from "./session.ts";
 import { Button, Icon } from "./ui.tsx";
@@ -208,7 +210,7 @@ export function ChatsSidebar({
   select: (id: string) => void;
   selectMinimized: (id: string) => void;
   query: string;
-  setOmniScope: (scope: string) => void;
+  setOmniScope: (scope: OmniScope) => void;
   setRequestSelection: (selection: RequestSelection) => void;
   localHubBanner: string | null;
   localHubStatus: LocalHubStatus | null;
@@ -275,16 +277,10 @@ export function ChatsSidebar({
               />
             </div>
           </div>
-          <button
+          <SearchTrigger
             title={section === "contacts" ? t("main.searchContacts") : t("main.searchConversations")}
-            className="search search-trigger"
-            onFocus={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
-            onClick={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
-            aria-label={t("contactsUi.searchEverything")}
-          >
-            <Icon name="search" />
-            <span>{t("contactsUi.searchEverything")}</span>
-          </button>
+            onOpen={() => setOmniScope(section === "contacts" ? "contacts" : "all")}
+          />
           {section === "chats" && <ConversationFilterBar selected={categories} counts={unreadCounts} onChange={setCategories} />}
         </div>
       )}

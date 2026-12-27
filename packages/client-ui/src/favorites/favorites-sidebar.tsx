@@ -15,7 +15,6 @@ import {
   Plus,
   Radio,
   RefreshCw,
-  Search,
   Star,
   StickyNote,
   Tag,
@@ -28,18 +27,18 @@ import type { Connection } from "../connection.ts";
 import type { LocalHubStatus } from "../desktop.ts";
 import { t } from "../i18n.ts";
 import { InfiniteScrollSentinel } from "../infinite-scroll.tsx";
+import type { OmniScope } from "../omni-search/omni-search-types.ts";
 import { PullToRefreshIndicator, usePullToRefresh } from "../pull-to-refresh.tsx";
 import { router } from "../router.ts";
 import type { Account, SessionState } from "../session.ts";
 import { HorizontalScroller } from "../primitives/horizontal-scroller.tsx";
-import { CloseButton } from "../ui.tsx";
+import { SearchTrigger } from "../primitives/search-trigger.tsx";
 import {
   FAVORITE_FILTER_PILLS,
   FavoriteActionError,
   favoriteFilterLabel,
   formatQuotaBytes,
   matchesFavoriteFilter,
-  matchesLocalSearch,
   type FavoriteFilterId,
 } from "./favorites-helpers.ts";
 import { FavoriteSidebarRow } from "./favorite-sidebar-row.tsx";
@@ -118,6 +117,7 @@ export function FavoritesSidebar({
   here,
   selectedId,
   favorites,
+  setOmniScope,
   localHubBanner,
   localHubStatus,
   setFocusTroubleshoot,
@@ -129,6 +129,7 @@ export function FavoritesSidebar({
   here: { server: string; account: string };
   selectedId: number | null;
   favorites: FavoritesState;
+  setOmniScope: (scope: OmniScope) => void;
   localHubBanner: string | null;
   localHubStatus: LocalHubStatus | null;
   setFocusTroubleshoot: (focus: boolean) => void;
@@ -145,13 +146,7 @@ export function FavoritesSidebar({
     onRefresh: favorites.refresh,
   });
 
-  const visibleItems = useMemo(
-    () =>
-      favorites.items.filter(
-        (item) => matchesFavoriteFilter(item, favorites.filter) && matchesLocalSearch(item, favorites.searchQuery, favorites.detailsById[item.id]),
-      ),
-    [favorites.items, favorites.filter, favorites.searchQuery, favorites.detailsById],
-  );
+  const visibleItems = useMemo(() => favorites.items.filter((item) => matchesFavoriteFilter(item, favorites.filter)), [favorites.items, favorites.filter]);
 
   const activeTag = favorites.selectedTagId != null ? favorites.tags.find((tag) => tag.id === favorites.selectedTagId) : undefined;
   const quotaPercent =
@@ -180,26 +175,7 @@ export function FavoritesSidebar({
             </button>
           </div>
         </div>
-        <div className="search fav-search">
-          <Search size={15} strokeWidth={1.8} aria-hidden="true" />
-          <input
-            type="search"
-            value={favorites.searchQuery}
-            placeholder={t("favorites.filterPlaceholder")}
-            aria-label={t("favorites.filterPlaceholder")}
-            onChange={(event) => favorites.setSearchQuery(event.target.value)}
-          />
-          {favorites.searchQuery && (
-            <CloseButton
-              size="xs"
-              shape="circle"
-              className="fav-search-clear"
-              label={t("favorites.clearFilter")}
-              title={false}
-              onClick={() => favorites.setSearchQuery("")}
-            />
-          )}
-        </div>
+        <SearchTrigger title={t("favorites.searchFavorites")} onOpen={() => setOmniScope("favorites")} />
         <FavoritesFilterStrip selected={favorites.filter} onChange={favorites.setFilter} />
       </div>
 
@@ -292,9 +268,7 @@ export function FavoritesSidebar({
             </div>
           ) : visibleItems.length === 0 ? (
             <p className="no-results fav-no-results">
-              {favorites.searchQuery || favorites.filter !== "all" || favorites.selectedTagId != null
-                ? t("favorites.noMatchingItems")
-                : t("favorites.noItemsInList")}
+              {favorites.filter !== "all" || favorites.selectedTagId != null ? t("favorites.noMatchingItems") : t("favorites.noItemsInList")}
             </p>
           ) : (
             <div className="fav-list">

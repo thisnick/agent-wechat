@@ -19,7 +19,6 @@ import {
   isNoteHtmlDataItem,
   isPlainTextNote,
   matchesFavoriteFilter,
-  matchesLocalSearch,
   noteBodyText,
   noteVisibleAttachments,
   parseFavoriteRouteId,
@@ -129,7 +128,7 @@ test("note helpers distinguish plain-text notes with .htm wrappers from mixed-me
   assert.deepEqual(noteVisibleAttachments(mixedNote), [photo]);
 });
 
-test("local search, quota formatting, chat history grouping and copy text behave predictably", () => {
+test("quota formatting, chat history grouping and copy text behave predictably", () => {
   assert.equal(formatQuotaBytes(0), "0 B");
   assert.equal(formatQuotaBytes(128 * 1024 * 1024), "128 MB");
   assert.equal(formatQuotaBytes(2 * 1024 * 1024 * 1024), "2 GB");
@@ -161,9 +160,6 @@ test("local search, quota formatting, chat history grouping and copy text behave
     dataItems: [],
     chatHistory: null,
   };
-  assert.equal(matchesLocalSearch(linkFav, "design", linkFav), true);
-  assert.equal(matchesLocalSearch(linkFav, "example.invalid", linkFav), true);
-  assert.equal(matchesLocalSearch(linkFav, "unrelated", linkFav), false);
   assert.match(favoriteCopyText(linkFav), /https:\/\/example\.invalid\/quiet/);
 });
 

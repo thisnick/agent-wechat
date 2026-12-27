@@ -62,7 +62,6 @@ export type FavoritesState = {
   securityCheckRequired: boolean;
   filter: FavoriteFilterId;
   selectedTagId: number | null;
-  searchQuery: string;
   detailsById: Record<number, Favorite>;
   activeDetail: Favorite | null;
   detailLoading: boolean;
@@ -71,7 +70,6 @@ export type FavoritesState = {
   clearNotice: () => void;
   setFilter: (filter: FavoriteFilterId) => void;
   setSelectedTagId: (tagId: number | null) => void;
-  setSearchQuery: (query: string) => void;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   retry: () => void;
@@ -111,7 +109,6 @@ export function useFavorites({
   const [securityCheckRequired, setSecurityCheckRequired] = useState(false);
   const [filter, setFilter] = useState<FavoriteFilterId>("all");
   const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
   const [detailsById, setDetailsById] = useState<Record<number, Favorite>>({});
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -172,7 +169,6 @@ export function useFavorites({
     setSecurityCheckRequired(false);
     setFilter("all");
     setSelectedTagId(null);
-    setSearchQuery("");
     setDetailsById({});
     setDetailLoading(false);
     setDetailError(null);
@@ -642,7 +638,6 @@ export function useFavorites({
     securityCheckRequired,
     filter,
     selectedTagId,
-    searchQuery,
     detailsById,
     activeDetail: selectedId != null ? (detailsById[selectedId] ?? null) : null,
     detailLoading,
@@ -651,7 +646,6 @@ export function useFavorites({
     clearNotice,
     setFilter,
     setSelectedTagId,
-    setSearchQuery,
     refresh,
     loadMore,
     retry,
