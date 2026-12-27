@@ -321,9 +321,6 @@ fn fields(message: &AddMessage, body: &[u8], sort: i64) -> Result<(RawFields, St
     if ![1, 3, 34, 42, 43, 47, 48, 49, 66, 67, 10000].contains(&message.message_type) {
         bail!(codes::UNSUPPORTED_MESSAGE_PROJECTION_TYPE)
     }
-    if message.message_type == 48 && crate::locations::parse(std::str::from_utf8(body)?).is_none() {
-        bail!(codes::INVALID_LOCATION_METADATA)
-    }
     let (subtype, title) = if message.message_type == 49 {
         app_fields(body)?
     } else {
@@ -1241,9 +1238,9 @@ pub(crate) mod encrypted_roundtrip {
         let before = store.runtime("one", "projected-cursor").unwrap();
         let result = core.recover_projection("one").unwrap();
         // The tracking control is skipped as handled. The malformed location
-        // can't be written and still holds the batch.
-        assert_eq!(result["projectedCommands"], 5);
-        assert_eq!(result["pendingCommands"], 1);
+        // is saved as received, like any message this build can't read.
+        assert_eq!(result["projectedCommands"], 6);
+        assert_eq!(result["pendingCommands"], 0);
         assert!(store
             .runtime("one", "skipped-control:projected:location-upgrade:3")
             .unwrap()
@@ -1253,7 +1250,7 @@ pub(crate) mod encrypted_roundtrip {
             .iter()
             .filter(|e| e.kind == "message.committed")
             .collect();
-        assert_eq!(committed.len(), 4);
+        assert_eq!(committed.len(), 5);
         let ids: Vec<_> = committed
             .iter()
             .map(|e| e.data["messageId"].as_str().unwrap().to_owned())
@@ -1297,10 +1294,10 @@ pub(crate) mod encrypted_roundtrip {
                 .iter()
                 .filter(|e| e.kind == "message.committed")
                 .count(),
-            4
+            5
         );
-        assert!(store.pending_cursor_projection("one").unwrap());
-        assert_eq!(store.runtime("one", "projected-cursor").unwrap(), before);
+        assert!(!store.pending_cursor_projection("one").unwrap());
+        assert_ne!(store.runtime("one", "projected-cursor").unwrap(), before);
         drop(core);
         drop(store);
         let store = Arc::new(Store::open_existing(&root).unwrap());

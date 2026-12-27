@@ -72,6 +72,8 @@ The conversion happens on your computer, and no map service is contacted. It app
 
 The outline is only right to 1 or 2 km, so near the border a position can be a few hundred meters off. The same goes for a pin up to about 700 meters outside the border: its numbers also fit a point just inside, and it is read as that one.
 
+A pin the daemon can't read, for example one with invalid coordinates, is saved as it was received and shown without its position, name or address.
+
 ## Voice notes
 
 New voice notes are downloaded and prepared for playback in the background, without an open app or OpenClaw session. A download interrupted by a restart resumes afterwards. A failed download is not retried silently. You can inspect it and decide what to do.

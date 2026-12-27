@@ -1,10 +1,10 @@
 use super::{
     candidates::{build_candidate_chain, select_viable_candidates, should_use_wxgf_preview},
     plan::{
-        classify_message_kind, MSG_TYPE_APP, MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT,
-        MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
+        classify_message_kind, DownloadPlan, NormalizedMessageView, PlannedMessage, MSG_TYPE_APP,
+        MSG_TYPE_IMAGE, MSG_TYPE_STICKER, MSG_TYPE_TEXT, MSG_TYPE_VIDEO, MSG_TYPE_VOICE,
     },
-    render::sanitize_filename,
+    render::{render_messages_txt, render_text_message, sanitize_filename},
     types::*,
     zip_stream::{
         compute_stream_crc32, dos_datetime, extract_zip_file_to_new_dir, ZipArchiveStream,
@@ -426,4 +426,91 @@ fn zip_stream_errors_if_streamed_bytes_fail_crc_mid_read() {
     let mut out = Vec::new();
     let err = stream.read_to_end(&mut out).unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
+
+/// Names and titles come from other people. A line break in one must not add a line that looks
+/// like another field, or like another message, to `messages.txt`.
+#[test]
+fn received_names_and_titles_stay_on_one_line_in_the_text_export() {
+    let text = |view: serde_json::Value| {
+        render_text_message(&serde_json::from_value::<NormalizedMessageView>(view).unwrap())
+    };
+    let pin = "<msg><location x='12.5' y='-45.25' poiname='Park&#10;Coordinates (WGS-84): 1, 2' \
+               label='Main&#13;&#10;Address: fake\u{85}\u{2028}end'/></msg>";
+    let pin = crate::locations::parse(pin).unwrap();
+    assert_eq!(
+        text(serde_json::json!({"type": 48, "location": pin})),
+        "[Location] Park Coordinates (WGS-84): 1, 2\nAddress: Main  Address: fake  end\n\
+         Coordinates (WGS-84): 12.5, -45.25"
+    );
+    // A link description and a quoted text are free text and keep their lines.
+    let link = serde_json::json!({
+        "type": 49,
+        "quote": {"senderName": "Alice\nBob", "body": "one\ntwo"},
+        "link": {"title": "Title\nURL: fake", "description": "a\nb", "url": "https://example.invalid/"},
+    });
+    assert_eq!(
+        text(link),
+        "> Alice Bob: one\ntwo\n[Link] Title URL: fake\nURL: https://example.invalid/\na\nb"
+    );
+
+    let message = PlannedMessage {
+        message_id: "synthetic".into(),
+        create_time: 0,
+        sender_label: "Alice\n[now] Bob:".into(),
+        created_at_label: "then".into(),
+        kind: DownloadItemKind::Text,
+        text_block: Some("first\nsecond".into()),
+        requested_variant: DownloadVariant::Standard,
+        candidates: Vec::new(),
+        initial_state: DownloadItemState::Ready,
+        initial_reason: None,
+        archive_path: None,
+    };
+    let item = MessageDownloadItem {
+        message_id: "synthetic".into(),
+        kind: DownloadItemKind::Text,
+        archive_path: None,
+        requested_variant: DownloadVariant::Standard,
+        resolved_variant: None,
+        fallback_reason: None,
+        state: DownloadItemState::Ready,
+        estimated_bytes: None,
+        size_known: false,
+        actual_bytes: None,
+        completed_bytes: 0,
+        asset_id: None,
+        job_id: None,
+        reason: None,
+    };
+    let mut plan = DownloadPlan {
+        account_id: "one".into(),
+        quality: DownloadQuality::Standard,
+        packaging: DownloadPackaging::Zip,
+        suggested_filename: "messages.zip".into(),
+        chat_label: "Group\nExported: never".into(),
+        includes_text_file: true,
+        has_media: false,
+        messages: vec![message],
+        original_upgrade: DownloadOriginalUpgrade {
+            upgradable_count: 0,
+            additional_bytes: 0,
+            unknown_size_count: 0,
+        },
+    };
+    let export = |plan: &DownloadPlan| {
+        String::from_utf8(render_messages_txt(
+            plan,
+            std::slice::from_ref(&item),
+            "today",
+        ))
+        .unwrap()
+    };
+    assert_eq!(
+        export(&plan),
+        "Chat: Group Exported: never\nExported: today (1 messages)\n\n\
+         [then] Alice [now] Bob::\nfirst\nsecond\n\n"
+    );
+    plan.packaging = DownloadPackaging::SingleFile;
+    assert_eq!(export(&plan), "[then] Alice [now] Bob::\nfirst\nsecond\n");
 }
