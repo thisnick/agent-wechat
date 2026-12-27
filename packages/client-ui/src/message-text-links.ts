@@ -1,3 +1,4 @@
+import aliases from "./emoji-aliases.json" with { type: "json" };
 import { sharedLinkTarget } from "./shared-link-target.ts";
 
 export type MessageTextPart = { kind: "text"; start: number; text: string } | { kind: "link"; start: number; text: string; href: string };
@@ -9,16 +10,21 @@ export type MessageTextPart = { kind: "text"; start: number; text: string } | { 
 const URL_AUTHORITY = /(?:https?:\/\/(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]*)|www\.[A-Za-z0-9.-]*)(?::\d{1,5})?/gi;
 // The authority of a message that is one address: also takes internationalized hosts.
 const WHOLE_AUTHORITY =
-  /^(?:https?:\/\/(?:\[[0-9a-f:]+\]|(?:[\p{L}\p{N}\p{M}._-]|(?![!-~])\p{S})+)|www\.(?:[\p{L}\p{N}\p{M}._-]|(?![!-~])\p{S})+)(?::\d{1,5})?(?=[/?#]|$)/iu;
+  /^(?:https?:\/\/(?:\[[0-9a-f:]+\]|(?:[\p{L}\p{N}\p{M}\u00b7\u30fb._-]|(?![!-~])\p{S})+)|www\.(?:[\p{L}\p{N}\p{M}\u00b7\u30fb._-]|(?![!-~])\p{S})+)(?::\d{1,5})?(?=[/?#]|$)/iu;
 // Non-ASCII letters, digits and marks, and the connectors that join them inside one name.
 const ADDRESS_LETTER = /[\p{L}\p{N}\p{M}]|[\u00b7\u30fb\u2013\u200c\u200d](?=[\p{L}\p{N}])/uy;
+// Accented Latin letters are always part of an address (`/café`): unlike Chinese text, a following word has a space before it.
+const LATIN_LETTER = /(?![\uff00-\uffef])\p{Script=Latin}|[\u0300-\u036f]/uy;
 // Emoji and other symbols, except CJK and fullwidth forms, which belong to the sentence.
 const ADDRESS_SYMBOL = /(?![\u3000-\u303f\uff00-\uffef])\p{S}/uy;
-// What follows a matched ASCII host when the real host goes on: a letter, or a symbol or invisible
-// character with another label after it (`https://i❤.ws`, a soft hyphen inside a name).
-const HOST_CONTINUES = /[\p{L}\p{N}\p{M}]|[\p{S}\p{M}\p{Cf}]+[\p{L}\p{N}\p{M}-]*\.[\p{L}\p{N}]/uy;
-const HOST_RUN = /[\p{L}\p{N}\p{M}\p{S}\p{Cf}.-]+/uy;
-const NON_ASCII_PASSWORD = /:[^\s/?#@]{0,128}@/uy;
+// What follows a matched ASCII host when the real host goes on: a letter, or a symbol, middle dot or
+// invisible character with another label after it (`https://i❤.ws`, `https://col·legi.cat`, a soft hyphen in a name).
+const HOST_CONTINUES = /[\p{L}\p{N}\p{M}]|[\p{S}\p{Cf}\u00b7\u30fb][\p{L}\p{N}\p{M}\p{S}\p{Cf}\u00b7\u30fb-]*\.[\p{L}\p{N}]/uy;
+const HOST_RUN = /[\p{L}\p{N}\p{M}\p{S}\p{Cf}\u00b7\u30fb.-]+/uy;
+const REST_OF_USERINFO = /:?[\p{L}\p{N}\p{M}][^\s/?#@\u3000-\u303f\uff00-\uffef]{0,127}@/uy;
+// A host with text glued to it: a later label, or the last one, that goes from Latin letters or digits into another script.
+const GLUED_LATER_LABEL = /\.[\p{Script=Latin}\p{M}0-9_-]+[^\p{Script=Latin}\p{M}0-9._-]/u;
+const GLUED_LABEL = /[\p{Script=Latin}\p{M}0-9_-][^\p{Script=Latin}\p{M}0-9._-]/u;
 const ADDRESS_START = /https?:\/\/|www\./iy;
 const WWW_PREFIX = /^www\./i;
 const VALID_WWW_TLD = /^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;
@@ -77,9 +83,16 @@ function hasValidPrefixBoundary(text: string, start: number): boolean {
 
 const ADDRESS_SEPARATORS = "/=#_-&";
 
-/** Whether `[` before `index` opens an emoji code after the address (`/docs[微笑]`), not a value in it (`?q=[微笑]`). */
+const EMOJI_CODES = new Set(Object.keys(aliases).filter((alias) => alias.startsWith("[")));
+const LONGEST_EMOJI_CODE = Math.max(...Array.from(EMOJI_CODES, (code) => code.length));
+
+/** Whether `[` before `index` opens an emoji code after the address (`/docs/[微笑]`), not a value in it (`?q=[微笑]`). */
 function opensEmojiCode(text: string, index: number): boolean {
-  return text[index - 1] === "[" && !ADDRESS_SEPARATORS.includes(text[index - 2]);
+  if (text[index - 1] !== "[") return false;
+  const before = text[index - 2];
+  if (before !== "/" && ADDRESS_SEPARATORS.includes(before)) return false;
+  const code = text.slice(index - 1, index - 1 + LONGEST_EMOJI_CODE);
+  return EMOJI_CODES.has(code.slice(0, code.indexOf("]") + 1));
 }
 
 /**
@@ -90,14 +103,16 @@ function opensEmojiCode(text: string, index: number): boolean {
 function continuesIntoLetters(text: string, index: number): boolean {
   const before = text[index - 1];
   if (before === "(") return text[index - 2] === "_";
-  if (before === "[") return !opensEmojiCode(text, index);
+  if (before === "[") return ADDRESS_SEPARATORS.includes(text[index - 2]);
   return ADDRESS_SEPARATORS.includes(before) || /^%[0-9a-f]{2}$/i.test(text.slice(index - 3, index));
 }
 
 /**
  * - `authority`: ASCII only, and stops before `/`, `?` or `#`.
  * - `embedded`: an address inside other text. Non-ASCII letters belong to it once one directly
- *   follows a character that shows the address goes on; otherwise they are the sentence's.
+ *   follows a character that shows the address goes on; otherwise they are the sentence's, as is
+ *   what follows a comma, semicolon, exclamation mark or full stop. Accented Latin letters always
+ *   belong to it.
  * - `whole`: the message is only this address, so non-ASCII letters and symbols belong to it.
  */
 type ScanMode = "authority" | "embedded" | "whole";
@@ -118,10 +133,11 @@ function scanBalancedTail(text: string, from: number, mode: ScanMode): { end: nu
     const ch = text.charCodeAt(i);
     if (ch > 127) {
       if (mode === "authority" || opensEmojiCode(text, i)) break;
+      if (mode === "embedded" && ",;!.".includes(text[i - 1])) break;
       const letter = matchLengthAt(ADDRESS_LETTER, text, i);
       if (letter && !lettersBelong) lettersBelong = continuesIntoLetters(text, i);
-      const length = letter || (mode === "whole" ? matchLengthAt(ADDRESS_SYMBOL, text, i) : 0);
-      if (!length || !lettersBelong) break;
+      const length = lettersBelong ? letter || (mode === "whole" ? matchLengthAt(ADDRESS_SYMBOL, text, i) : 0) : matchLengthAt(LATIN_LETTER, text, i);
+      if (!length) break;
       afterNonAscii = true;
       i += length;
       continue;
@@ -187,6 +203,22 @@ function validatedLinkHref(raw: string): string | null {
 }
 
 /**
+ * Whether an authority is more likely a host with text after it than one host: `example.com看看`,
+ * `example.com😀`, `a.com和www.b.com`. No top-level domain mixes Latin letters with another script.
+ * A mixed label under a subdomain (`m.58同城.com`) looks the same, so it gets no link either.
+ */
+function hasGluedHost(authority: string): boolean {
+  if (authority.includes("[")) return false;
+  const host = authority
+    .replace(/^https?:\/\//i, "")
+    .replace(WWW_PREFIX, "")
+    .replace(/:\d+$/, "");
+  const lastLabelEnd = trimCandidateEnd(host, 0, host.length);
+  const lastLabel = host.slice(host.lastIndexOf(".", lastLabelEnd - 1) + 1, lastLabelEnd);
+  return GLUED_LATER_LABEL.test(host) || GLUED_LABEL.test(lastLabel);
+}
+
+/**
  * The link for a message that is one address and nothing else, up to trailing ASCII punctuation.
  * Returns null when the text could be an address with a sentence around it.
  */
@@ -194,20 +226,20 @@ function wholeMessageLink(text: string): Extract<MessageTextPart, { kind: "link"
   const trimmed = text.trim();
   const authority = WHOLE_AUTHORITY.exec(trimmed)?.[0];
   if (!authority) return null;
-  // No top-level domain mixes ASCII letters with another script, so `example.com看看` is a host with text glued on.
-  const lastLabel = authority.replace(/:\d*$/, "").split(".").pop() ?? "";
-  if (/[a-z]/i.test(lastLabel) && /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u.test(lastLabel)) return null;
+  if (hasGluedHost(authority)) return null;
   if (scanBalancedTail(trimmed, authority.length, "whole").end !== trimmed.length) return null;
   const raw = trimmed.slice(0, trimCandidateEnd(trimmed, 0, trimmed.length));
   const href = validatedLinkHref(raw);
   return href ? { kind: "link", start: text.length - text.trimStart().length, text: raw, href } : null;
 }
 
-/** Whether the host matched up to `end` is only the first part of the address's real host. */
-function isShortenedHost(text: string, end: number): boolean {
+/** Whether the authority matched up to `end` is only the first part of the address's real one. */
+function isShortenedAuthority(text: string, end: number, hasPort: boolean): boolean {
   const next = text.charCodeAt(end);
-  if (next > 127) return matchLengthAt(HOST_CONTINUES, text, end) > 0;
-  return next === 58 && text.charCodeAt(end + 1) > 127 && matchLengthAt(NON_ASCII_PASSWORD, text, end) > 0;
+  if (next > 127 && !hasPort) return matchLengthAt(HOST_CONTINUES, text, end) > 0;
+  // `user:密码@host` or `user:123密码@host`, not a host with a port or a colon after it.
+  const intoText = next === 58 ? text.charCodeAt(end + 1) : next;
+  return intoText > 127 && matchLengthAt(REST_OF_USERINFO, text, end) > 0;
 }
 
 /**
@@ -240,7 +272,7 @@ export function splitMessageText(text: string): MessageTextPart[] {
     const authEnd = start + match[0].length;
     if (!hasValidPrefixBoundary(text, start)) continue;
     if (start < refusedHostEnd && WWW_PREFIX.test(match[0])) continue;
-    if (isShortenedHost(text, authEnd)) {
+    if (isShortenedAuthority(text, authEnd, /:\d+$/.test(match[0]))) {
       refusedHostEnd = authEnd + matchLengthAt(HOST_RUN, text, authEnd);
       continue;
     }

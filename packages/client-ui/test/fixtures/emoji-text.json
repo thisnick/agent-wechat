@@ -34,7 +34,7 @@
   ["-)-) :) /missing", "-)-) :) /missing"],
   ["[流泪][Sob] [大哭][Cry]", "😢😢 😭😭"],
   [
-    "HTTPS://example.test/[Smile] WWW.example.test/[微笑] [Smile]",
-    "HTTPS://example.test/[Smile] WWW.example.test/[微笑] 🙂"
+    "HTTPS://example.test/[Smile] WWW.example.test/?q=[微笑] [Smile]",
+    "HTTPS://example.test/[Smile] WWW.example.test/?q=[微笑] 🙂"
   ]
 ]
