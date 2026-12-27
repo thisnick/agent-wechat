@@ -13,6 +13,10 @@ import type { WechatLookupEntryState, WechatLookupTarget } from "./omni-search-t
  * Explicit keyboard navigation (`ArrowDown`/`ArrowUp`/`Home`/`End`) or pointer
  * hover over an enabled item still works immediately.
  */
+function isHoldingWechatStatus(status: WechatLookupEntryState["status"]): boolean {
+  return status === "loading" || status === "not_found" || status === "error" || status === "unsupported";
+}
+
 export function useOmniCommandSelection({
   queryKey,
   pending,
@@ -39,14 +43,12 @@ export function useOmniCommandSelection({
 
   const activeTrackedTarget = trackedWechat?.key === queryKey ? trackedWechat.target : null;
   const trackedEntry = activeTrackedTarget && wechatEntries ? wechatEntries[activeTrackedTarget] : null;
-  const holdingWechatLookup = Boolean(
-    activeTrackedTarget && trackedEntry && (trackedEntry.status === "loading" || trackedEntry.status === "not_found" || trackedEntry.status === "error"),
-  );
+  const holdingWechatLookup = Boolean(activeTrackedTarget && trackedEntry && isHoldingWechatStatus(trackedEntry.status));
 
   useEffect(() => {
     if (pending) return;
     if (activeTrackedTarget && trackedEntry) {
-      if (trackedEntry.status === "loading" || trackedEntry.status === "not_found" || trackedEntry.status === "error") {
+      if (isHoldingWechatStatus(trackedEntry.status)) {
         return;
       }
       const targetValue = trackedEntry.status === "found" ? `wechat:${activeTrackedTarget}:found` : `wechat:${activeTrackedTarget}:find`;

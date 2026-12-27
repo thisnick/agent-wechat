@@ -131,32 +131,41 @@ function makeStatus(overrides = {}) {
   };
 }
 
-function OwnStatusProbe({ client, acct, onRender }) {
-  onRender(useOwnStatus({ session: { client } }, acct));
+function OwnStatusProbe({ client, acct, connected = true, onRender }) {
+  onRender(useOwnStatus({ session: { client } }, acct, connected));
   return null;
 }
 
-async function mountHook(t, client, accountId = "acct-1") {
+async function mountHook(t, client, accountId = "acct-1", initialConnected = true) {
   let latest = null;
+  let currentConnected = initialConnected;
   const container = doc.createElement("div");
   const root = createRoot(container);
   t.after(async () => {
     await act(async () => root.unmount());
   });
-  await act(async () => {
-    root.render(
-      createElement(OwnStatusProbe, {
-        client,
-        acct: accountId,
-        onRender: (value) => {
-          latest = value;
-        },
-      }),
-    );
-  });
+  const render = async () => {
+    await act(async () => {
+      root.render(
+        createElement(OwnStatusProbe, {
+          client,
+          acct: accountId,
+          connected: currentConnected,
+          onRender: (value) => {
+            latest = value;
+          },
+        }),
+      );
+    });
+  };
+  await render();
   return {
     get current() {
       return latest;
+    },
+    async setConnected(next) {
+      currentConnected = next;
+      await render();
     },
   };
 }
@@ -329,4 +338,104 @@ test("refresh reports success with live status or failure with readable error", 
   });
   assert.equal(res.ok, false);
   assert.ok(res.error.length > 0);
+});
+
+test("useOwnStatus marks plain 404 as routeUnsupported, preserves coded 404/5xx errors, and recovers after hub upgrade", async (t) => {
+  const active = makeStatus({ statusId: "v2_upgraded", iconLabel: "Coffee" });
+  let mode = "old_hub";
+
+  const client = {
+    async ownTextStatus() {
+      if (mode === "old_hub") throw new NativeApiError(404, "request_failed");
+      if (mode === "coded_404") throw new NativeApiError(404, "account_not_found");
+      if (mode === "server_500") throw new NativeApiError(500, "request_failed");
+      return { accountId: "acct-1", status: active };
+    },
+    async setOwnTextStatus() {
+      return active;
+    },
+    async clearOwnTextStatus() {
+      return { accountId: "acct-1", cleared: false, clearedStatusId: null };
+    },
+  };
+
+  const hook = await mountHook(t, client);
+  assert.equal(hook.current.routeUnsupported, true);
+  assert.equal(hook.current.error, "");
+  assert.equal(hook.current.status, null);
+
+  mode = "coded_404";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.ok(hook.current.error.length > 0);
+
+  mode = "server_500";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.ok(hook.current.error.length > 0);
+
+  mode = "old_hub";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, true);
+  assert.equal(hook.current.error, "");
+
+  mode = "upgraded";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.equal(hook.current.error, "");
+  assert.equal(hook.current.status?.statusId, "v2_upgraded");
+});
+
+test("useOwnStatus rechecks once on reconnect while routeUnsupported is set, without looping against an older hub", async (t) => {
+  const active = makeStatus({ statusId: "v2_reconnected", iconLabel: "Coffee" });
+  let upgraded = false;
+  let statusCalls = 0;
+
+  const client = {
+    async ownTextStatus() {
+      statusCalls += 1;
+      if (!upgraded) throw new NativeApiError(404, "request_failed");
+      return { accountId: "acct-1", status: active };
+    },
+    async setOwnTextStatus() {
+      return active;
+    },
+    async clearOwnTextStatus() {
+      return { accountId: "acct-1", cleared: false, clearedStatusId: null };
+    },
+  };
+
+  // Initial load on older hub -> unsupported, exactly 1 request.
+  const hook = await mountHook(t, client, "acct-1", true);
+  assert.equal(hook.current.routeUnsupported, true);
+  assert.equal(statusCalls, 1);
+
+  // Disconnect -> no request.
+  await hook.setConnected(false);
+  assert.equal(statusCalls, 1);
+
+  // Reconnect while hub is still old -> rechecks once, stays unsupported, no request loop.
+  await hook.setConnected(true);
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(hook.current.routeUnsupported, true);
+  assert.equal(statusCalls, 2);
+
+  // Disconnect, upgrade hub, reconnect -> rechecks once and clears notice with live status.
+  await hook.setConnected(false);
+  upgraded = true;
+  await hook.setConnected(true);
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.equal(hook.current.error, "");
+  assert.equal(hook.current.status?.statusId, "v2_reconnected");
+  assert.equal(statusCalls, 3);
 });

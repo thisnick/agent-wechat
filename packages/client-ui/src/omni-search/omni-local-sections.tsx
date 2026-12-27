@@ -5,6 +5,7 @@ import { router } from "../router.ts";
 import { OmniLocalResultRow } from "./omni-search-row.tsx";
 import {
   ALL_SCOPE_SECTION_CAP,
+  LOCAL_SCOPE_MIN_HUB_VERSION,
   SECTION_SOURCES,
   type FavoritesCoverage,
   type LocalHit,
@@ -78,6 +79,9 @@ export function OmniLocalSections({
         ? t("omniSearch.momentsNoneSaved")
         : t("omniSearch.momentsSavedCount", { count: momentsCoverage.savedCount })
       : null;
+
+  const unsupportedScopeVersion =
+    !stale && scope !== "all" && SECTION_SOURCES[scope].some((source) => Boolean(pages[source]?.unsupported)) ? LOCAL_SCOPE_MIN_HUB_VERSION[scope] : undefined;
 
   return (
     <>
@@ -157,6 +161,12 @@ export function OmniLocalSections({
           </div>
         );
       })}
+
+      {unsupportedScopeVersion && (
+        <div className="omni-section-note" role="status">
+          <span>{t("omniSearch.hubUpdateScope", { scope: scopeLabel(scope), version: unsupportedScopeVersion })}</span>
+        </div>
+      )}
 
       {favoritesNote && (
         <div className="omni-section-note" role="status">

@@ -2,10 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { GroupPin, NativeGroup, NativeMessage } from "@agent-wechat/shared";
 import type { Connection } from "./connection.ts";
 import { useConversationNavigation } from "./conversation-navigation.tsx";
-import { canManageGroupPins, describeGroupPinError, isGroupPinsRouteUnsupported, isOrdinaryGroupId } from "./group-admin-helpers.ts";
+import { canManageGroupPins, describeGroupPinError, isOrdinaryGroupId } from "./group-admin-helpers.ts";
 import { GroupPinDialog, type GroupPinDialogState } from "./group-pin-dialogs.tsx";
 import { findPinnedMessage, mergePinnedMessage, pinBannerSignature, removePinnedMessage, sortGroupPins } from "./group-pins-state.ts";
 import { useRemoteGroupPinRefresh } from "./group-pins-sync.ts";
+import { isUnsupportedHubRoute } from "./readable-error.ts";
 import "./group-pins.css";
 
 export type GroupPinJumpOutcome = "revealed" | "unavailable" | "cancelled";
@@ -161,7 +162,7 @@ export function GroupPinsProvider({
       setLoaded(true);
     } catch (cause) {
       if (controller.signal.aborted || generation !== generationRef.current || version !== pinsVersionRef.current) return;
-      if (isGroupPinsRouteUnsupported(cause)) {
+      if (isUnsupportedHubRoute(cause)) {
         setRouteUnsupported(true);
         setPins([]);
         setLoaded(false);

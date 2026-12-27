@@ -33,8 +33,9 @@ export function MeWorkspace({
   here: { server: string; account: string };
 }) {
   const accountId = state.account;
+  const connected = account?.authenticated !== false && state.connected && !state.reconnecting && !state.signInRequired;
   const ownProfile = useOwnProfile(connection, accountId, account?.ownUsername);
-  const ownStatus = useOwnStatus(connection, accountId);
+  const ownStatus = useOwnStatus(connection, accountId, connected);
   const composer = useMomentComposer();
   const [activeTab, setActiveTab] = useState<MeTab>("profile");
   const [qrOpen, setQrOpen] = useState(false);

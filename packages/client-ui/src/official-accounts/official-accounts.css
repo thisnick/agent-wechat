@@ -57,6 +57,10 @@
   padding: 0 12px 12px;
 }
 
+.oa-sidebar-unsupported {
+  display: none;
+}
+
 .oa-all-row,
 .oa-row {
   width: 100%;
@@ -730,6 +734,11 @@
 }
 
 @media (max-width: 720px) {
+  .oa-sidebar-unsupported {
+    display: block;
+    padding-top: 4px;
+  }
+
   .oa-back-btn {
     display: inline-flex;
   }

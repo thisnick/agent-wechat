@@ -181,6 +181,20 @@ export function OmniWechatSection({
             );
           }
 
+          if (entry.status === "unsupported") {
+            return (
+              <div key={target} className="omni-remote-status" role="status">
+                <span className="omni-remote-status-copy">
+                  <span className="omni-remote-status-title">
+                    <span>{t("officialAccounts.hubUpdateTitle")}</span>
+                    <KindTag target={target} />
+                  </span>
+                  <span>{t("officialAccounts.hubUpdateDescription")}</span>
+                </span>
+              </div>
+            );
+          }
+
           return (
             <div key={target} className="omni-remote-error" role="alert">
               <AlertCircle size={15} strokeWidth={1.8} aria-hidden="true" />
