@@ -360,6 +360,35 @@ export const momentsScenes = [
     },
   },
   {
+    name: "moments-reply-focus",
+    route: "moment-detail",
+    description: "The focused reply bar in dark mode with a draft comment and an enabled Send button.",
+    viewports: ["desktop", "narrow"],
+    setup: momentsWorld,
+    target: (world) => ({ account: ACCOUNT.id, postId: world.ownPost }),
+    prepare: async ({ page }) => page.emulateMedia({ colorScheme: "dark" }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("No comments yet")).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const bar = page.locator(".moments-reply-bar");
+      const input = bar.getByRole("textbox");
+      const send = bar.getByRole("button", { name: "Send" });
+      const idleBorder = await bar.evaluate((el) => getComputedStyle(el).borderTopColor);
+      await input.fill("Great start to the day!");
+      await input.press("Tab");
+      await expect(send).toBeFocused();
+      await expect(send).not.toHaveCSS("outline-style", "none");
+      await send.press("Shift+Tab");
+      await expect(input).toBeFocused();
+      await input.press("End");
+      await bar.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await expect(bar).toBeInViewport({ ratio: 1 });
+      await expect(bar).not.toHaveCSS("border-top-color", idleBorder);
+      await expect(input).toHaveCSS("outline-style", "none");
+    },
+  },
+  {
     name: "moments-composer",
     route: "moments",
     description: "The expanded Moments composer dialog with prefilled article fields, caption, visibility, and mentions over the Moments feed.",

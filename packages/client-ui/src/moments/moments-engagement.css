@@ -412,6 +412,13 @@
   color: var(--moments-muted);
 }
 
+/* The rounded bar shows focus unless the system controls the border colors. */
+@media (forced-colors: none) {
+  .moments-reply-input:focus-visible {
+    outline: none;
+  }
+}
+
 .moments-send-btn {
   min-height: 34px;
   padding: 0 16px;
