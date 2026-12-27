@@ -1,6 +1,6 @@
 //! Deterministic, count-based tests for automatic continuation of interrupted
 //! large-file uploads across graceful stops and crashes.
-use super::super::send::tests::png;
+pub(super) use super::super::send::tests::png;
 use super::super::storage::release_finished_uploads_with;
 use super::super::tests::{accepted_media_state, reservation};
 use super::*;
@@ -32,7 +32,7 @@ pub(super) struct LargeFileTestUpstream {
     pub(super) submit_calls: AtomicUsize,
     in_flight: AtomicUsize,
     max_concurrent: AtomicUsize,
-    submitted_reservations: Mutex<Vec<Option<(u64, String)>>>,
+    pub(super) submitted_reservations: Mutex<Vec<Option<(u64, String)>>>,
 }
 
 impl LargeFileTestUpstream {
@@ -110,7 +110,14 @@ impl MediaTransport for LargeFileTestTransport {
         descriptor: &MediaDescriptor,
         _: crate::upstream::media::Progress<'_>,
     ) -> Result<DownloadedMedia> {
-        let bytes = vec![self.0.fill_byte; 64];
+        let bytes = if matches!(
+            descriptor.quality,
+            MediaQuality::Thumbnail | MediaQuality::Standard | MediaQuality::Original
+        ) {
+            png(8)
+        } else {
+            vec![self.0.fill_byte; 64]
+        };
         Ok(DownloadedMedia {
             md5: "0".repeat(32),
             sha256: digest(&bytes),

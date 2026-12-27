@@ -229,12 +229,14 @@ pub(crate) fn cancel_queued_media_for_logout(tx: &Connection, account: &str) -> 
     Ok(rows.len())
 }
 
-/// Fence any `running` or `failed` retryable `send` job in `uploading` or
-/// `readback` started before a sign-out so a subsequent sign-in clearing
-/// `logged-out` cannot let the stale pre-logout upload continue after a crash,
-/// graceful stop, manual retry, or in-flight progress check. Other job kinds
-/// (`send_batch`, stickers, downloads, pre-upload `send`) keep their own
-/// durable fences and recovery rules untouched.
+/// Fence any `running` `send` job in `uploading` or `readback`, and any
+/// `failed` retryable `send` job in `uploading`, started before a sign-out so
+/// a subsequent sign-in clearing `logged-out` cannot let the stale pre-logout
+/// upload continue after a crash, graceful stop, manual retry, or in-flight
+/// progress check. Failed retryable `readback` sends keep their manual retry
+/// behavior after a new sign-in, and other job kinds (`send_batch`, stickers,
+/// downloads, pre-upload `send`) keep their own durable fences and recovery
+/// rules untouched.
 pub(crate) fn fence_running_media_after_logout(tx: &Connection, account: &str) -> Result<usize> {
     let running_rows = {
         let mut q = tx.prepare(
@@ -253,7 +255,7 @@ pub(crate) fn fence_running_media_after_logout(tx: &Connection, account: &str) -
              WHERE state='failed' \
                AND retryable=1 \
                AND kind='send' \
-               AND phase IN ('uploading','readback') \
+               AND phase='uploading' \
              ORDER BY created_at,id",
         )?;
         let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -483,17 +485,6 @@ impl Store {
                     |r| r.get(0),
                 )?;
                 if signed_out {
-                    bail!(codes::AUTH_REQUIRED);
-                }
-            } else if JobKind::of(&old.kind) == Some(JobKind::Send)
-                && phase == Some(JobPhase::Readback)
-            {
-                let logged_out: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM runtime WHERE key='logged-out')",
-                    [],
-                    |r| r.get(0),
-                )?;
-                if logged_out {
                     bail!(codes::AUTH_REQUIRED);
                 }
             }
@@ -983,6 +974,24 @@ mod tests {
         j_fail_up.retryable = true;
         j_fail_up.error_code = Some("media_storage_full".into());
         store.save_media_job("a", &j_fail_up).unwrap();
+        store
+            .create_media_job(
+                "a",
+                "j_fail_rb",
+                "send:qpg-fail-rb",
+                &hash,
+                "send",
+                &json!({}),
+                b"p",
+            )
+            .unwrap();
+        assert!(store.claim_media_job("a", "j_fail_rb").unwrap());
+        let mut j_fail_rb = store.media_job("a", "j_fail_rb").unwrap();
+        j_fail_rb.state = "failed".into();
+        j_fail_rb.phase = "readback".into();
+        j_fail_rb.retryable = true;
+        j_fail_rb.error_code = Some("transport_unavailable".into());
+        store.save_media_job("a", &j_fail_rb).unwrap();
         store.put_runtime("a", "logged-out", b"epoch-qpg").unwrap();
         store
             .put_runtime("a", "logout-epoch", b"epoch-qpg")
@@ -998,6 +1007,10 @@ mod tests {
             fenced_fail.error_code.as_deref(),
             Some("media_authorization_changed")
         );
+        let kept_rb = store.media_job("a", "j_fail_rb").unwrap();
+        assert_eq!(kept_rb.state, "failed");
+        assert!(kept_rb.retryable);
+        assert_eq!(kept_rb.error_code.as_deref(), Some("transport_unavailable"));
         assert_eq!(store.media_job("a", "j1").unwrap().state, "running");
         store
             .create_media_job(

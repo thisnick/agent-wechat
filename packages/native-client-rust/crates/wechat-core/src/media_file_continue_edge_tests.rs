@@ -1062,3 +1062,189 @@ async fn logout_during_rejected_submit_preserves_failed_reservation_state() {
         .unwrap();
     assert!(core.retry_media_job("one", "logout-rej").is_err());
 }
+
+fn seed_failed_photo_readback(core: &Core, id: &str) {
+    let img_bytes = super::tests::png(8);
+    let img_sha = digest(&img_bytes);
+    let img_md5 = hex_string(&wechat_protocol::crypto::md5(&img_bytes));
+    let mut reader = std::io::Cursor::new(&img_bytes);
+    let photo_source = core
+        .upload_source_stream("one", "photo.png", "image/png", &mut reader)
+        .unwrap();
+    let variant = |quality, file_id: &str| UploadedMedia {
+        descriptor: MediaDescriptor {
+            file_id: file_id.into(),
+            aes_key: vec![0x22; 16],
+            quality,
+            expected_bytes: Some(img_bytes.len() as u64),
+            expected_md5: Some(img_md5.clone()),
+            strict_size: true,
+            expires_at: None,
+        },
+        plaintext_bytes: img_bytes.len() as u32,
+        md5: img_md5.clone(),
+        sha256: img_sha.clone(),
+        file_name: "photo.png".into(),
+        width: Some(1),
+        height: Some(1),
+    };
+    let mut plan = super::super::tests::file_plan();
+    plan.request.kind = MediaKind::Image;
+    plan.request.source_id = photo_source.id.clone();
+    plan.created_at = BASE_TIME as u32;
+    plan.material = Some(UploadMaterial {
+        key: vec![0x22; 16],
+        file_key: "2".repeat(32),
+        task_id: 1,
+    });
+    plan.uploaded_image = Some(
+        ImageUploadReceipt::new(
+            UploadedImage {
+                original: None,
+                standard: variant(MediaQuality::Standard, "img-std"),
+                thumbnail: variant(MediaQuality::Thumbnail, "img-thumb"),
+            },
+            ImageSendQuality::Standard,
+        )
+        .unwrap(),
+    );
+    let sealed = core
+        .vault
+        .seal(
+            "one",
+            &format!("media-job:{id}"),
+            &serde_json::to_vec(&plan).unwrap(),
+        )
+        .unwrap();
+    core.store
+        .create_media_job(
+            "one",
+            id,
+            &format!("send:{id}"),
+            &"8".repeat(64),
+            "send",
+            &json!({"sourceId": photo_source.id}),
+            &sealed,
+        )
+        .unwrap();
+    control_conn(core)
+        .execute(
+            "UPDATE media_jobs \
+             SET state='failed',phase='readback',attempts=1,retryable=1,\
+                 error_code='transport_unavailable' \
+             WHERE id=?1",
+            [id],
+        )
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn readback_failures_retry_after_relogin_while_failed_uploading_stays_fenced() {
+    let (_dir, core, upstream, _clock) = setup(0x6c);
+    let large_source = upload_large_source(&core, "relogin-rb-file.bin", 0x6c);
+
+    // 1. Photo that failed in `readback` before sign-out.
+    seed_failed_photo_readback(&core, "relogin-photo-rb");
+
+    // 2. Reserved large file that failed in `readback` before sign-out.
+    let mut file_rb_plan = seed_reserved_file_job(
+        &core,
+        "relogin-file-rb",
+        &large_source,
+        BASE_TIME as u32,
+        "failed",
+        "readback",
+        1,
+    );
+    file_rb_plan.uploaded_file = Some(uploaded_large_file(&large_source, 0x6c));
+    core.save_send_plan("one", "relogin-file-rb", &file_rb_plan)
+        .unwrap();
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET retryable=1,error_code='transport_unavailable' \
+             WHERE id='relogin-file-rb'",
+            [],
+        )
+        .unwrap();
+
+    // 3. Reserved large file that failed in `uploading` (`media_storage_full`) before sign-out.
+    seed_reserved_file_job(
+        &core,
+        "relogin-file-up",
+        &large_source,
+        BASE_TIME as u32,
+        "failed",
+        "uploading",
+        1,
+    );
+    control_conn(&core)
+        .execute(
+            "UPDATE media_jobs SET retryable=1,error_code='media_storage_full' \
+             WHERE id='relogin-file-up'",
+            [],
+        )
+        .unwrap();
+
+    // Sign out, then sign back in with a new login authorization.
+    core.store
+        .begin_logout(
+            &Operation {
+                id: "op-relogin-rb".into(),
+                account_id: "one".into(),
+                kind: "logout".into(),
+                state: "queued".into(),
+                result: json!({}),
+                created_at: "2026-01-01T00:00:00Z".into(),
+                updated_at: "2026-01-01T00:00:00Z".into(),
+            },
+            b"epoch-relogin-rb",
+        )
+        .unwrap();
+    let sealed_state = core
+        .vault
+        .seal(
+            "one",
+            "account-state",
+            &serde_json::to_vec(&accepted_media_state()).unwrap(),
+        )
+        .unwrap();
+    core.store
+        .commit_login_authorization("one", &sealed_state, Some(b"epoch-relogin-rb"), "gen-rb")
+        .unwrap();
+
+    // Failed `uploading` stays fenced and non-retryable.
+    let fenced_up = core.store.media_job("one", "relogin-file-up").unwrap();
+    assert_eq!(fenced_up.state, "failed");
+    assert!(!fenced_up.retryable);
+    assert_eq!(
+        fenced_up.error_code.as_deref(),
+        Some("media_authorization_changed")
+    );
+    assert!(core.retry_media_job("one", "relogin-file-up").is_err());
+
+    // Both `readback` failures remain retryable and finish with 0 uploads and 0 new reservations.
+    for id in ["relogin-photo-rb", "relogin-file-rb"] {
+        let before = core.store.media_job("one", id).unwrap();
+        assert_eq!(before.state, "failed", "{id}");
+        assert!(before.retryable, "{id}");
+        core.retry_media_job("one", id).unwrap();
+        wait_idle(&core, id).await;
+        let done = core.store.media_job("one", id).unwrap();
+        assert_eq!(done.state, "accepted", "{id}");
+        assert_eq!(done.phase, "completed", "{id}");
+        assert_eq!(done.attempts, 2, "{id}");
+    }
+    assert_eq!(upstream.upload_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(upstream.submit_calls.load(Ordering::SeqCst), 2);
+    let expected_res = reservation();
+    assert_eq!(
+        *upstream.submitted_reservations.lock().unwrap(),
+        vec![
+            None,
+            Some((
+                expected_res.overwrite_newmsgid,
+                expected_res.file_upload_token.clone()
+            )),
+        ]
+    );
+}
