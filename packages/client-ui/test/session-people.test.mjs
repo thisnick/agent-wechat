@@ -47,7 +47,7 @@ const tooLate = () => {
  * A hub with `friends` friends and any number of other saved people, which counts what it is
  * asked. A read of everyone, or of anyone the test did not name, fails the test.
  */
-function account(t, { friends = 1, others = [], members = [], threads = [thread("friend_0")], overrides = {}, cache } = {}) {
+function account(t, { friends = 1, others = [], members = [], threads = [thread("friend_0")], overrides = {}, cache, now } = {}) {
   const saved = new Map();
   for (let i = 0; i < friends; i++) saved.set(`friend_${i}`, person(`friend_${i}`, `Friend ${i}`, "friend"));
   for (const other of others) saved.set(other.id, other);
@@ -82,7 +82,7 @@ function account(t, { friends = 1, others = [], members = [], threads = [thread(
     },
     ...overrides,
   };
-  const hub = new HubSession(client, undefined, cache);
+  const hub = new HubSession(client, undefined, cache, now);
   t.after(() => hub.close());
   return {
     hub,
@@ -299,6 +299,178 @@ test("contact events for hundreds of people cause one friend-list read and no co
   await f.open();
   await Promise.all(Array.from({ length: 300 }, (_, i) => f.changed(`stranger_${i}`)));
   assert.deepEqual(f.reads, { friendPages: 1, members: 0, contacts: [] });
+});
+
+test("a person not found yet is looked up again once the group's members are saved", async (t) => {
+  const members = [];
+  const f = account(t, { threads: [thread("friend_0"), thread(GROUP)], members });
+  await f.open();
+  await f.hub.select(GROUP);
+  const { people } = f.hub;
+  for (const event of [
+    { kind: "group.updated", data: { groupId: GROUP, membersRefreshed: true } },
+    { kind: "metadata.changed", data: { kind: "members" } },
+  ]) {
+    const id = `joined_${event.kind}`;
+    people.name(id);
+    await until(() => people.settled(id), "nobody found");
+    assert.equal(people.name(id), undefined);
+    members.push(member(id, { nickname: "Just joined" }));
+    await f.hub.consume({ cursor: "21", ...event }, ACCOUNT);
+    await until(() => people.name(id) === "Just joined", `the name after ${event.kind}`);
+  }
+
+  const before = f.reads.members;
+  people.name("joined_elsewhere");
+  await until(() => people.settled("joined_elsewhere"), "nobody found");
+  const reads = f.reads.contacts.length;
+  await f.hub.consume({ cursor: "22", kind: "group.updated", data: { groupId: "other@chatroom" } }, ACCOUNT);
+  people.name("joined_elsewhere");
+  await settle();
+  assert.equal(f.reads.contacts.length, reads, "another group's members say nothing about this one");
+  assert.equal(f.reads.members, before);
+});
+
+test("an answer that was on its way when a person changed does not replace the newer one", async (t) => {
+  const f = account(t, { others: [person("stranger", "Old")] });
+  await f.open();
+  const { people } = f.hub;
+  const read = f.client.contact;
+  const first = tooLate();
+  let calls = 0;
+  f.client.contact = async (accountId, id) => {
+    const answer = await read(accountId, id);
+    if (++calls === 1) await first.gate;
+    return answer;
+  };
+  people.open("stranger");
+  await until(() => calls === 1, "the first read");
+  f.saved.set("stranger", person("stranger", "New"));
+  await f.changed("stranger");
+  assert.equal(people.knownName("stranger"), "New");
+  first.release();
+  await until(() => people.settled("stranger"), "the first read to end");
+  assert.equal(people.knownName("stranger"), "New");
+  assert.equal(calls, 2);
+});
+
+test("a person who was missing when everyone may have changed is asked for again", async (t) => {
+  const f = account(t);
+  await f.open();
+  const { people } = f.hub;
+  const first = tooLate();
+  let calls = 0;
+  const read = f.client.contact;
+  f.client.contact = async (accountId, id) => {
+    if (id !== "late" || ++calls > 1) return read(accountId, id);
+    await first.gate;
+    throw new NativeApiError(404, "not_found");
+  };
+  people.name("late");
+  await until(() => calls === 1, "the first read");
+  f.saved.set("late", person("late", "Late"));
+  people.expire();
+  first.release();
+  await until(() => people.name("late") === "Late", "the second read");
+  assert.equal(calls, 2);
+});
+
+test("after a first load that failed, any changed contact loads the friends and capabilities", async (t) => {
+  const f = account(t, { others: [person("stranger", "Stranger")], cache: lastSession([person("friend_0", "Friend 0", "friend")]) });
+  const { capabilities } = f.client;
+  let failing = true;
+  f.client.capabilities = async () => {
+    if (failing) throw new NativeApiError(503, "profile_busy");
+    return { ...(await capabilities()), sticker: true };
+  };
+  await f.hub.activate(ACCOUNT);
+  await settle();
+  assert.deepEqual(f.hub.snapshot().capabilities, {});
+  failing = false;
+  await f.changed("stranger");
+  assert.equal(f.hub.snapshot().capabilities.sticker, true);
+});
+
+test("a removed friend keeps a contact while their chat is open", async (t) => {
+  const f = account(t, { friends: 2 });
+  await f.open();
+  assert.equal(f.hub.snapshot().selected, "friend_0");
+  f.saved.set("friend_0", person("friend_0", "Friend 0"));
+  await f.changed("friend_0");
+  await until(() => f.hub.snapshot().contacts.some((row) => row.id === "friend_0" && row.relation === "non_contact"), "the open chat's contact");
+});
+
+test("a failed read of a changed stranger does not read the friends again", async (t) => {
+  const f = account(t, { others: [person("stranger", "Stranger")] });
+  await f.open();
+  await f.hub.people.named(["stranger"]);
+  const read = f.client.contact;
+  f.client.contact = async () => {
+    throw new NativeApiError(503, "busy");
+  };
+  await f.changed("stranger");
+  assert.equal(f.reads.friendPages, 0);
+  assert.equal(f.hub.people.name("stranger"), "Stranger", "the name read before stays");
+  f.client.contact = read;
+});
+
+test("a person found to have become a friend is listed with the friends", async (t) => {
+  const f = account(t);
+  await f.open();
+  f.saved.set("friend_9", person("friend_9", "New friend", "friend"));
+  await f.hub.people.named(["friend_9"]);
+  await until(() => f.names().includes("New friend"), "the friend list");
+  assert.equal(f.reads.friendPages, 1);
+  await settle();
+  assert.equal(f.reads.friendPages, 1);
+});
+
+test("bursts of contact events in a row wait between friend-list reads", async (t) => {
+  let now = 1_000_000;
+  const f = account(t, { friends: 3, now: () => now });
+  await f.open();
+  const burst = () => Promise.all(Array.from({ length: 20 }, (_, i) => f.changed(`stranger_${i}`)));
+  await burst();
+  assert.equal(f.reads.friendPages, 1);
+  const second = burst();
+  await settle();
+  assert.equal(f.reads.friendPages, 1, "the second burst waits");
+  await second;
+  assert.equal(f.reads.friendPages, 2);
+  now += 10_000;
+  await burst();
+  assert.equal(f.reads.friendPages, 3);
+});
+
+test("switching accounts drops lookups that are on their way", async (t) => {
+  const f = account(t, { others: [person("stranger", "Stranger")] });
+  await f.open();
+  f.client.accounts = async () => ({
+    items: [
+      { id: ACCOUNT, authenticated: true, ownUsername: SELF },
+      { id: "b", authenticated: true, ownUsername: "wxid_other" },
+    ],
+  });
+  await f.hub.accounts();
+  const { gate, release } = tooLate();
+  const read = f.client.contact;
+  let signal;
+  f.client.contact = async (accountId, id, abort) => {
+    if (id === "stranger") {
+      signal = abort;
+      await gate;
+    }
+    return read(accountId, id);
+  };
+  const named = f.hub.people.named(["stranger"]);
+  await until(() => signal, "the lookup");
+  await f.hub.activate("b");
+  await named;
+  assert.equal(signal.aborted, true);
+  release();
+  await settle();
+  assert.equal(f.hub.people.knownName("stranger"), undefined);
+  assert.ok(!f.names().includes("Stranger"));
 });
 
 test("a sync burst for one person refreshes the chat list once and reads that person once", async (t) => {

@@ -502,8 +502,13 @@ export const contactScenes = [
       await page.route(/\/v1\/accounts\/[^/]+\/contacts(?:\?.*)?$/, async (route) => {
         const response = await route.fetch();
         const body = await response.json();
-        body.items = body.items.map((row) => (row.id === "sim_mei" ? { ...row, relation: name === "non-contact" ? "non_contact" : "unknown" } : row));
+        body.items = body.items.filter((row) => row.id !== "sim_mei");
         await route.fulfill({ response, json: body });
+      });
+      await page.route(/\/v1\/accounts\/[^/]+\/contacts\/sim_mei$/, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        await route.fulfill({ response, json: { ...body, relation: name === "non-contact" ? "non_contact" : "unknown" } });
       });
     },
     ready: async ({ page, expect }) => {

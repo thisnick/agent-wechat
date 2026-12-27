@@ -102,7 +102,7 @@ export function GroupSettings({
     void load().catch((cause) => {
       if (!lifetime.current?.signal.aborted) setError(readableError(cause));
     });
-  }, [load, state.selectedGroup, state.contacts]);
+  }, [load, state.selectedGroup]);
 
   const receiptAction = operation.receipt?.input.action;
   const receiptState = operation.receipt?.operation?.state;

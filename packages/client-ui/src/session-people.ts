@@ -30,9 +30,13 @@ type Lookup = {
   /** Set when the running lookup has taken too long to keep a placeholder up. */
   overdue: boolean;
   failedAt?: number;
+  /** Raised when the person may have changed, so that an answer already on its way is asked for again. */
+  revision: number;
   timer?: ReturnType<typeof setTimeout>;
   waiting: (() => void)[];
 };
+
+type MemberNames = { names: Promise<Map<string, string>>; failedAt?: number };
 
 type Scope = {
   account: string;
@@ -99,7 +103,7 @@ export class SessionPeople {
   private others = new Map<string, NativeContact>();
   private index = new Map<string, NativeContact>();
   private lookups = new Map<string, Lookup>();
-  private members = new Map<string, { names: Promise<Map<string, string>>; failedAt?: number }>();
+  private members = new Map<string, MemberNames>();
   private reads = 0;
   private readQueue: (() => void)[] = [];
   private notifying = false;
@@ -107,6 +111,10 @@ export class SessionPeople {
   private openBatch?: ChangeBatch;
   private lastBatch?: Promise<void>;
   private lastBurstAt = -Infinity;
+  /** Whether this session has read the friend list yet. */
+  private listed = false;
+  /** Raised with each friend list and each `expire`, which are newer than a contact read that began before. */
+  private epoch = 0;
 
   constructor(deps: SessionPeopleDeps) {
     this.deps = deps;
@@ -134,6 +142,8 @@ export class SessionPeople {
     this.openBatch = undefined;
     this.lastBatch = undefined;
     this.lastBurstAt = -Infinity;
+    this.listed = false;
+    this.epoch++;
   }
 
   /** Show the people saved by the last session until they are read again. */
@@ -145,12 +155,14 @@ export class SessionPeople {
 
   /** Replace the friend list, keeping the other people that were asked for. */
   setFriends(contacts: NativeContact[]): NativeContact[] {
+    this.listed = true;
+    this.epoch++;
     this.friends = contacts.map(withoutPrivacy);
     const listed = new Set(this.friends.map((contact) => contact.id));
     for (const id of this.others.keys()) if (listed.has(id) || !this.lookups.has(id)) this.others.delete(id);
     const merged = this.contacts();
     this.friendsSettled();
-    this.open(this.deps.ownUsername());
+    this.openCurrent();
     return merged;
   }
 
@@ -206,13 +218,19 @@ export class SessionPeople {
 
   /** Saved people may have changed without saying who: read those still shown again. */
   expire(): void {
+    this.epoch++;
     this.members.clear();
-    for (const lookup of this.lookups.values()) {
-      lookup.read = "none";
-      lookup.failedAt = undefined;
-    }
-    this.open(this.deps.ownUsername());
-    this.open(this.deps.selectedThread());
+    for (const lookup of this.lookups.values()) this.outdate(lookup);
+    this.openCurrent();
+  }
+
+  /** The members of a group, or of some group when omitted, were saved again: whoever had no name may have one now. */
+  membersChanged(group?: string | null): void {
+    if (group) this.members.delete(group);
+    else this.members.clear();
+    if (group && group !== this.deps.selectedThread()) return;
+    for (const lookup of this.lookups.values()) if (!lookup.name) this.outdate(lookup);
+    this.notify();
   }
 
   /**
@@ -224,6 +242,18 @@ export class SessionPeople {
     this.openBatch ??= this.startBatch(this.scope);
     this.openBatch.ids.add(id);
     return this.openBatch.done;
+  }
+
+  /** Keep the account's own contact and the open chat's, unless they are friends. */
+  private openCurrent(): void {
+    this.open(this.deps.ownUsername());
+    this.open(this.deps.selectedThread());
+  }
+
+  private outdate(lookup: Lookup): void {
+    lookup.read = "none";
+    lookup.failedAt = undefined;
+    lookup.revision++;
   }
 
   private contacts(): NativeContact[] {
@@ -243,7 +273,7 @@ export class SessionPeople {
     if (!scope) return undefined;
     let lookup = this.lookups.get(id);
     if (!lookup) {
-      lookup = { read: "none", wanted, running: false, overdue: false, waiting: [] };
+      lookup = { read: "none", wanted, running: false, overdue: false, revision: 0, waiting: [] };
       this.lookups.set(id, lookup);
     }
     if (wanted === "contact") lookup.wanted = wanted;
@@ -262,7 +292,7 @@ export class SessionPeople {
       for (const resolve of lookup.waiting.splice(0)) resolve();
       this.notify();
     }, LOOKUP_PATIENCE_MS);
-    void this.lookUp(scope, id, lookup)
+    void this.lookUpLatest(scope, id, lookup)
       .catch(() => {
         lookup.failedAt = this.deps.now();
       })
@@ -278,13 +308,25 @@ export class SessionPeople {
     for (const resolve of lookup.waiting.splice(0)) resolve();
   }
 
-  private async lookUp(scope: Scope, id: string, lookup: Lookup): Promise<void> {
-    if (lookup.wanted === "name") {
-      const name = await this.nameInGroup(scope, id).catch((error: unknown) => {
-        if ((lookup.wanted as Depth) === "name") throw error;
-        return undefined;
+  /** Look a person up, again when they changed meanwhile and nothing newer has answered. */
+  private async lookUpLatest(scope: Scope, id: string, lookup: Lookup): Promise<void> {
+    let revision: number;
+    do {
+      revision = lookup.revision;
+      await this.lookUp(scope, id, lookup).catch((error: unknown) => {
+        if (revision === lookup.revision) throw error;
       });
-      if (scope !== this.scope) return;
+      if (scope !== this.scope || this.lookups.get(id) !== lookup) return;
+      if (revision !== lookup.revision && lookup.read !== "contact") lookup.read = "none";
+    } while (lookup.read === "none");
+  }
+
+  private async lookUp(scope: Scope, id: string, lookup: Lookup): Promise<void> {
+    const { revision } = lookup;
+    const answered = () => scope !== this.scope || (lookup.revision !== revision && lookup.read !== "none");
+    if (lookup.wanted === "name") {
+      const name = await this.nameInGroup(scope, id);
+      if (answered()) return;
       if (name) {
         lookup.name = name;
         if (lookup.read === "none") lookup.read = "name";
@@ -294,13 +336,18 @@ export class SessionPeople {
       if (name && (lookup.wanted as Depth) === "name") return;
     }
     await scope.friendsSettled;
-    if (scope !== this.scope) return;
+    if (answered()) return;
     if (this.isListedFriend(id)) {
       this.lookups.delete(id);
       return;
     }
     const contact = await this.readContact(scope, id);
-    if (scope === this.scope) this.accept(id, contact);
+    if (answered()) return;
+    this.accept(id, contact);
+    // Shown until the newer read ends.
+    if (lookup.revision !== revision) lookup.read = "none";
+    // Someone became a friend and no event has said so.
+    else if (contact?.relation === "friend") void this.deps.reloadFriends(scope.account, scope.generation).catch(() => {});
   }
 
   /** Keep what a read of someone who is not a listed friend returned. */
@@ -342,10 +389,12 @@ export class SessionPeople {
     if (!group?.endsWith("@chatroom")) return undefined;
     let list = this.members.get(group);
     if (!list || (list.failedAt !== undefined && this.deps.now() - list.failedAt >= LOOKUP_RETRY_MS)) {
-      const fresh: { names: Promise<Map<string, string>>; failedAt?: number } = { names: this.readMembers(scope, group) };
-      fresh.names.catch(() => {
+      const names = this.readMembers(scope, group).catch(() => {
+        // No list to read: its people are read by ID instead.
         fresh.failedAt = this.deps.now();
+        return new Map<string, string>();
       });
+      const fresh: MemberNames = { names };
       this.members.set(group, fresh);
       list = fresh;
     }
@@ -354,19 +403,13 @@ export class SessionPeople {
 
   private async readMembers(scope: Scope, group: string): Promise<Map<string, string>> {
     const { signal } = scope.abort;
-    try {
-      const page = await inventory((cursor) => this.deps.client.groupMembers(scope.account, group, { limit: 200, cursor }, signal));
-      return new Map(
-        page.items.flatMap((member) => {
-          const name = memberName(member);
-          return name ? [[member.id, name] as const] : [];
-        }),
-      );
-    } catch (error) {
-      // No saved list for this group: its people are read by ID instead.
-      if (error instanceof NativeApiError && [404, 409].includes(error.status)) return new Map();
-      throw error;
-    }
+    const page = await inventory((cursor) => this.deps.client.groupMembers(scope.account, group, { limit: 200, cursor }, signal));
+    return new Map(
+      page.items.flatMap((member) => {
+        const name = memberName(member);
+        return name ? [[member.id, name] as const] : [];
+      }),
+    );
   }
 
   /** Publish once for everything that became known in this turn. */
@@ -399,7 +442,8 @@ export class SessionPeople {
   }
 
   private async applyChanges(scope: Scope, ids: string[]): Promise<void> {
-    if (ids.length > MAX_CHANGED_READS) {
+    // Until the friend list has been read once, any change is a reason to try again.
+    if (!this.listed || ids.length > MAX_CHANGED_READS) {
       for (const id of ids) this.forget(id);
       try {
         await this.deps.reloadFriends(scope.account, scope.generation);
@@ -408,7 +452,16 @@ export class SessionPeople {
       }
       return;
     }
-    const placed = await Promise.all(ids.map((id) => this.applyChange(scope, id).catch(() => false)));
+    const placed = await Promise.all(
+      ids.map((id) =>
+        this.applyChange(scope, id).catch(() => {
+          // Someone known not to be a friend is read again when next shown. Anyone else may be one.
+          const stranger = this.lookups.has(id);
+          this.forget(id);
+          return stranger;
+        }),
+      ),
+    );
     if (scope === this.scope && placed.includes(false)) await this.deps.reloadFriends(scope.account, scope.generation);
   }
 
@@ -420,8 +473,14 @@ export class SessionPeople {
       return false;
     }
     const applyPrivacy = this.deps.capturePrivacy(scope.account);
+    const { epoch } = this;
     const contact = await this.readContact(scope, id);
     if (scope !== this.scope) return true;
+    if (epoch !== this.epoch) {
+      // A friend list that began after this read has ended before it.
+      this.forget(id);
+      return true;
+    }
     const listed = this.friends.findIndex((friend) => friend.id === id);
     if (listed < 0) {
       if (contact && isFriend(contact)) return false;
@@ -441,13 +500,8 @@ export class SessionPeople {
   private forget(id: string): void {
     const lookup = this.lookups.get(id);
     if (!lookup) return;
-    lookup.read = "none";
-    lookup.failedAt = undefined;
-    for (const list of this.members.values())
-      void list.names.then(
-        (names) => names.delete(id),
-        () => {},
-      );
+    this.outdate(lookup);
+    for (const list of this.members.values()) void list.names.then((names) => names.delete(id));
   }
 }
 

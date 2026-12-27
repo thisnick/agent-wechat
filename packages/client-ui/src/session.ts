@@ -532,7 +532,7 @@ export class HubSession {
       void this.refreshCoordinator.scheduleCatalog(account, generation, "background").catch((error) => {
         if (!this.current(account, generation)) return;
         this.people.friendsSettled();
-        // Friends saved by the last session stay usable, and the next contact event tries again.
+        // Friends saved by the last session stay usable, and the next changed contact loads the list again.
         if (!this.people.hasFriends()) this.publish({ error: readableError(error) });
       });
       for (const send of this.value.sends) if (shouldCheckPendingSendOnActivate(send)) void this.checkSend(send.key);
@@ -1138,6 +1138,7 @@ export class HubSession {
     } else if (isUnreadMarkUpdate(event)) {
       await this.refreshThread(account, event.data.threadId, generation);
     } else if (["thread.updated", "group.updated"].includes(event.kind)) {
+      if (isEventKind(event, "group.updated")) this.people.membersChanged(event.data.groupId);
       await this.refreshConversations(
         account,
         false,
@@ -1157,6 +1158,7 @@ export class HubSession {
       });
     } else if (isEventKind(event, "contacts.labels.updated") || (event.kind === "metadata.changed" && event.data.kind !== "avatar")) {
       if (event.data.kind === "contacts") this.people.expire();
+      if (event.data.kind === "members") this.people.membersChanged();
       await this.refreshConversations(account, true);
     }
     // Push hints and control diagnostics carry no conversation content.

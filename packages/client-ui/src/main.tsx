@@ -1038,7 +1038,7 @@ function Chats({
     const saved = state.contacts.find((row) => row.id === senderId);
     openContactCard({
       id: senderId,
-      displayName: saved?.nickname || saved?.displayName || name(senderId),
+      displayName: saved?.nickname || saved?.displayName || name(senderId).trim() || senderId,
       nickname: saved?.nickname,
       alias: saved?.alias,
       ...(groupId ? { groupId } : {}),

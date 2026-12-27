@@ -137,6 +137,7 @@ function setupLargeAccount(t, { threads, totalContacts = 8600, overrides = {} })
     },
     contact: async (_account, id) => {
       counts.contact++;
+      if (!id.startsWith("wxid_c_")) throw new NativeApiError(404, "not_found");
       return { id, accountId: "a", displayName: `Contact ${id.split("_").at(-1)} ${state.catalogVersion}`, relation: "friend" };
     },
     messages: async () => page([]),
