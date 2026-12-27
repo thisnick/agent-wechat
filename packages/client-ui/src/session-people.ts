@@ -26,6 +26,10 @@ type Lookup = {
   read: Depth;
   /** The depth last asked for. */
   wanted: Exclude<Depth, "none">;
+  /** Whether a screen asked for the name, which a group's member list may know. */
+  naming: boolean;
+  /** The member list last searched for the name. */
+  searched?: MemberNames;
   running: boolean;
   /** Set when the running lookup has taken too long to keep a placeholder up. */
   overdue: boolean;
@@ -159,7 +163,9 @@ export class SessionPeople {
     this.epoch++;
     this.friends = contacts.map(withoutPrivacy);
     const listed = new Set(this.friends.map((contact) => contact.id));
-    for (const id of this.others.keys()) if (listed.has(id) || !this.lookups.has(id)) this.others.delete(id);
+    // What was read about someone before they were a friend must not count if they stop being one.
+    for (const id of listed) this.lookups.delete(id);
+    for (const id of this.others.keys()) if (!this.lookups.has(id)) this.others.delete(id);
     const merged = this.contacts();
     this.friendsSettled();
     this.openCurrent();
@@ -224,12 +230,10 @@ export class SessionPeople {
     this.openCurrent();
   }
 
-  /** The members of a group, or of some group when omitted, were saved again: whoever had no name may have one now. */
+  /** The members of a group, or of some group when omitted, were saved again. Whoever has no name is then looked up again. */
   membersChanged(group?: string | null): void {
     if (group) this.members.delete(group);
     else this.members.clear();
-    if (group && group !== this.deps.selectedThread()) return;
-    for (const lookup of this.lookups.values()) if (!lookup.name) this.outdate(lookup);
     this.notify();
   }
 
@@ -273,14 +277,23 @@ export class SessionPeople {
     if (!scope) return undefined;
     let lookup = this.lookups.get(id);
     if (!lookup) {
-      lookup = { read: "none", wanted, running: false, overdue: false, revision: 0, waiting: [] };
+      lookup = { read: "none", wanted, naming: false, running: false, overdue: false, revision: 0, waiting: [] };
       this.lookups.set(id, lookup);
     }
     if (wanted === "contact") lookup.wanted = wanted;
+    else lookup.naming = true;
     const enough = lookup.read === "contact" || lookup.read === lookup.wanted;
     const resting = lookup.failedAt !== undefined && this.deps.now() - lookup.failedAt < LOOKUP_RETRY_MS;
-    if (!lookup.running && !enough && !resting) this.startLookup(scope, id, lookup);
+    if (!lookup.running && ((!enough && !resting) || this.mayNameNow(lookup))) this.startLookup(scope, id, lookup);
     return lookup;
+  }
+
+  /** Whether nobody has told the person's name, and the open group's current member list has not been searched for it. */
+  private mayNameNow(lookup: Lookup): boolean {
+    const group = this.deps.selectedThread();
+    if (!lookup.naming || lookup.name || !group?.endsWith("@chatroom")) return false;
+    const list = this.members.get(group);
+    return !list || list !== lookup.searched;
   }
 
   private startLookup(scope: Scope, id: string, lookup: Lookup): void {
@@ -323,9 +336,9 @@ export class SessionPeople {
 
   private async lookUp(scope: Scope, id: string, lookup: Lookup): Promise<void> {
     const { revision } = lookup;
-    const answered = () => scope !== this.scope || (lookup.revision !== revision && lookup.read !== "none");
-    if (lookup.wanted === "name") {
-      const name = await this.nameInGroup(scope, id);
+    const answered = () => scope !== this.scope || this.lookups.get(id) !== lookup || (lookup.revision !== revision && lookup.read !== "none");
+    if (lookup.naming) {
+      const name = await this.nameInGroup(scope, id, lookup);
       if (answered()) return;
       if (name) {
         lookup.name = name;
@@ -333,7 +346,7 @@ export class SessionPeople {
         this.notify();
       }
       // The whole contact may have been asked for meanwhile.
-      if (name && (lookup.wanted as Depth) === "name") return;
+      if (name && lookup.wanted === "name") return;
     }
     await scope.friendsSettled;
     if (answered()) return;
@@ -356,7 +369,8 @@ export class SessionPeople {
     if (!lookup) return;
     lookup.read = "contact";
     lookup.failedAt = undefined;
-    lookup.name = contact?.displayName || undefined;
+    // A member the hub has no contact for keeps the name from the group's list.
+    if (contact) lookup.name = contact.displayName || undefined;
     // A friend belongs in the friend list, at the place only the hub knows.
     if (contact && !isFriend(contact)) {
       this.others.set(id, withoutPrivacy(contact));
@@ -384,7 +398,7 @@ export class SessionPeople {
   }
 
   /** The person's name from the open group's member list, which is read once for everyone in it. */
-  private async nameInGroup(scope: Scope, id: string): Promise<string | undefined> {
+  private async nameInGroup(scope: Scope, id: string, lookup: Lookup): Promise<string | undefined> {
     const group = this.deps.selectedThread();
     if (!group?.endsWith("@chatroom")) return undefined;
     let list = this.members.get(group);
@@ -398,6 +412,7 @@ export class SessionPeople {
       this.members.set(group, fresh);
       list = fresh;
     }
+    lookup.searched = list;
     return (await list.names).get(id);
   }
 
@@ -476,15 +491,13 @@ export class SessionPeople {
     const { epoch } = this;
     const contact = await this.readContact(scope, id);
     if (scope !== this.scope) return true;
-    if (epoch !== this.epoch) {
-      // A friend list that began after this read has ended before it.
-      this.forget(id);
-      return true;
-    }
+    // Whichever way this goes, nothing read before the change may answer for the person again.
+    this.forget(id);
+    // A friend list that began after this read has ended before it.
+    if (epoch !== this.epoch) return true;
     const listed = this.friends.findIndex((friend) => friend.id === id);
     if (listed < 0) {
       if (contact && isFriend(contact)) return false;
-      this.forget(id);
       this.accept(id, contact);
       return true;
     }
@@ -498,10 +511,10 @@ export class SessionPeople {
 
   /** Drop what was read about one person, but keep showing it until they are read again. */
   private forget(id: string): void {
-    const lookup = this.lookups.get(id);
-    if (!lookup) return;
-    this.outdate(lookup);
+    // The lists name people nobody has asked for yet.
     for (const list of this.members.values()) void list.names.then((names) => names.delete(id));
+    const lookup = this.lookups.get(id);
+    if (lookup) this.outdate(lookup);
   }
 }
 

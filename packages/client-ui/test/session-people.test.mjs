@@ -473,6 +473,95 @@ test("switching accounts drops lookups that are on their way", async (t) => {
   assert.ok(!f.names().includes("Stranger"));
 });
 
+test("a member renamed before anyone asked for them shows the new name", async (t) => {
+  const old = ["one", "two"].map((id) => member(id, { nickname: `Old ${id}` }));
+  const f = account(t, { threads: [thread("friend_0"), thread(GROUP)], members: old, others: [person("one", "Old one"), person("two", "Old two")] });
+  await f.open();
+  await f.hub.select(GROUP);
+  const { people } = f.hub;
+  await people.named(["one"]);
+  f.reads.contacts = [];
+  // The hub announces a renamed member as a contact, not as a change of the group.
+  f.saved.set("two", person("two", "New two"));
+  await f.changed("two");
+  await people.named(["two"]);
+  assert.equal(people.name("two"), "New two");
+  assert.equal(people.name("one"), "Old one");
+  assert.ok(!f.reads.contacts.includes("one"), "only the renamed member is read");
+});
+
+test("a stranger who became a friend and was then removed is read again", async (t) => {
+  const f = account(t, { others: [person("mei", "As a stranger")] });
+  await f.open();
+  const { people } = f.hub;
+  people.open("mei");
+  await until(() => people.settled("mei"), "the stranger");
+  f.saved.set("mei", person("mei", "As a friend", "friend"));
+  await f.changed("mei");
+  assert.equal(people.knownName("mei"), "As a friend");
+  f.saved.set("mei", person("mei", "After removal"));
+  await f.changed("mei");
+  assert.equal(people.settled("mei"), false, "what was read before does not answer");
+  people.open("mei");
+  await until(() => people.settled("mei"), "the removed friend");
+  assert.equal(people.knownName("mei"), "After removal");
+  assert.equal(f.hub.snapshot().contacts.find((row) => row.id === "mei").relation, "non_contact");
+});
+
+test("a removed friend is read again when only the friend list tells of it", async (t) => {
+  const f = account(t, { others: [person("mei", "As a stranger")] });
+  await f.open();
+  const { people } = f.hub;
+  people.open("mei");
+  await until(() => people.settled("mei"), "the stranger");
+  f.saved.set("mei", person("mei", "As a friend", "friend"));
+  await f.hub.refreshConversations(ACCOUNT, true);
+  f.saved.set("mei", person("mei", "After removal"));
+  await f.hub.refreshConversations(ACCOUNT, true);
+  assert.equal(people.settled("mei"), false);
+  people.open("mei");
+  await until(() => people.knownName("mei") === "After removal", "the removed friend");
+});
+
+test("a person found nowhere in one group is named by the next group that lists them", async (t) => {
+  const f = account(t, { threads: [thread("friend_0"), thread(GROUP), thread("other@chatroom")] });
+  const lists = { [GROUP]: [], "other@chatroom": [] };
+  f.client.groupMembers = async (_account, group) => {
+    f.reads.members++;
+    return page(lists[group]);
+  };
+  await f.open();
+  const { people } = f.hub;
+  const show = async (group) => {
+    await f.hub.select(group);
+    f.reads.members = 0;
+    people.name("guest");
+    await until(() => people.settled("guest") || people.knownName("guest"), "the lookup");
+  };
+  await show("other@chatroom");
+  await show(GROUP);
+  for (let i = 0; i < 20; i++) assert.equal(people.name("guest"), undefined);
+  await settle();
+  assert.equal(f.reads.members, 1, "each group's list is searched once");
+
+  // The other group's members are saved while it is closed.
+  lists["other@chatroom"].push(member("guest", { nickname: "Guest" }));
+  await f.hub.consume({ cursor: "21", kind: "group.updated", data: { groupId: "other@chatroom", membersRefreshed: true } }, ACCOUNT);
+  await show("other@chatroom");
+  await until(() => people.name("guest") === "Guest", "the name");
+});
+
+test("opening a member the hub has no contact for keeps their name from the group", async (t) => {
+  const f = account(t, { threads: [thread("friend_0"), thread(GROUP)], members: [member("guest", { nickname: "Guest" })] });
+  await f.open();
+  await f.hub.select(GROUP);
+  const { people } = f.hub;
+  await people.named(["guest"]);
+  people.open("guest");
+  await until(() => people.settled("guest"), "the missing contact");
+  assert.equal(people.name("guest"), "Guest");
+});
+
 test("a sync burst for one person refreshes the chat list once and reads that person once", async (t) => {
   const f = account(t);
   await f.open();
