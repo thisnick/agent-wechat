@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { NativeOperation } from "@agent-wechat/shared";
 import { bootstrap, connect, control, previewHubs, simulatorClock, type Connection, type PreviewHub } from "./connection.ts";
 import { richText, t } from "./i18n.ts";
+import { localFaultMessage } from "./local-fault.ts";
 import { openWhenFree, waitForSignIn, type LoginStrategyChoice, type OpenedLogin } from "./login-attempt.ts";
 import { pause, readableError } from "./session.ts";
 import { ErrorNotice, Icon, Welcome } from "./ui.tsx";
@@ -139,6 +140,8 @@ export function Login({
     [operation, setOperation] = useState<NativeOperation | null>(null),
     [qr, setQr] = useState(""),
     [error, setError] = useState(""),
+    // A local problem on the hub kept the sign-in from starting.
+    [startFault, setStartFault] = useState(""),
     [attempt, setAttempt] = useState(0),
     [strategy, setStrategy] = useState<LoginStrategyChoice>("auto"),
     // What the running attempt actually does: a resumed or repeated attempt
@@ -158,6 +161,7 @@ export function Login({
     void (async () => {
       try {
         setError("");
+        setStartFault("");
         setOperation(null);
         setQr("");
         setQrShown(false);
@@ -243,7 +247,10 @@ export function Login({
           await pause(650, controller.signal);
         }
       } catch (e) {
-        if (!controller.signal.aborted) setError(readableError(e));
+        if (controller.signal.aborted) return;
+        const fault = localFaultMessage(e);
+        if (fault) setStartFault(fault);
+        else setError(readableError(e));
       }
     })();
     return () => {
@@ -255,16 +262,18 @@ export function Login({
     };
   }, [account, attempt, strategy, started]);
   const state = operation?.state;
-  const terminal = ["failed", "expired", "rejected", "cancelled", "needs_login"].includes(state ?? "");
-  // Retrying `auto` repeats the saved sign-in. When it ended without showing a
-  // QR code (refused, or the phone prompt went unanswered or was declined),
-  // offer one for this same account so its profile and chats stay in place.
-  const offerQr = terminal && state !== "cancelled" && used === "auto" && !qrShown;
+  const terminal = startFault !== "" || ["failed", "expired", "rejected", "cancelled", "needs_login"].includes(state ?? "");
   const failure = operation?.result as {
     code?: string;
     service?: string;
     serviceCode?: number;
   } | null;
+  const localFault = startFault || (state === "failed" && localFaultMessage(failure?.code));
+  // Retrying `auto` repeats the saved sign-in. When it ended without showing a
+  // QR code (refused, or the phone prompt went unanswered or was declined),
+  // offer one for this same account so its profile and chats stay in place.
+  // A QR code doesn't get past a problem on the hub's own computer.
+  const offerQr = !localFault && terminal && state !== "cancelled" && used === "auto" && !qrShown;
   // Codes, not prose: they identify the refusal in a bug report.
   const failureDetails =
     state === "failed" ? [failure?.code, failure?.service, failure?.serviceCode].filter((part) => part !== undefined && part !== null).join(" · ") : "";
@@ -288,35 +297,39 @@ export function Login({
       </button>
       <div className="welcome-heading">
         <h1>
-          {idle
-            ? t("main.signWechat")
-            : state === "awaiting_approval"
-              ? t("main.confirmSignWechat")
-              : state === "expired"
-                ? t("main.qrCodeExpired")
-                : terminal
-                  ? t("main.signCouldNotFinish")
-                  : !qr
-                    ? t("main.signing")
-                    : t("main.signWechat")}
+          {localFault
+            ? t("main.signCouldNotFinish")
+            : idle
+              ? t("main.signWechat")
+              : state === "awaiting_approval"
+                ? t("main.confirmSignWechat")
+                : state === "expired"
+                  ? t("main.qrCodeExpired")
+                  : terminal
+                    ? t("main.signCouldNotFinish")
+                    : !qr
+                      ? t("main.signing")
+                      : t("main.signWechat")}
         </h1>
-        <p>
-          {idle && !error
-            ? t("main.signInWhenReady")
-            : accountBusy && !error
-              ? t("main.accountBusyTryingAgain")
-              : connection.simulator
-                ? t("main.simulatorQrOnlyCannotSign")
-                : state === "awaiting_approval"
-                  ? t("main.openWechatPhoneConfirmSign")
-                  : qr
-                    ? t("main.wechatPhoneTapThenScan")
-                    : terminal
-                      ? t("main.trySigningAgain")
-                      : t("main.tryingSavedWechatSign")}
+        <p role={localFault ? "alert" : undefined}>
+          {localFault
+            ? localFault
+            : idle && !error
+              ? t("main.signInWhenReady")
+              : accountBusy && !error
+                ? t("main.accountBusyTryingAgain")
+                : connection.simulator
+                  ? t("main.simulatorQrOnlyCannotSign")
+                  : state === "awaiting_approval"
+                    ? t("main.openWechatPhoneConfirmSign")
+                    : qr
+                      ? t("main.wechatPhoneTapThenScan")
+                      : terminal
+                        ? t("main.trySigningAgain")
+                        : t("main.tryingSavedWechatSign")}
         </p>
       </div>
-      {!idle && (
+      {!idle && !localFault && (
         <div className="account-link-card">
           {state === "awaiting_approval" ? (
             <div className="approval-symbol">
