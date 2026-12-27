@@ -12,6 +12,7 @@ use std::{
 };
 use wechat_core::Core;
 use wechat_simulator::{adapter::SimulatorUpstream, workspace};
+use wechat_store::runtime_keys::Growth;
 
 const DAY_SECONDS: i64 = 86_400;
 
@@ -68,29 +69,37 @@ pub(crate) fn retain(root: &Path, advance_days: &[i64]) -> Result<()> {
     Ok(())
 }
 
-/// Prints, as JSON by account, the work each account of a running hub still has
-/// queued: rows per kind of queued runtime note, and staged sync replies not yet
-/// applied under `stagedSync`. An account with nothing queued has an empty
-/// object. Reads as a second process, like `wal-probe`, and writes nothing.
+/// Prints, as JSON by account, the runtime notes and sync replies each account
+/// of a running hub still has queued: rows per kind of note that is removed when
+/// its work finishes, and staged sync replies not yet applied under
+/// `stagedSync`. An account with none has an empty object. Reads as a second
+/// process, like `wal-probe`, and writes nothing.
 pub(crate) fn queued(root: &Path) -> Result<()> {
+    println!("{}", json!(queued_work(root)?));
+    Ok(())
+}
+
+fn queued_work(root: &Path) -> Result<BTreeMap<String, BTreeMap<String, u64>>> {
     let mut accounts = BTreeMap::new();
     for (id, agent) in account_agent_dirs(&root.join("hub"))? {
         let db = open_read_only(&agent.join("control.sqlite"), "mode=ro")?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
-        let mut work: BTreeMap<String, u64> = wechat_store::audit_runtime(&db)?
+        // One read transaction, so a reply that turns into a note between the
+        // two reads can't be missing from both.
+        let snapshot = db.unchecked_transaction()?;
+        let mut work: BTreeMap<String, u64> = wechat_store::audit_runtime(&snapshot)?
             .families
             .into_iter()
-            .filter(|(_, usage)| usage.growth == "perJob")
+            .filter(|(_, usage)| usage.growth == Growth::PerJob.label())
             .map(|(kind, usage)| (kind, usage.rows))
             .collect();
-        let staged = staged_sync(&db)?;
+        let staged = staged_sync(&snapshot)?;
         if staged > 0 {
             work.insert("stagedSync".to_owned(), staged);
         }
         accounts.insert(id, work);
     }
-    println!("{}", json!(accounts));
-    Ok(())
+    Ok(accounts)
 }
 
 fn run_pass(
@@ -425,4 +434,28 @@ fn uri_path(path: &Path) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `scripts/smoke/soak.mjs` waits for this kind by name (`GROUP_REFRESH`),
+    /// and a renamed kind would make that wait pass at once.
+    #[test]
+    fn queued_names_a_waiting_group_refresh_and_leaves_out_finished_work() {
+        let temp = wechat_platform::private_tempdir("wx-dev-queued-").unwrap();
+        let store = wechat_store::Store::open(&temp.path().join("hub")).unwrap();
+        store.create_account("one").unwrap();
+        let hash = "ab".repeat(32);
+        let pending = format!("incoming-group-pending:{hash}");
+        let superseded = format!("incoming-group-superseded:{hash}:1");
+        store.put_runtime("one", &superseded, b"{}").unwrap();
+        assert!(queued_work(temp.path()).unwrap()["one"].is_empty());
+
+        store.put_runtime("one", &pending, b"{}").unwrap();
+        let work = queued_work(temp.path()).unwrap();
+        let expected = BTreeMap::from([("incoming-group-pending:<sha256>".to_owned(), 1)]);
+        assert_eq!(work["one"], expected);
+    }
 }

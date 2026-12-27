@@ -73,9 +73,9 @@ enum Commands {
         #[arg(long)]
         data_dir: PathBuf,
     },
-    /// Report, as JSON, the work each account of a running hub still has queued,
-    /// such as a group refresh waiting to be retried. It reads the stores from
-    /// a second process and writes nothing.
+    /// Report, as JSON, the runtime notes and sync replies each account of a
+    /// running hub still has queued, such as a group refresh waiting to be
+    /// retried. It reads the stores from a second process and writes nothing.
     Queued {
         /// Data folder given to `hub`
         #[arg(long)]

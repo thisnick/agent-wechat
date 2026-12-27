@@ -357,7 +357,15 @@ async function announcement(text) {
 // then this change isn't raced, and the older refresh backs off for 10 seconds
 // and runs again long after the round.
 async function racedGroupChange(index) {
-  await waitFor("earlier group refreshes to finish", async () => !(GROUP_REFRESH in (await queuedWork())));
+  let queued;
+  try {
+    await waitFor("earlier group refreshes to finish", async () => {
+      queued = await queuedWork();
+      return !(GROUP_REFRESH in queued);
+    });
+  } catch (error) {
+    throw new Error(`an earlier group refresh was still queued before race ${index}: ${JSON.stringify(queued) ?? "not read"}`, { cause: error });
+  }
   await control({ op: "metadata_fault", account, kind: "room", count: 1 });
   await control({ op: "group_change", account, room, announcement: `Soak race ${index} first` });
   await waitFor("failed roster lookup", async () => (await state()).accounts.find((item) => item.id === account)?.metadataFaults?.room === 0, 60000);
@@ -528,7 +536,7 @@ async function idle() {
   const start = await requests();
   let previous = active(start);
   let stableSince = Date.now();
-  let queued = {};
+  let queued;
   try {
     await waitFor(
       "hub activity to settle",
@@ -540,14 +548,17 @@ async function idle() {
         }
         if (Date.now() - stableSince < 6000) return false;
         // No requests doesn't mean no work: a retry can be due later than this.
+        // The pass that runs it goes on after its note is gone, so wait for
+        // quiet again once the queue is empty.
         queued = await queuedWork();
-        return Object.keys(queued).length === 0;
+        if (Object.keys(queued).length > 0) stableSince = Date.now();
+        return Object.keys(queued).length === 0 && active(await requests()) === previous;
       },
       120000,
     );
   } catch (error) {
     const sent = busy(start, await requests()).join(", ") || "none";
-    throw new Error(`hub still had work 120s after activity stopped: requests ${sent}; queued ${JSON.stringify(queued)}`, { cause: error });
+    throw new Error(`hub still had work 120s after activity stopped: requests ${sent}; queued ${JSON.stringify(queued) ?? "not read"}`, { cause: error });
   }
   // Activity has stopped; what it did counts toward this checkpoint.
   ledger.end(await hubCounts());

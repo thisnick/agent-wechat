@@ -213,9 +213,10 @@ them writes nothing. The daemon's own API (`wx serve`) has no such route.
 `scripts/smoke/soak.mjs` reads them to check the hub's idle, per-operation and
 shutdown work.
 
-`wx-dev queued --data-dir PATH` prints the work each account of a running hub
-still has queued, by kind, such as a failed group refresh waiting for its retry
-time. The soak waits for it to be empty before it calls the hub idle.
+`wx-dev queued --data-dir PATH` prints the runtime notes and staged sync replies
+each account of a running hub still has queued, by kind, such as a failed group
+refresh waiting for its retry time. The soak waits for it to be empty before it
+calls the hub idle. It doesn't list queued sends or media jobs.
 
 ## Verification
 
