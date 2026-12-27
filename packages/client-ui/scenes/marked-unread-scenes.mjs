@@ -1,4 +1,4 @@
-import { ACCOUNT } from "./accounts.mjs";
+import { ACCOUNT, SPARE } from "./accounts.mjs";
 import { row, standardWorld } from "./shared.mjs";
 
 /** The standard world, where the account has read Daniel's chat and then marked it unread on its phone. */
@@ -13,7 +13,67 @@ async function marked({ page, expect }) {
   await expect(row(page, "Daniel Park").locator(".count")).toHaveText("1");
 }
 
+/** Follows a link inside the app, as a desktop notification, Back or Forward does. `path` starts at the account. */
+async function follow(page, path) {
+  await page.evaluate((path) => {
+    location.hash = location.hash.replace(/^(#\/[^/]+)\/.*$/, `$1/${path}`);
+  }, path);
+}
+
+/**
+ * Follows links from Favorites, ending at Daniel's chat, and asserts that the newest chat,
+ * selected behind Favorites but never shown, is still unread. The list can show a saved count
+ * for a moment, so this also checks that the page never asked the hub to mark that chat read.
+ */
+async function expectNewestChatLeftUnread({ page, expect, world }, ...links) {
+  const reads = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/read-state")) reads.push(decodeURIComponent(request.url()));
+  });
+  for (const link of links) {
+    await follow(page, link.path);
+    await expect(page.locator(".chat-header").getByRole("heading", { name: link.shows })).toBeVisible();
+  }
+  await expect(row(page, "Daniel Park").locator(".count")).toHaveCount(0);
+  await expect(row(page, "Weekend trip").locator(".count")).toHaveText("3");
+  expect(reads.filter((url) => url.includes(`/${ACCOUNT.id}/threads/${world.group}/`))).toEqual([]);
+}
+
+const danielsChat = { path: `${ACCOUNT.id}/chats/sim_daniel`, shows: "Daniel Park" };
+
+const favoritesShown = async ({ page, expect }) => {
+  await expect(page.getByRole("heading", { name: "No saved favorites yet" })).toBeVisible();
+};
+
 export const markedUnreadScenes = [
+  {
+    name: "chat-unread-link-to-another",
+    route: "favorites",
+    description: "Following a link from Favorites to one chat leaves the chat that was selected behind Favorites unread.",
+    viewports: ["desktop"],
+    coveredBy: "chat-list",
+    setup: standardWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: favoritesShown,
+    actions: (scene) => expectNewestChatLeftUnread(scene, danielsChat),
+  },
+  {
+    name: "chat-unread-link-to-another-account",
+    route: "favorites",
+    description: "Following a link from Favorites to another account leaves the chat that was selected behind Favorites unread.",
+    viewports: ["desktop"],
+    coveredBy: "chat-list",
+    setup: async (sim) => {
+      const world = await standardWorld(sim);
+      await sim.addAccount(SPARE);
+      await sim.signIn(SPARE);
+      return world;
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: favoritesShown,
+    // The other account opens the only chat it has.
+    actions: (scene) => expectNewestChatLeftUnread(scene, { path: `${SPARE.id}/chats`, shows: "Mei Chen" }, danielsChat),
+  },
   {
     name: "chat-marked-unread",
     route: "chats",

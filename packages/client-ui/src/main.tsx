@@ -715,9 +715,11 @@ function Chats({
     }
   }, [settings]);
   const newChat = route.name === "new-chat";
-  const conversationOnScreen = conversationVisible && !settings && !newChat && !accountMenu;
-  useSeenConversation(session, conversationOnScreen);
   const synced = route.account === state.account;
+  // Until the chat or account the address names opens, the previous chat is still selected, but the user is leaving it.
+  const addressMatches = synced && (routeThread === null || routeThread === state.selected);
+  const conversationOnScreen = conversationVisible && addressMatches && !settings && !newChat && !accountMenu;
+  useSeenConversation(session, conversationOnScreen);
   // Back, Forward and links change the conversation; clicking one opens it
   // directly. Wait for the account to finish opening so a link does not race
   // the conversation it picks itself.
