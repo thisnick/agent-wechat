@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Connection } from "./connection.ts";
 import { t } from "./i18n.ts";
 import { canTranscribeMessage, EMPTY_READING_ENTRY, effectiveTranscript } from "./message-reading.ts";
+import { MessageText } from "./message-text.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 
 const NOOP_SUBSCRIBE = () => () => {};
@@ -102,7 +103,9 @@ export function VoiceTranscriptPanel({ message, connection }: { message: NativeM
 
   return (
     <div className="voice-transcript">
-      <p className="voice-transcript-text">{transcript.text}</p>
+      <p className="voice-transcript-text">
+        <MessageText text={transcript.text} emoji={false} />
+      </p>
       <div className="voice-transcript-foot">
         <span>{t("voiceTranscript.transcribed")}</span>
         <span className="voice-transcript-actions">

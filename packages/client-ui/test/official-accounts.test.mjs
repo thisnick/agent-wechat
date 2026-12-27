@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE } from "@agent-wechat/shared";
 import { ArticleReader } from "../src/article-reader.ts";
-import { messagePresentation, textMessageLink } from "../src/message-presentation.ts";
+import { messagePresentation } from "../src/message-presentation.ts";
 import { formatSummaryPreview, isKnownSummaryKind } from "../src/message-summary-text.ts";
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -36,7 +36,6 @@ test("official_account_articles and template_notification summaries use summary 
   };
   assert.equal(isKnownSummaryKind(push.summary), true);
   assert.equal(messagePresentation(push), "summary");
-  assert.equal(textMessageLink(push), null);
   assert.equal(formatSummaryPreview(push.summary), "[Harbour Hiking Club] Five quiet trails (+1)");
   // Truncated thread previews preserve the total article count without cloning extra items or URLs.
   assert.equal(
@@ -67,7 +66,6 @@ test("official_account_articles and template_notification summaries use summary 
   };
   assert.equal(isKnownSummaryKind(template.summary), true);
   assert.equal(messagePresentation(template), "summary");
-  assert.equal(textMessageLink(template), null);
   assert.equal(formatSummaryPreview(template.summary), "[Harbour Transit] Ferry timetable update");
 });
 

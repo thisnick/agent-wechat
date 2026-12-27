@@ -21,6 +21,7 @@ import { t } from "./i18n.ts";
 import type { IncomingMedia } from "./media-inbox.ts";
 import { canAutoRetrieve, canRetrieve, downloadAsset } from "./media-variants.ts";
 import { AssetContent, MediaDownload } from "./media.tsx";
+import { MessageText } from "./message-text.tsx";
 import { PlayBadge } from "./primitives/play-badge.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
 import { sharedLinkTarget } from "./shared-link-target.ts";
@@ -222,7 +223,11 @@ function ItemContent({
 }) {
   switch (item.kind) {
     case "text":
-      return <p className="chat-history-text">{emojiText(item.text?.trim() || item.title?.trim() || "")}</p>;
+      return (
+        <p className="chat-history-text">
+          <MessageText text={item.text?.trim() || item.title?.trim() || ""} />
+        </p>
+      );
     case "image":
       return <ItemThumbnail item={item} model={media(item)} connection={connection} open={() => open({ kind: "photo", item })} />;
     case "video":

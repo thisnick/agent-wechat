@@ -1,11 +1,12 @@
 import aliases from "./emoji-aliases.json" with { type: "json" };
+import { splitMessageText } from "./message-text-links.ts";
 
 // Unicode approximations for display only. Never feed this text into a send,
 // copy, search query, message receipt or cache: those retain the source text.
 const escaped = Object.keys(aliases)
   .sort((a, b) => b.length - a.length)
   .map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-const tokens = new RegExp(`(?:[hH][tT][tT][pP][sS]?:\\/\\/|[wW][wW][wW]\\.)[^\\s<>]+|${escaped.join("|")}`, "g");
+const tokens = new RegExp(`(?:[hH][tT][tT][pP][sS]?:\\/\\/|[wW][wW][wW]\\.)[^\\s<>\\u3000-\\u303f\\uff00-\\uffef\\u2018-\\u2027]+|${escaped.join("|")}`, "g");
 const catalog: Readonly<Record<string, string>> = aliases;
 
 export function emojiText(text: string): string {
@@ -13,35 +14,62 @@ export function emojiText(text: string): string {
 }
 
 /**
- * Map a UTF-16 selection range `[renderedStart, renderedEnd]` inside `emojiText(source)`
- * back to exact source offsets in `source`. Selecting any part of a display-only emoji glyph
- * expands cleanly to its full `[Alias]` source token.
+ * Map a UTF-16 selection range `[renderedStart, renderedEnd]` inside a rendered `MessageText`
+ * (`splitMessageText` + `emojiText` on plain-text segments) back to exact source offsets in `source`.
+ * Selecting any part of a display-only emoji glyph expands cleanly to its full `[Alias]` source token.
  */
 export function mapRenderedSelectionToSource(source: string, renderedStart: number, renderedEnd: number): { start: number; end: number; text: string } | null {
   if (!source || renderedStart < 0 || renderedEnd <= renderedStart) return null;
   type Segment = { dispStart: number; dispEnd: number; srcStart: number; srcEnd: number; atomic: boolean };
   const segments: Segment[] = [];
-  let srcCursor = 0;
-  let dispCursor = 0;
   const matcher = new RegExp(tokens.source, "g");
-  for (const match of source.matchAll(matcher)) {
-    const token = match[0];
-    const index = match.index ?? 0;
-    const replacement = catalog[token];
-    if (replacement === undefined) continue;
-    if (index > srcCursor) {
-      const len = index - srcCursor;
-      segments.push({ dispStart: dispCursor, dispEnd: dispCursor + len, srcStart: srcCursor, srcEnd: index, atomic: false });
+  let dispCursor = 0;
+
+  for (const part of splitMessageText(source)) {
+    if (part.kind === "link") {
+      const len = part.text.length;
+      segments.push({ dispStart: dispCursor, dispEnd: dispCursor + len, srcStart: part.start, srcEnd: part.start + len, atomic: false });
+      dispCursor += len;
+      continue;
+    }
+    let localCursor = 0;
+    for (const match of part.text.matchAll(matcher)) {
+      const token = match[0];
+      const index = match.index ?? 0;
+      const replacement = catalog[token];
+      if (replacement === undefined) continue;
+      if (index > localCursor) {
+        const len = index - localCursor;
+        segments.push({
+          dispStart: dispCursor,
+          dispEnd: dispCursor + len,
+          srcStart: part.start + localCursor,
+          srcEnd: part.start + index,
+          atomic: false,
+        });
+        dispCursor += len;
+      }
+      segments.push({
+        dispStart: dispCursor,
+        dispEnd: dispCursor + replacement.length,
+        srcStart: part.start + index,
+        srcEnd: part.start + index + token.length,
+        atomic: true,
+      });
+      dispCursor += replacement.length;
+      localCursor = index + token.length;
+    }
+    if (localCursor < part.text.length) {
+      const len = part.text.length - localCursor;
+      segments.push({
+        dispStart: dispCursor,
+        dispEnd: dispCursor + len,
+        srcStart: part.start + localCursor,
+        srcEnd: part.start + part.text.length,
+        atomic: false,
+      });
       dispCursor += len;
     }
-    segments.push({ dispStart: dispCursor, dispEnd: dispCursor + replacement.length, srcStart: index, srcEnd: index + token.length, atomic: true });
-    dispCursor += replacement.length;
-    srcCursor = index + token.length;
-  }
-  if (srcCursor < source.length) {
-    const len = source.length - srcCursor;
-    segments.push({ dispStart: dispCursor, dispEnd: dispCursor + len, srcStart: srcCursor, srcEnd: source.length, atomic: false });
-    dispCursor += len;
   }
   const clampedStart = Math.min(renderedStart, dispCursor);
   const clampedEnd = Math.min(renderedEnd, dispCursor);

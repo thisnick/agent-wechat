@@ -52,6 +52,7 @@ import { omniSearchScenes } from "./omni-search-scenes.mjs";
 import { FIXED_TIME, assertLightboxCentered, expectDirectHeaderLayout, row, standardWorld, viewports } from "./shared.mjs";
 import { patScenes } from "./pat-scenes.mjs";
 import { historySearchScenes } from "./history-search-scenes.mjs";
+import { inlineLinkScenes } from "./inline-link-scenes.mjs";
 import { sendRetryScenes } from "./send-retry-scenes.mjs";
 import { stickerScenes } from "./sticker-scenes.mjs";
 
@@ -1493,6 +1494,7 @@ export const scenes = [
   ...meScenes,
   ...accessKeysScenes,
   ...historySearchScenes,
+  ...inlineLinkScenes,
   ...sendRetryScenes,
   ...clawbotScenes,
 ];

@@ -1,12 +1,6 @@
 import { isPatMessage, WECHAT_APP_SUBTYPE, WECHAT_MESSAGE_TYPE, type NativeMessage } from "@agent-wechat/shared";
 import { t } from "./i18n.ts";
 import { isKnownSummaryKind } from "./message-summary-text.ts";
-import { sharedLinkTarget } from "./shared-link-target.ts";
-
-export function textMessageLink(message: NativeMessage) {
-  const text = message.body?.trim();
-  return messagePresentation(message) === "text" && text && !/\s/.test(text) ? sharedLinkTarget(text) : null;
-}
 
 /** A shared text whose text the hub could not read, most likely because the message is too long. */
 export const textUnavailable = (message: NativeMessage) =>
