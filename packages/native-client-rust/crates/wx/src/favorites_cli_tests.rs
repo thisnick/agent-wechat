@@ -383,6 +383,7 @@ async fn add_media_note_stages_uploads_sends_blocks_and_releases_uploads() {
             message_id: None,
             text: None,
             note_args: AddNoteArgs {
+                note_json: None,
                 blocks: vec![
                     NoteBlockArg::Text("hello".into()),
                     NoteBlockArg::File(file_path),
@@ -630,6 +631,7 @@ async fn add_media_note_releases_staged_uploads_on_staging_and_post_failures() {
             message_id: None,
             text: None,
             note_args: AddNoteArgs {
+                note_json: None,
                 blocks: vec![
                     NoteBlockArg::File(file_a.clone()),
                     NoteBlockArg::File(file_b),
@@ -652,6 +654,7 @@ async fn add_media_note_releases_staged_uploads_on_staging_and_post_failures() {
             message_id: None,
             text: None,
             note_args: AddNoteArgs {
+                note_json: None,
                 blocks: vec![NoteBlockArg::File(file_a)],
             },
         },
@@ -769,6 +772,7 @@ async fn note_refuses_files_over_200_mib_before_staging_any_upload() {
             message_id: None,
             text: None,
             note_args: AddNoteArgs {
+                note_json: None,
                 blocks: vec![
                     NoteBlockArg::File(small.clone()),
                     NoteBlockArg::File(oversize.clone()),
@@ -962,4 +966,18 @@ async fn list_starred_passes_starred_true_query_parameter() {
 
     server.abort();
     assert_eq!(*queries.lock().unwrap(), ["starred=true", ""]);
+}
+
+#[test]
+fn note_document_is_a_complete_add_source() {
+    let args = ["wx", "favorites", "add", "--note-json", "trip.json"];
+    assert!(Cli::try_parse_from(args).is_ok());
+    for other in [
+        vec!["msg"],
+        vec!["--note", "extra"],
+        vec!["--text", "extra"],
+        vec!["--image", "photo.png"],
+    ] {
+        assert!(Cli::try_parse_from(args.into_iter().chain(other)).is_err());
+    }
 }

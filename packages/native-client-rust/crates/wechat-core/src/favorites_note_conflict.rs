@@ -395,6 +395,10 @@ impl Core {
                 let mut media_bytes = Vec::new();
                 for block in blocks {
                     match block {
+                        PreparedNoteBlock::Layout(part) => parts.push(part.clone()),
+                        PreparedNoteBlock::Location { .. } => {
+                            anyhow::bail!(codes::INVALID_FAVORITE_NOTE)
+                        }
                         PreparedNoteBlock::Text(text) => {
                             parts.push(FavoriteNotePart::Text(text.clone()));
                         }

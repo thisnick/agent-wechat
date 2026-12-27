@@ -10,7 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use std::io::{BufReader, Read};
 use wechat_error::codes;
 use wechat_protocol::favorites::{
-    FavoriteNoteMediaKind, FAVORITE_V4_THRESHOLD, NOTE_FILE_SIZE_LIMIT,
+    FavoriteNoteMediaKind, FavoriteNotePart, FAVORITE_V4_THRESHOLD, NOTE_FILE_SIZE_LIMIT,
 };
 
 /// Maximum bytes of message XML inspected when reading a file attachment message.
@@ -243,6 +243,54 @@ impl Core {
         let mut prepared = Vec::with_capacity(blocks.len());
         for block in blocks {
             match block {
+                FavoriteNoteBlock::Bold { text } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Bold {
+                        text: text.clone(),
+                    }))
+                }
+                FavoriteNoteBlock::Highlight { text } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Highlight {
+                        text: text.clone(),
+                    }))
+                }
+                FavoriteNoteBlock::List { text, ordered } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::List {
+                        text: text.clone(),
+                        ordered: *ordered,
+                    }))
+                }
+                FavoriteNoteBlock::Todo { text, checked } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Todo {
+                        text: text.clone(),
+                        checked: *checked,
+                    }))
+                }
+                FavoriteNoteBlock::Divider => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Divider))
+                }
+                FavoriteNoteBlock::Location {
+                    latitude_e6,
+                    longitude_e6,
+                    label,
+                } => prepared.push(PreparedNoteBlock::Location {
+                    latitude_e6: *latitude_e6,
+                    longitude_e6: *longitude_e6,
+                    label: label.clone(),
+                }),
+                FavoriteNoteBlock::Recording {
+                    source_id,
+                    duration_ms,
+                } => {
+                    let mut media = self
+                        .prepare_staged_note_media(
+                            account,
+                            source_id,
+                            FavoriteNoteMediaKind::Recording,
+                        )
+                        .await?;
+                    media.duration = *duration_ms;
+                    prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
+                }
                 FavoriteNoteBlock::Text { text } => {
                     prepared.push(PreparedNoteBlock::Text(text.clone()));
                 }
@@ -369,7 +417,21 @@ impl Core {
                     source_message: None,
                 })
             }
-            FavoriteNoteMediaKind::File => {
+            FavoriteNoteMediaKind::File | FavoriteNoteMediaKind::Recording => {
+                if kind == FavoriteNoteMediaKind::Recording {
+                    use crate::media::voice::{detect_voice_format, VoiceFormatKind};
+                    ensure!(name_ext == "speex", codes::INVALID_FAVORITE_NOTE);
+                    // Raw WeChat Speex has no identifying container. Reject recognizable
+                    // conflicting formats without claiming to decode the recording.
+                    let mut header = Vec::new();
+                    file.open()?.take(64).read_to_end(&mut header)?;
+                    ensure!(
+                        detect_voice_format(&header, None) == VoiceFormatKind::Unknown
+                            && !header.starts_with(b"OggS")
+                            && image::guess_format(&header).is_err(),
+                        codes::INVALID_FAVORITE_NOTE
+                    );
+                }
                 let digest = file.favorite_digest()?;
                 let title = usable_name(Some(&meta.name)).unwrap_or_else(|| "file".into());
                 Ok(PreparedNoteMedia {
