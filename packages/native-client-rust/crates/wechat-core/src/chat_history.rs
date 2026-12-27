@@ -251,6 +251,15 @@ impl From<protocol::ChatHistory> for ChatHistory {
     }
 }
 
+/// `value` with every character that could end a line replaced by a space. Text output gives a
+/// received name, title or address one line, so it can't look like another field or message.
+pub(crate) fn one_line(value: &str) -> String {
+    value.replace(
+        |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+        " ",
+    )
+}
+
 pub(crate) fn utf8_prefix(value: &str, max_bytes: usize) -> &str {
     let mut end = max_bytes.min(value.len());
     while !value.is_char_boundary(end) {

@@ -3,7 +3,7 @@ use super::{
     plan::{DownloadPlan, NormalizedMessageView, PlannedMessage},
     types::*,
 };
-use crate::MessageSummary;
+use crate::{chat_history::one_line, MessageSummary};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -38,17 +38,17 @@ struct ManifestItem<'a> {
 pub(crate) fn render_text_message(view: &NormalizedMessageView) -> String {
     let mut lines = Vec::new();
     if let Some(quote) = &view.quote {
-        let who = quote.sender_name.as_deref().unwrap_or("Quoted");
+        let who = one_line(quote.sender_name.as_deref().unwrap_or("Quoted"));
         let excerpt = quote.body.as_deref().unwrap_or("").trim();
         if !excerpt.is_empty() {
             lines.push(format!("> {who}: {excerpt}"));
         }
     }
     if let Some(link) = &view.link {
-        let title = link.title.as_deref().unwrap_or("Shared Link").trim();
+        let title = one_line(link.title.as_deref().unwrap_or("Shared Link").trim());
         lines.push(format!("[Link] {title}"));
         if let Some(url) = link.url.as_deref().filter(|u| !u.trim().is_empty()) {
-            lines.push(format!("URL: {}", url.trim()));
+            lines.push(format!("URL: {}", one_line(url.trim())));
         }
         if let Some(desc) = link.description.as_deref().filter(|d| !d.trim().is_empty()) {
             lines.push(desc.trim().to_owned());
@@ -56,10 +56,10 @@ pub(crate) fn render_text_message(view: &NormalizedMessageView) -> String {
         return lines.join("\n");
     }
     if let Some(loc) = &view.location {
-        let name = loc.name.as_deref().unwrap_or("Location").trim();
+        let name = one_line(loc.name.as_deref().unwrap_or("Location").trim());
         lines.push(format!("[Location] {name}"));
         if let Some(addr) = loc.address.as_deref().filter(|a| !a.trim().is_empty()) {
-            lines.push(format!("Address: {}", addr.trim()));
+            lines.push(format!("Address: {}", one_line(addr.trim())));
         }
         lines.push(format!(
             "Coordinates (WGS-84): {}, {}",
@@ -81,14 +81,14 @@ pub(crate) fn render_text_message(view: &NormalizedMessageView) -> String {
             .or(username.as_deref())
             .unwrap_or("Contact")
             .trim();
-        lines.push(format!("[Contact Card] {name}"));
+        lines.push(format!("[Contact Card] {}", one_line(name)));
         if let Some(org) = organization.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("Organization: {}", org.trim()));
+            lines.push(format!("Organization: {}", one_line(org.trim())));
         }
         if let Some(a) = alias.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("WeChat ID: {}", a.trim()));
+            lines.push(format!("WeChat ID: {}", one_line(a.trim())));
         } else if let Some(u) = username.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("Username: {}", u.trim()));
+            lines.push(format!("Username: {}", one_line(u.trim())));
         }
         return lines.join("\n");
     }
@@ -112,13 +112,15 @@ pub(crate) fn render_messages_txt(
             let text = msg.text_block.as_deref().unwrap_or("");
             let out = format!(
                 "[{}] {}:\n{}\n",
-                msg.created_at_label, msg.sender_label, text
+                msg.created_at_label,
+                one_line(&msg.sender_label),
+                text
             );
             return out.into_bytes();
         }
     }
     let mut out = String::new();
-    out.push_str(&format!("Chat: {}\n", plan.chat_label));
+    out.push_str(&format!("Chat: {}\n", one_line(&plan.chat_label)));
     out.push_str(&format!(
         "Exported: {} ({} messages)\n\n",
         exported_at,
@@ -127,7 +129,8 @@ pub(crate) fn render_messages_txt(
     for (msg, item) in plan.messages.iter().zip(items.iter()) {
         out.push_str(&format!(
             "[{}] {}:\n",
-            msg.created_at_label, msg.sender_label
+            msg.created_at_label,
+            one_line(&msg.sender_label)
         ));
         if let Some(text) = &msg.text_block {
             out.push_str(text);

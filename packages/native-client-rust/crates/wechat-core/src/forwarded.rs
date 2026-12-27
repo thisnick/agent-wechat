@@ -1,8 +1,8 @@
 //! Display text for Combine and Forward chat histories (appmsg 19, and subtype-40 stubs).
 //! The items come from `chat_history`, which reads each XML layer once.
 use crate::chat_history::{
-    self, utf8_prefix, ChatHistory, ChatHistoryItem, ChatHistoryItemKind, ChatHistoryUnavailable,
-    Forwarded,
+    self, one_line, utf8_prefix, ChatHistory, ChatHistoryItem, ChatHistoryItemKind,
+    ChatHistoryUnavailable, Forwarded,
 };
 #[cfg(test)]
 use crate::chat_history::{MAX_DEPTH, MAX_ITEMS, MAX_XML_NODES};
@@ -63,7 +63,7 @@ impl Lines {
             self.line(
                 depth,
                 &match &item.sender_name {
-                    Some(sender) => format!("{sender}: {body}"),
+                    Some(sender) => format!("{}: {body}", one_line(sender)),
                     None => body,
                 },
             );
@@ -88,14 +88,16 @@ impl Lines {
 fn item_body(item: &ChatHistoryItem) -> String {
     if item.kind == ChatHistoryItemKind::ChatHistory {
         return match item.title.as_ref().or(item.text.as_ref()) {
-            Some(title) => format!("[Chat History] {title}"),
+            Some(title) => format!("[Chat History] {}", one_line(title)),
             None => "[Chat History]".into(),
         };
     }
     let label = item.kind.label().unwrap_or("[media]");
     match (item.kind, &item.title, &item.text) {
         // A file's title is its name; without the label an agent cannot tell it is a file.
-        (ChatHistoryItemKind::File, Some(name), _) => format!("{label} {name}"),
+        (ChatHistoryItemKind::File, Some(name), _) => {
+            format!("{label} {}", one_line(name))
+        }
         (_, Some(value), _) | (_, None, Some(value)) => value.clone(),
         (_, None, None) => label.into(),
     }
@@ -108,7 +110,7 @@ fn render_history(title: &str, history: &ChatHistory) -> String {
         &if title.is_empty() {
             "[Chat History]".into()
         } else {
-            format!("[Chat History] {title}")
+            format!("[Chat History] {}", one_line(title))
         },
     );
     lines.items(&history.items, 0);

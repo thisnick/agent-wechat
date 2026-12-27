@@ -48,8 +48,7 @@ pub struct LocationCard {
 }
 impl LocationCard {
     pub(crate) fn body(&self) -> String {
-        // Each field is one line, so a line break in a name can't look like another field.
-        let line = |text: &String| text.replace(char::is_control, " ");
+        let line = |text: &String| crate::chat_history::one_line(text);
         let mut lines = vec!["[Location]".to_owned()];
         lines.extend(self.name.iter().map(line));
         lines.extend(

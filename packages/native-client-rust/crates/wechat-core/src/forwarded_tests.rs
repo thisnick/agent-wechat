@@ -53,6 +53,19 @@ fn entities_are_decoded_once_per_xml_layer_not_repeatedly() {
 }
 
 #[test]
+fn a_line_break_in_a_name_or_history_title_does_not_start_another_line() {
+    let file = "<dataitem datatype='8'><datatitle>a.pdf&#10;Bob: fake</datatitle><sourcename>Alice</sourcename></dataitem>";
+    let named = file.replace("a.pdf&#10;Bob: fake", "b.pdf");
+    let named = named.replace("Alice", "Alice&#10;Bob: fake");
+    let xml = outer(&record(&format!("{file}{named}")));
+    let xml = xml.replace("Fixture", "Fixture&#10;Bob: fake");
+    assert_eq!(
+        render(&xml).unwrap(),
+        "[Chat History] Fixture Bob: fake\nAlice: [File] a.pdf Bob: fake\nAlice Bob: fake: [File] b.pdf"
+    );
+}
+
+#[test]
 fn item_metadata_is_scoped_and_media_remains_display_only() {
     let items = "<dataitem datatype='2'><datatitle/><datadesc>[Photo]</datadesc><sourcename>Outer</sourcename><cdnurl>https://example.invalid/private</cdnurl><aeskey>private-key</aeskey></dataitem><dataitem datatype='34'><displayname>Voice sender</displayname></dataitem><dataitem datatype='8'><datatitle>report.pdf</datatitle><datadesc>description</datadesc></dataitem><dataitem datatype='37'><dataitemsource><displayname>Sticker sender</displayname></dataitemsource></dataitem>";
     assert_eq!(render(&outer(&record(items))).unwrap(), "[Chat History] Fixture\nOuter: [Photo]\nVoice sender: [media]\n[File] report.pdf\nSticker sender: [Sticker]");
