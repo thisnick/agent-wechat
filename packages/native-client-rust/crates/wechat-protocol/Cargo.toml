@@ -32,7 +32,9 @@ uuid = { version = "1", default-features = false }
 wechat-media = { path = "../wechat-media", version = "=4.18.0" }
 anyhow.workspace = true
 quick-xml.workspace = true
-roxmltree = "0.21"
+# 0.21.1 and older can overflow the stack on deeply nested XML. Keep Cargo.lock on 0.21.2:
+# 0.21.3 refuses messages that refer to half a surrogate pair (wechat-core's xml_parser_tests).
+roxmltree = "0.21.2"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["sync", "macros"] }

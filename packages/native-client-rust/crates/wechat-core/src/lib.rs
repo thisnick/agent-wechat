@@ -247,6 +247,8 @@ mod upload_notices;
 pub use media_types::*;
 mod runtime;
 pub mod upstream;
+#[cfg(test)]
+mod xml_parser_tests;
 mod xml_writer;
 pub use pagination::*;
 pub use profile::*;
