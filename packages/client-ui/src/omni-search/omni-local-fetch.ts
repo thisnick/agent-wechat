@@ -74,23 +74,24 @@ export async function fetchLocalSourcePage({
 
   if (source === "messages") {
     const page = await client.searchMessages(account, { query: search, limit, cursor }, signal);
-    const snapshot = connection.session.snapshot();
-    const rows: LocalHit[] = page.items
-      .filter((msg): msg is NativeMessage => !isNativeTombstone(msg))
-      .map((msg) => ({
-        id: msg.id,
-        thread: msg.threadId,
-        kind: "messages",
-        source,
-        name:
-          snapshot.account === account
-            ? (snapshot.threads.find((thread) => thread.id === msg.threadId)?.displayName ??
-              snapshot.contacts.find((contact) => contact.id === msg.threadId)?.displayName ??
-              msg.threadId)
-            : msg.threadId,
-        subtitle: msg.body ?? "",
-        createdAt: toIsoDate(msg.createdAt),
-      }));
+    const messages = page.items.filter((msg): msg is NativeMessage => !isNativeTombstone(msg));
+    let snapshot = connection.session.snapshot();
+    const { people } = connection.session;
+    const listed = new Set(snapshot.threads.map((thread) => thread.id));
+    if (snapshot.account === account) await people.named(messages.map((msg) => msg.threadId).filter((id) => !listed.has(id)));
+    snapshot = connection.session.snapshot();
+    const rows: LocalHit[] = messages.map((msg) => ({
+      id: msg.id,
+      thread: msg.threadId,
+      kind: "messages",
+      source,
+      name:
+        snapshot.account === account
+          ? (snapshot.threads.find((thread) => thread.id === msg.threadId)?.displayName ?? people.knownName(msg.threadId) ?? msg.threadId)
+          : msg.threadId,
+      subtitle: msg.body ?? "",
+      createdAt: toIsoDate(msg.createdAt),
+    }));
     const scanComplete = "scanComplete" in page && typeof page.scanComplete === "boolean" ? page.scanComplete : undefined;
     return { rows, nextCursor: page.nextCursor ?? null, scanComplete };
   }

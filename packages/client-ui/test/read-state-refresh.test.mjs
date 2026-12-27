@@ -81,6 +81,7 @@ function setupLargeAccount(t, { threads, totalContacts = 8600, overrides = {} })
     threads: 0,
     thread: 0,
     contacts: 0,
+    contact: 0,
     markRead: 0,
     markUnread: 0,
   };
@@ -133,6 +134,11 @@ function setupLargeAccount(t, { threads, totalContacts = 8600, overrides = {} })
         });
       }
       return state.catalog.readPage(options?.cursor);
+    },
+    contact: async (_account, id) => {
+      counts.contact++;
+      if (!id.startsWith("wxid_c_")) throw new NativeApiError(404, "not_found");
+      return { id, accountId: "a", displayName: `Contact ${id.split("_").at(-1)} ${state.catalogVersion}`, relation: "friend" };
     },
     messages: async () => page([]),
     markRead: async (account, id, version) => {
@@ -614,7 +620,9 @@ test("live SSE watch processes thread.read-state without stalling behind an in-f
   await until(() => f.hub.snapshot().connected, "SSE connected");
   assert.equal(threadBadgeCount(f.hub.snapshot().threads.find((item) => item.id === "peer")), 2);
 
+  // A renamed friend moves in the list, so the event reads the friend list again.
   const gate = f.gateContactPage(1);
+  f.setCatalogVersion("v2");
   pushContact.resolve();
   await gate.entered.promise;
 
@@ -982,6 +990,7 @@ test("failed catalog pass surfaces its error, still runs a queued contact reload
   // Part 2: a failing pass with nothing queued behind it surfaces its error and does not retry.
   const callsBefore = capabilitiesCalls;
   capabilitiesError = { once: false, error: new NativeApiError(503, "catalog_hard_fail") };
+  f.setCatalogVersion("v4");
   await f.hub.consume({ kind: "contact.updated", data: { contactId: "wxid_c_0", origin: "contact_sync", source: "remote_sync" }, cursor: "22" }, "a");
   await until(() => Boolean(f.hub.snapshot().error), "error banner surfaces failed catalog pass");
   assert.match(f.hub.snapshot().error ?? "", /catalog_hard_fail/i);

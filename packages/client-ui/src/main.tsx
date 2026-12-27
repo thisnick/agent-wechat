@@ -784,7 +784,7 @@ function Chats({
   const account = state.accounts.find((a) => a.id === state.account);
   const name = (id: string) => {
     const thread = state.threads.find((item) => item.id === id);
-    return conversationName(id, state.contacts.find((item) => item.id === id)?.displayName || thread?.displayName, thread?.avatarMembers, account?.ownUsername);
+    return conversationName(id, session.people.name(id, thread?.displayName), thread?.avatarMembers, account?.ownUsername);
   };
   const selectedName = state.selected ? name(state.selected) : "";
   const draftKey = `${state.account}:${state.selected}`,
@@ -1044,7 +1044,7 @@ function Chats({
     const saved = state.contacts.find((row) => row.id === senderId);
     openContactCard({
       id: senderId,
-      displayName: saved?.nickname || saved?.displayName || name(senderId),
+      displayName: saved?.nickname || saved?.displayName || name(senderId).trim() || senderId,
       nickname: saved?.nickname,
       alias: saved?.alias,
       ...(groupId ? { groupId } : {}),

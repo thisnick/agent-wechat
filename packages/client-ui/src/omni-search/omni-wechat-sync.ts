@@ -34,6 +34,7 @@ export function requestsListSignature(requests: readonly NativeContactRequest[])
 /** Structural fingerprint of contact membership and labels (invariant to identical-content reloads). */
 export function contactsMembershipSignature(contacts: readonly NativeContact[]): string {
   return contacts
+    .filter(isFriendContact)
     .map((contact) => JSON.stringify([contact.id, contact.relation ?? "", contact.alias ?? "", contact.displayName]))
     .sort()
     .join("\n");

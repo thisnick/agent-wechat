@@ -693,6 +693,7 @@ test("useOmniLocalSearch clears an expired or invalid cursor on error so retry r
   const connection = {
     session: {
       snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      people: { named: async () => {}, knownName: () => undefined },
       client,
     },
   };
@@ -908,6 +909,7 @@ test("stale results from an earlier query stay dimmed, disabled, and unselectabl
   const fakeConnection = {
     session: {
       snapshot: () => ({ account: "acct1", accounts: [], threads: [], contacts: [] }),
+      people: { named: async () => {}, knownName: () => undefined },
       client: {
         contacts: async (_a, opts) => {
           if (!opts.query) {

@@ -27,6 +27,7 @@ import {
 import { isEdit } from "./contact-edit-runner.ts";
 import { useContactEditor } from "./contact-editor.ts";
 import { requestLabel, type RequestSelection } from "./contact-requests.tsx";
+import { usePeople } from "./session-people.ts";
 import { isWeComContact } from "./wecom.ts";
 
 /**
@@ -100,8 +101,15 @@ export function useContactCardState({
   );
   const resolvedContactId = contact?.id ?? cardContactId;
   const savedContact = resolvedContactId ? snap.contacts.find((row) => row.id === resolvedContactId) : undefined;
+  // Someone who is not a friend is read when their card opens.
+  const contactSettled = usePeople(connection.session, [resolvedContactId]);
   const needsMemberDetail = Boolean(
-    contact?.id && contact?.groupId && !savedContact && !(contact.nickname && contact.alias) && typeof connection.session.client.groupMember === "function",
+    contactSettled &&
+      contact?.id &&
+      contact?.groupId &&
+      !savedContact &&
+      !(contact.nickname && contact.alias) &&
+      typeof connection.session.client.groupMember === "function",
   );
   const [memberDetail, setMemberDetail] = useState<NativeGroupMember | null>(null);
   const [loadingMemberDetail, setLoadingMemberDetail] = useState(needsMemberDetail);
@@ -135,7 +143,7 @@ export function useContactCardState({
   const memberDisplayName = memberDetail?.nickname?.trim() || memberDetail?.displayName?.trim() || memberDetail?.roomDisplayName?.trim() || "";
   const friendId =
     (savedContact?.relation === "friend" ? resolvedContactId : null) ??
-    (cardContactId && !savedContact ? cardContactId : null) ??
+    (cardContactId && !savedContact && contactSettled ? cardContactId : null) ??
     (request?.isContact ? request.peerId : null);
   const contactClassification =
     savedContact?.classification ?? memberDetail?.classification ?? (contact ? snap.threads.find((row) => row.id === contact.id)?.classification : undefined);
@@ -437,7 +445,7 @@ export function useContactCardState({
     peer,
     friendId,
     relationshipLabel,
-    loadingMemberDetail,
+    loadingMemberDetail: loadingMemberDetail || !contactSettled,
     contactRefreshing,
     editor,
     receipt,

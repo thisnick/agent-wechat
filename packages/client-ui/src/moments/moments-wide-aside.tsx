@@ -5,6 +5,7 @@ import type { Connection } from "../connection.ts";
 import { emojiText } from "../emoji-text.ts";
 import { t } from "../i18n.ts";
 import type { Account } from "../session.ts";
+import { usePeople } from "../session-people.ts";
 import { formatMomentTime, resolveMomentAuthor } from "./moment-helpers.ts";
 import { MomentMediaTile } from "./moment-media.tsx";
 import { renderNoticeCopy } from "./moment-notice-copy.tsx";
@@ -63,6 +64,10 @@ export function MomentsWideAside({
   }, [connection, accountId, ownUsername, refreshKey]);
 
   const recentItems = notices.recent.slice(0, RECENT_NOTICES_LIMIT);
+  usePeople(
+    connection.session,
+    recentItems.flatMap((notice) => [notice.from, notice.replyTo?.user]),
+  );
 
   return (
     <aside className="moments-aside" aria-label={t("moments.notificationsTab")}>

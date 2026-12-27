@@ -15,6 +15,7 @@ import {
   suggestMediaFilename,
 } from "../media-download.ts";
 import type { Account } from "../session.ts";
+import { usePeople } from "../session-people.ts";
 import { MomentCardMenu } from "./moment-card-menu.tsx";
 import type { MomentCommentReplyTarget } from "./moment-comment-store.ts";
 import { MomentCommentBar, MomentCommentPreview, MomentCommentThread } from "./moment-comments.tsx";
@@ -26,6 +27,7 @@ import {
   formatMomentDuration,
   formatMomentLocation,
   formatMomentTime,
+  momentPeople,
   resolveMomentAuthor,
   shouldCollapseCopy,
 } from "./moment-helpers.ts";
@@ -87,6 +89,7 @@ export function MomentPostCard({
     };
   }, []);
 
+  usePeople(connection.session, momentPeople(post));
   const authorName = resolveMomentAuthor(post.author, post.authorName, contacts, account);
   const timeText = mode === "detail" ? formatMomentDetailTime(post.createdAt) : formatMomentTime(post.createdAt);
   const locationText = formatMomentLocation(post.location);

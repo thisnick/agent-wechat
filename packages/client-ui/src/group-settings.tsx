@@ -102,7 +102,7 @@ export function GroupSettings({
     void load().catch((cause) => {
       if (!lifetime.current?.signal.aborted) setError(readableError(cause));
     });
-  }, [load, state.selectedGroup, state.contacts]);
+  }, [load, state.selectedGroup]);
 
   const receiptAction = operation.receipt?.input.action;
   const receiptState = operation.receipt?.operation?.state;
@@ -215,9 +215,10 @@ export function GroupSettings({
       if (member) return member.roomDisplayName || member.displayName || member.username || member.id;
       const contact = state.contacts.find((item) => item.id === senderId);
       if (contact) return contact.remark || contact.displayName || contact.nickname || contact.id;
-      return senderId;
+      // Someone who left the group, once its members are here to tell.
+      return (members.length > 0 && session.people.name(senderId)) || senderId;
     },
-    [members, state.contacts],
+    [members, session, state],
   );
 
   const patchGroup = useCallback(

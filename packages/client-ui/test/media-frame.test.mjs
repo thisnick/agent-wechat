@@ -724,6 +724,7 @@ test("MomentPostCard renders overflow menu button in detail mode for media posts
       acquire: () => ({ ready: new Promise(() => {}), release() {} }),
     },
     session: {
+      people: { settled: () => true },
       client: {},
       subscribe: () => () => {},
       snapshot: () => sessionSnap,

@@ -126,7 +126,7 @@ export function PhotoViewer({ connection, route, children }: { connection: Conne
       <strong>
         {current.direction === "outgoing"
           ? t("photoViewer.you")
-          : state.contacts.find((contact) => contact.id === current.senderId)?.displayName ||
+          : (current.senderId && connection.session.people.name(current.senderId)) ||
             current.senderId ||
             (isVideoMessage(current) ? t("photoViewer.video") : t("photoViewer.photo"))}
       </strong>
