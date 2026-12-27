@@ -7,7 +7,7 @@ import "./contact-details.css";
 import "./contact-labels.css";
 import { ChatsRail, ChatsSidebar } from "./chat-sidebar.tsx";
 import { conversationCategory, conversationUnreadCounts, savedConversationCategories } from "./conversation-filters.ts";
-import { useConversationVisible } from "./conversation-visibility.ts";
+import { useConversationVisible, useSeenConversation } from "./conversation-visibility.ts";
 import { minimizedThreads } from "./minimized-groups.ts";
 import { useMinimizedSidebar } from "./use-minimized-sidebar.ts";
 import { useTypingIndicator } from "./use-typing-indicator.ts";
@@ -719,6 +719,10 @@ function Chats({
   }, [settings]);
   const newChat = route.name === "new-chat";
   const synced = route.account === state.account;
+  // Until the chat or account the address names opens, the previous chat is still selected, but the user is leaving it.
+  const addressMatches = synced && (routeThread === null || routeThread === state.selected);
+  const conversationOnScreen = conversationVisible && addressMatches && !settings && !newChat && !accountMenu;
+  useSeenConversation(session, conversationOnScreen);
   // Back, Forward and links change the conversation; clicking one opens it
   // directly. Wait for the account to finish opening so a link does not race
   // the conversation it picks itself.
@@ -737,18 +741,17 @@ function Chats({
   }, [routeThread, synced, state.account, state.selected, state.loading, state.opening]);
   useEffect(() => {
     if (!desktop || !connection.desktopId) return;
-    const focusedThread = conversationVisible && !settings && !newChat && !accountMenu ? state.selected : null;
     void desktopInvoke("notifications_context", {
       focus: {
         connectionId: connection.desktopId,
         accountId: state.account,
-        threadId: focusedThread,
+        threadId: conversationOnScreen ? state.selected : null,
       },
     });
     return () => {
       void desktopInvoke("notifications_context", { focus: null });
     };
-  }, [connection, state.account, state.selected, conversationVisible, settings, newChat, accountMenu]);
+  }, [connection, state.account, state.selected, conversationOnScreen]);
   useEffect(() => {
     if (state.account) connection.cache.saveView(state.account, { section, categories });
   }, [connection, state.account, section, categories]);

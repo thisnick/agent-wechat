@@ -47,6 +47,7 @@ import {
   type PendingSend,
 } from "./pending-send-state.ts";
 import { readableError } from "./readable-error.ts";
+import { ConversationSight } from "./conversation-sight.ts";
 import { inventory, isUnreadMarkUpdate, SessionRefreshCoordinator } from "./session-refresh.ts";
 
 export { inventory, readableError, type PendingSend };
@@ -125,6 +126,8 @@ export class HubSession {
       this.eventListeners.delete(listener);
     };
   };
+  /** Whether the selected conversation is seen. `automatic` loads, which nobody asked for, mark it read only then. */
+  readonly sight = new ConversationSight();
   private eventGapListeners = new Set<(account: string) => void>();
   /** Refresh dependent views after rebuilding an expired event stream. */
   onEventGap = (listener: (account: string) => void): (() => void) => {
@@ -506,7 +509,7 @@ export class HubSession {
       const previous = preferred && this.value.threads.some((thread) => thread.id === preferred) ? preferred : this.cache?.view(account).thread;
       const firstActive = this.value.threads.find((thread) => thread.folded !== true)?.id ?? this.value.threads[0]?.id;
       const target = previous && this.value.threads.some((thread) => thread.id === previous) ? previous : firstActive;
-      if (target) await this.select(target, false, { preserveMarkedUnread: true });
+      if (target) await this.select(target, false, { automatic: true });
       else this.publish({ loading: false });
     } catch (error) {
       if (this.current(account, generation)) this.publish({ error: readableError(error), loading: false });
@@ -527,8 +530,7 @@ export class HubSession {
     this.reconcileFlight = (async () => {
       if (this.value.connected) {
         const selected = this.value.selected;
-        if (selected && !this.revealAbort && !this.fresh(this.histories.get(account, selected)))
-          await this.select(selected, true, { preserveMarkedUnread: true });
+        if (selected && !this.revealAbort && !this.fresh(this.histories.get(account, selected))) await this.select(selected, true, { automatic: true });
         return;
       }
       await this.accounts();
@@ -536,7 +538,7 @@ export class HubSession {
       const boundary = await this.refresh(account, generation, false);
       if (!this.current(account, generation)) return;
       if (BigInt(this.cursor) > BigInt(boundary)) await this.recover(account, generation);
-      else if (this.value.selected && !this.revealAbort) await this.select(this.value.selected, true, { preserveMarkedUnread: true });
+      else if (this.value.selected && !this.revealAbort) await this.select(this.value.selected, true, { automatic: true });
     })()
       .catch(() => {})
       .finally(() => {
@@ -548,10 +550,10 @@ export class HubSession {
     const at = history?.validatedAt;
     return at !== undefined && Number.isFinite(at) && this.now() >= at && this.now() - at < HISTORY_TTL_MS;
   }
-  async select(threadId: string, force = false, options?: { preserveMarkedUnread?: boolean }): Promise<void> {
+  async select(threadId: string, force = false, options?: { automatic?: boolean }): Promise<void> {
     await this.openThread(threadId, force, options);
   }
-  private openThread(threadId: string, force = false, options?: { preserveMarkedUnread?: boolean }): Promise<ThreadOpenResult> {
+  private openThread(threadId: string, force = false, options?: { automatic?: boolean }): Promise<ThreadOpenResult> {
     const account = this.value.account;
     if (!account) return Promise.resolve("cancelled");
     this.remember();
@@ -630,7 +632,8 @@ export class HubSession {
             loading: false,
           });
           this.remember();
-          if (threadBadgeCount(readBoundary) <= 0 || (options?.preserveMarkedUnread && readBoundary.markedUnread === true)) return "loaded";
+          if (threadBadgeCount(readBoundary) <= 0 || (options?.automatic && readBoundary.markedUnread === true)) return "loaded";
+          if (this.sight.leavesUnread(threadId, options?.automatic)) return "loaded";
           try {
             await this.client.markRead(account, threadId, readBoundary.readStateVersion);
             if (this.current(account, generation)) await this.refreshThread(account, threadId, generation);
@@ -708,7 +711,7 @@ export class HubSession {
         this.historyLoaded = false;
         this.historySource = "";
         this.historyValidatedAt = undefined;
-        const promise = this.openThread(selected, true, { preserveMarkedUnread: true });
+        const promise = this.openThread(selected, true, { automatic: true });
         const expectedGen = this.threadGeneration;
         const result = await promise;
         if (!this.current(account, generation) || this.threadGeneration !== expectedGen) return { kind: "reloaded" };
@@ -1143,7 +1146,7 @@ export class HubSession {
     if (!this.current(account, generation)) return;
     this.historyLoaded = false;
     const selected = this.value.selected;
-    if (selected) await this.select(selected, false, { preserveMarkedUnread: true });
+    if (selected) await this.select(selected, false, { automatic: true });
     if (this.current(account, generation)) {
       this.cursor = boundary;
       for (const listener of this.eventGapListeners) {

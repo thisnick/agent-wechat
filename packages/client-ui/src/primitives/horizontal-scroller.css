@@ -7,6 +7,8 @@
 }
 
 .ui-horizontal-scroller-viewport {
+  /* Contains the items' screen-reader text, which would otherwise widen the page. */
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow-x: auto;
