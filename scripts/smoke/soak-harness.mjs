@@ -45,9 +45,12 @@ export class Processes {
     this.data = data;
   }
 
-  /** Starts `wx-dev <command>` and resolves once it prints that it is ready. */
-  async start(command, args = []) {
-    const child = spawn(this.binary, [command, "--data-dir", this.data, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  /** Starts `wx-dev <command>`, with `env` added to its environment, and resolves once it prints that it is ready. */
+  async start(command, args = [], env = {}) {
+    const child = spawn(this.binary, [command, "--data-dir", this.data, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ...env },
+    });
     this.#running.add(child);
     child.once("exit", () => this.#running.delete(child));
     let diagnostics = "";

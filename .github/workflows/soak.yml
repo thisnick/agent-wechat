@@ -85,24 +85,29 @@ jobs:
           node-version-file: .node-version
       - name: Build the simulator and hub
         run: cargo build --profile test --locked -p wechat-simulator --bin wx-dev
-      # Both mostly wait, so running them side by side takes about as long as
-      # one. Each has its own hub, simulator and data folder.
-      - name: Repeat activity, and put another hub through extremes
+      # They mostly wait, so running them side by side takes about as long as the
+      # longest. Each has its own hub, simulator and data folder.
+      - name: Repeat activity, and put other hubs through extremes and faults
         env:
           SOAK_DATA_DIR: ${{ runner.temp }}/soak-data
           SOAK_REPORT: ${{ runner.temp }}/soak-report.json
           SOAK_EXTREMES_DIR: ${{ runner.temp }}/soak-extremes-data
-          EXTREMES_LOG: ${{ runner.temp }}/soak-extremes.log
+          SOAK_FAULTS_DIR: ${{ runner.temp }}/soak-faults-data
         run: |
           echo "Rounds $SOAK_ROUNDS, seed $SOAK_SEED"
           failed=()
-          node ../../scripts/smoke/soak-extremes.mjs > "$EXTREMES_LOG" 2>&1 &
-          extremes=$!
-          node ../../scripts/smoke/soak.mjs || failed+=(soak.mjs)
-          wait "$extremes" || failed+=(soak-extremes.mjs)
-          echo "--- soak-extremes.mjs"
-          cat "$EXTREMES_LOG"
-          for script in "${failed[@]}"; do echo "::error::$script failed"; done
+          declare -A running
+          for script in soak-extremes soak-faults; do
+            node "../../scripts/smoke/$script.mjs" > "$RUNNER_TEMP/$script.log" 2>&1 &
+            running[$script]=$!
+          done
+          node ../../scripts/smoke/soak.mjs || failed+=(soak)
+          for script in "${!running[@]}"; do
+            wait "${running[$script]}" || failed+=("$script")
+            echo "--- $script.mjs"
+            cat "$RUNNER_TEMP/$script.log"
+          done
+          for script in "${failed[@]}"; do echo "::error::$script.mjs failed"; done
           [ "${#failed[@]}" -eq 0 ]
       # Synthetic accounts and data only.
       - name: Keep the measurements and data folder
@@ -114,5 +119,6 @@ jobs:
             ${{ runner.temp }}/soak-report.json
             ${{ runner.temp }}/soak-data
             ${{ runner.temp }}/soak-extremes-data
+            ${{ runner.temp }}/soak-faults-data
           retention-days: 7
           if-no-files-found: ignore

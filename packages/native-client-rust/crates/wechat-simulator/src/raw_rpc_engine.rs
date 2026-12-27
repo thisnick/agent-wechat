@@ -3,6 +3,7 @@
 use crate::contract::{Control, RawRpcSimBehavior, RawRpcSimResponse, Session};
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
 use wechat_protocol::protobuf as p;
 use wechat_protocol::wire::SyncCommand;
 
@@ -19,7 +20,9 @@ pub(super) fn create(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn handle_control(db: &mut Connection, control: Control) -> Result<()> {
+/// Applies a raw control. The reply names the message it delivered, if any.
+pub(super) fn handle_control(db: &mut Connection, control: Control) -> Result<Value> {
+    let mut delivered = None;
     match control {
         Control::RawRpcRule {
             account,
@@ -63,7 +66,7 @@ pub(super) fn handle_control(db: &mut Connection, control: Control) -> Result<()
             let tx = db.transaction()?;
             let own_id = super::own(&account);
             let src = source.as_deref().unwrap_or("<msgsource/>");
-            let (_, command) = super::store_message(
+            let (server_id, command) = super::store_message(
                 &tx,
                 &account,
                 u32::try_from(message_type)?,
@@ -77,10 +80,11 @@ pub(super) fn handle_control(db: &mut Connection, control: Control) -> Result<()
                 super::notify(&tx, &account, 1)?;
             }
             tx.commit()?;
+            delivered = Some(server_id);
         }
         _ => unreachable!("raw_rpc::handle_control only handles raw control variants"),
     }
-    Ok(())
+    Ok(json!({"ok":true,"clock":super::clock(db)?,"serverId":delivered}))
 }
 
 pub(super) fn set_rule(

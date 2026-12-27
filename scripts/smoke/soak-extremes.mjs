@@ -20,21 +20,18 @@
 // SOAK_SEED (default 1) chooses when connections drop. SOAK_EXTREMES_DIR keeps
 // the data folder.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
-import { NativeWeChatClient } from "../../packages/shared/src/native-client.ts";
 import * as counted from "./soak-counts.mjs";
 import { bounds, countsOf, filesFindings, openFiles } from "./soak-files.mjs";
 import { mulberry32, Processes, setting, Upstream, waitFor } from "./soak-harness.mjs";
+import { Hub } from "./soak-hub.mjs";
 import { FlakyProxy } from "./soak-proxy.mjs";
 import { measure, readFindings } from "./soak-reads.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const binary = resolve(process.env.WX_DEV_BINARY ?? join(repository, "packages/native-client-rust/target/debug/wx-dev"));
-const execute = promisify(execFile);
 const seed = setting("SOAK_SEED", 1);
 const random = mulberry32(seed);
 const account = "personal";
@@ -48,12 +45,10 @@ const LOOPS = { worker: 1, push: 1, receivedMedia: 1 };
 const LIMITS = {};
 
 const processes = new Processes(binary, data);
+const hub = new Hub(processes, account);
 const started = Date.now();
 let upstream;
 let proxy;
-let hub;
-let token;
-let a;
 let room;
 let health;
 
@@ -63,11 +58,6 @@ function log(text) {
 function pause(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
-async function wxDev(command, ...args) {
-  const { stdout } = await execute(binary, [command, "--data-dir", data, ...args], { timeout: 300000, maxBuffer: 16 << 20 });
-  return JSON.parse(stdout);
-}
-
 /** Asks for `/health` four times a second until stopped, and keeps what failed. */
 class HealthProbe {
   answered = 0;
@@ -103,44 +93,12 @@ class HealthProbe {
 }
 
 async function startHub() {
-  hub = await processes.start("hub", ["--upstream", proxy.address, "--print-counts-on-exit"]);
-  token = (await readFile(hub.ready.tokenFile, "utf8")).trim();
-  a = new NativeWeChatClient({ baseUrl: hub.ready.endpoint, token, timeoutMs: 60000 });
-  health = new HealthProbe(hub.ready.endpoint);
+  await hub.start(proxy.address);
+  health = new HealthProbe(hub.endpoint);
 }
 async function stopHub() {
   await health.finish();
-  const status = await a.status();
-  await a.request("v1/daemon/shutdown", {
-    method: "POST",
-    body: JSON.stringify({ pid: status.pid, serverId: status.serverId, ownershipGeneration: status.ownershipGeneration }),
-  });
-  await waitFor("hub shutdown", () => hub.child.exitCode !== null || hub.child.signalCode !== null);
-}
-function hubCounts() {
-  return counted.readCounts(hub.ready.endpoint, token);
-}
-async function connected() {
-  await waitFor("push connected", async () => (await a.account(account)).incomingTransport === "simulator_push", 120000);
-}
-async function queued() {
-  return (await wxDev("queued"))[account];
-}
-async function idle() {
-  await waitFor("queued work to finish", async () => Object.keys(await queued()).length === 0, 120000);
-}
-
-async function login(key, interrupt) {
-  const operation = await a.login(account, { strategy: "qr", qrRefresh: { mode: "manual", maxRefreshes: 0 } }, key);
-  const state = async () => (await a.operation(account, operation.id)).state;
-  const ended = async () => ["succeeded", "failed", "expired", "rejected"].includes(await state());
-  await waitFor("QR ready", async () => (await state()) === "awaiting_scan" || (await ended()));
-  if (await ended()) return state();
-  await interrupt();
-  await upstream.control({ op: "login", account, status: "approved" });
-  await interrupt();
-  await waitFor("sign-in to end", ended, 120000);
-  return state();
+  await hub.stop();
 }
 async function drop() {
   proxy.cut();
@@ -150,10 +108,10 @@ async function drop() {
 
 /** Signs in while the connection drops. A sign-in that gave up may be repeated. */
 async function signIn() {
-  await a.createAccount(account);
-  const first = await login("login-1", drop);
-  if (first !== "succeeded") assert.equal(await login("login-2", async () => {}), "succeeded");
-  await connected();
+  await hub.client.createAccount(account);
+  const first = await hub.login(upstream, "login-1", drop);
+  if (first !== "succeeded") assert.equal(await hub.login(upstream, "login-2"), "succeeded");
+  await hub.connected();
   log(`signed in, first attempt ${first}`);
 }
 
@@ -161,23 +119,11 @@ async function memberNames() {
   const names = [];
   let cursor;
   do {
-    const page = await a.groupMembers(account, room, { limit: 200, cursor });
+    const page = await hub.client.groupMembers(account, room, { limit: 200, cursor });
     names.push(...page.items.map((member) => member.username));
     cursor = page.nextCursor;
   } while (cursor);
   return names;
-}
-
-/** Every server ID of a chat, oldest first. */
-async function serverIds(chat) {
-  const ids = [];
-  let cursor;
-  do {
-    const page = await a.messages(account, chat, { limit: 200, cursor });
-    ids.push(...page.items.map((message) => message.serverId));
-    cursor = page.nextCursor;
-  } while (cursor);
-  return ids.reverse();
 }
 
 /** Starts the hub behind days of messages and drops the connection as it catches up. */
@@ -191,9 +137,9 @@ async function comeBackAfterDays() {
   await waitFor(
     "all waiting messages",
     async () => {
-      const work = await queued();
+      const work = await hub.queued();
       for (const [kind, count] of Object.entries(work)) peak[kind] = Math.max(peak[kind] ?? 0, count);
-      const last = (await a.messages(account, CHAT, { limit: 1 })).items[0]?.serverId;
+      const last = (await hub.client.messages(account, CHAT, { limit: 1 })).items[0]?.serverId;
       const applied = expected.indexOf(last) + 1;
       if (applied > drops[0]) {
         log(`dropping after ${applied} of ${expected.length}`);
@@ -206,19 +152,12 @@ async function comeBackAfterDays() {
     300000,
   );
   assert.deepEqual(drops, [], "the connection dropped twice while catching up");
-  for (const [chat, ids] of Object.entries(chats)) {
-    const wanted = new Set(ids);
-    assert.deepEqual(
-      (await serverIds(chat)).filter((id) => wanted.has(id)),
-      ids,
-      `messages of ${chat} that arrived while the hub was away`,
-    );
-  }
-  log(`caught up ${BACKLOG} messages; most queued ${JSON.stringify(peak)}; ${counted.describe((await hubCounts()).sync, 20)}`);
+  for (const [chat, ids] of Object.entries(chats)) await hub.checkMessages(chat, ids, "that arrived while the hub was away");
+  log(`caught up ${BACKLOG} messages; most queued ${JSON.stringify(peak)}; ${counted.describe((await hub.counts()).sync, 20)}`);
 }
 
 async function checkLoops(when) {
-  const running = Object.fromEntries((await hubCounts()).loops.running.map((entry) => [entry.label, entry.count]));
+  const running = Object.fromEntries((await hub.counts()).loops.running.map((entry) => [entry.label, entry.count]));
   assert.deepEqual(running, LOOPS, `background loops running ${when}`);
 }
 
@@ -230,42 +169,42 @@ async function dropRepeatedly() {
     await pause(1000 + random() * 1000);
     log(`cut ${index}: ${proxy.attempts - before} attempts`);
     proxy.restore();
-    await connected();
+    await hub.connected();
   }
-  await idle();
+  await hub.idle();
   await checkLoops("after dropped connections");
 }
 
 async function databases() {
-  return new Set((await openFiles(hub.child.pid))["profile databases"]).size;
+  return new Set((await openFiles(hub.pid))["profile databases"]).size;
 }
 /** Bursts of 12 reads at a time, then a look at the files left open. */
 async function readBursts(when) {
   const reads = () => [
-    a.contacts(account, { limit: 50 }),
-    a.threads(account, { limit: 50 }),
-    a.groups(account, { limit: 50 }),
-    a.favorites(account, { limit: 20 }),
-    a.request(`v1/accounts/${account}/moments`),
-    a.messages(account, CHAT, { limit: 20 }),
+    hub.client.contacts(account, { limit: 50 }),
+    hub.client.threads(account, { limit: 50 }),
+    hub.client.groups(account, { limit: 50 }),
+    hub.client.favorites(account, { limit: 20 }),
+    hub.client.request(`v1/accounts/${account}/moments`),
+    hub.client.messages(account, CHAT, { limit: 20 }),
   ];
   for (let index = 0; index < 5; index++) {
     await Promise.all([...reads(), ...reads()]);
-    if (process.platform === "linux") log(`  burst ${index}: ${JSON.stringify(countsOf(await openFiles(hub.child.pid)))}`);
+    if (process.platform === "linux") log(`  burst ${index}: ${JSON.stringify(countsOf(await openFiles(hub.pid)))}`);
   }
-  await idle();
+  await hub.idle();
   if (process.platform !== "linux") return;
-  const files = await openFiles(hub.child.pid);
-  const readers = (await hubCounts()).readersPerAccount;
+  const files = await openFiles(hub.pid);
+  const readers = (await hub.counts()).readersPerAccount;
   log(`open files ${when}: ${JSON.stringify(countsOf(files))}, ${await databases()} databases, ${readers} readers`);
   assert.deepEqual(filesFindings(files, bounds(await databases(), readers)), [], `files the hub holds open ${when}`);
 }
 
 /** Runs `request` and checks what it read of the profile against LIMITS. */
 async function cost(name, request, problems) {
-  const before = await hubCounts();
+  const before = await hub.counts();
   const result = await request();
-  const work = counted.since(await hubCounts(), before).profile;
+  const work = counted.since(await hub.counts(), before).profile;
   log(`  ${name}: ${JSON.stringify(measure(work))}`);
   if (LIMITS[name]) problems.push(...readFindings(name, work, LIMITS[name]));
   return result;
@@ -273,43 +212,43 @@ async function cost(name, request, problems) {
 
 async function largeAccount() {
   await stopHub();
-  const size = await wxDev("seed-account", "--account", account, "--peer", CHAT, "--messages", "30000");
+  const size = await hub.wxDev("seed-account", "--account", account, "--peer", CHAT, "--messages", "30000");
   log(`large account ${JSON.stringify(size)}`);
   await startHub();
-  await connected();
-  await idle();
+  await hub.connected();
+  await hub.idle();
   log("large account connected");
   const problems = [];
   const check = (name, request) => cost(name, request, problems);
   // Each reader reads the layout of 2,000 chats' tables once.
-  await check("first request", () => a.contact(account, size.lastPerson));
-  await check("one contact", () => a.contact(account, size.lastPerson));
+  await check("first request", () => hub.client.contact(account, size.lastPerson));
+  await check("one contact", () => hub.client.contact(account, size.lastPerson));
   const pages = async (name, options) => {
-    const first = await check(name, () => a.contacts(account, { limit: 200, ...options }));
+    const first = await check(name, () => hub.client.contacts(account, { limit: 200, ...options }));
     assert.equal(first.items.length, 200, name);
-    const second = await check(`${name}, next page`, () => a.contacts(account, { limit: 200, ...options, cursor: first.nextCursor }));
+    const second = await check(`${name}, next page`, () => hub.client.contacts(account, { limit: 200, ...options, cursor: first.nextCursor }));
     assert.equal(second.items.length, 200, name);
   };
   await pages("friends", {});
   await pages("everyone", { relation: "all" });
-  await check("contact search", () => a.contacts(account, { search: "zhangwei80", relation: "all", limit: 50 }));
-  const threads = await check("chat list", () => a.threads(account, { limit: 50 }));
-  await check("chat list, next page", () => a.threads(account, { limit: 50, cursor: threads.nextCursor }));
-  await check("one chat", () => a.thread(account, CHAT));
-  await check("group list", () => a.groups(account, { limit: 50 }));
-  await check("one group", () => a.group(account, room));
-  await check("group members", () => a.groupMembers(account, room, { limit: 200 }));
-  const newest = await check("huge chat", () => a.messages(account, CHAT, { limit: 50 }));
-  await check("huge chat, page back", () => a.messages(account, CHAT, { limit: 50, cursor: newest.nextCursor }));
-  const found = await check("huge chat search", () => a.messages(account, CHAT, { limit: 20, search: "landmark 500" }));
+  await check("contact search", () => hub.client.contacts(account, { search: "zhangwei80", relation: "all", limit: 50 }));
+  const threads = await check("chat list", () => hub.client.threads(account, { limit: 50 }));
+  await check("chat list, next page", () => hub.client.threads(account, { limit: 50, cursor: threads.nextCursor }));
+  await check("one chat", () => hub.client.thread(account, CHAT));
+  await check("group list", () => hub.client.groups(account, { limit: 50 }));
+  await check("one group", () => hub.client.group(account, room));
+  await check("group members", () => hub.client.groupMembers(account, room, { limit: 200 }));
+  const newest = await check("huge chat", () => hub.client.messages(account, CHAT, { limit: 50 }));
+  await check("huge chat, page back", () => hub.client.messages(account, CHAT, { limit: 50, cursor: newest.nextCursor }));
+  const found = await check("huge chat search", () => hub.client.messages(account, CHAT, { limit: 20, search: "landmark 500" }));
   assert.ok(found.items.length > 0, "an old message of the huge chat is found");
-  await check("one old message", () => a.message(account, found.items.at(-1).id));
-  await check("message search", () => a.searchMessages(account, { limit: 20, search: "landmark 500" }));
+  await check("one old message", () => hub.client.message(account, found.items.at(-1).id));
+  await check("message search", () => hub.client.searchMessages(account, { limit: 20, search: "landmark 500" }));
 
   await check("one new message", async () => {
     const { serverId } = await upstream.control({ op: "inbound", account, peer: CHAT, body: `Large ${seed}` });
-    await waitFor("new message", async () => (await a.messages(account, CHAT, { limit: 1 })).items[0].serverId === serverId, 120000);
-    await idle();
+    await waitFor("new message", async () => (await hub.client.messages(account, CHAT, { limit: 1 })).items[0].serverId === serverId, 120000);
+    await hub.idle();
   });
   await check("one member change", async () => {
     const before = await memberNames();
@@ -323,7 +262,7 @@ async function largeAccount() {
       },
       120000,
     );
-    await idle();
+    await hub.idle();
   });
   await readBursts("on the large account");
   await check("three quiet seconds", () => pause(3000));
@@ -340,7 +279,7 @@ try {
   await signIn();
   room = (await upstream.control({ op: "large_group", account, members: 499 })).room;
   await waitFor("members of the large group", async () => (await memberNames()).length === 500);
-  await idle();
+  await hub.idle();
   log("large group known");
   await comeBackAfterDays();
   await readBursts("after catching up");
@@ -350,7 +289,7 @@ try {
   log("done");
   console.log(JSON.stringify({ ok: true, seed, backlog: BACKLOG }));
 } catch (error) {
-  if (hub) console.error(hub.diagnostics());
+  console.error(hub.process?.diagnostics() ?? "the hub never started");
   throw error;
 } finally {
   await upstream?.shutdown();

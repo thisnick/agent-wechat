@@ -1211,7 +1211,7 @@ impl Engine {
             control @ (Control::RawRpcRule { .. }
             | Control::RawSyncCommand { .. }
             | Control::RawInboundMessage { .. }) => {
-                raw_rpc::handle_control(&mut db, control)?;
+                return raw_rpc::handle_control(&mut db, control);
             }
         }
         Ok(json!({"ok":true,"clock":clock(&db)?}))
