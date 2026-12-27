@@ -152,6 +152,7 @@ export class ThreadUnread {
     const ownUsername = snap.accounts.find((item) => item.id === this.account)?.ownUsername ?? null;
     if (!supportsThreadUnreadMark(thread, ownUsername)) return;
 
+    const retryingPartial = this.partialRemoteUnread;
     this.busy = true;
     this.error = "";
     this.canRetry = false;
@@ -187,6 +188,8 @@ export class ThreadUnread {
       } else {
         this.error = readableError(caught);
         this.canRetry = true;
+        // Other devices may still not know, so the chat being unread here doesn't settle this failure.
+        this.partialRemoteUnread = retryingPartial;
       }
       this.announcement = this.error;
     } finally {
