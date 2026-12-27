@@ -80,6 +80,7 @@ mod own_profile;
 pub use own_profile::*;
 mod contact_flags;
 mod contact_fold;
+mod contact_ids;
 mod message_session;
 mod owned_reader;
 mod pats;

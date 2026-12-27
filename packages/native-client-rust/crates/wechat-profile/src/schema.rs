@@ -2,7 +2,7 @@ use crate::{ProfileError, Result};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -71,9 +71,50 @@ pub(crate) fn inspect_named_table(c: &Connection, name: &str) -> Result<Option<T
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?;
-    definition
-        .map(|sql| inspect_table(c, name.into(), sql))
-        .transpose()
+    let Some(definition) = definition else {
+        return Ok(None);
+    };
+    let mut statement = c.prepare(
+        "SELECT type,name,tbl_name,sql FROM sqlite_master \
+         WHERE type IN ('index','trigger') AND tbl_name=?1 ORDER BY name",
+    )?;
+    let attached = AttachedDefinitions::read(&mut statement.query([name])?)?;
+    inspect_table(c, name.into(), definition, &attached).map(Some)
+}
+
+/// Definitions of indexes and triggers, read in one pass over `sqlite_master`.
+/// That table has no index: looking each one up there would make checking a
+/// message database, with one table per chat, cost the square of its chats.
+#[derive(Default)]
+struct AttachedDefinitions {
+    indexes: HashMap<String, Option<String>>,
+    /// By table, sorted by name.
+    triggers: HashMap<String, Vec<(String, Option<String>)>>,
+}
+
+impl AttachedDefinitions {
+    fn all(c: &Connection) -> Result<Self> {
+        let mut statement = c.prepare(
+            "SELECT type,name,tbl_name,sql FROM sqlite_master \
+             WHERE type IN ('index','trigger') ORDER BY name",
+        )?;
+        let mut rows = statement.query([])?;
+        Self::read(&mut rows)
+    }
+
+    fn read(rows: &mut rusqlite::Rows<'_>) -> Result<Self> {
+        let mut found = Self::default();
+        while let Some(row) = rows.next()? {
+            let (name, definition) = (row.get(1)?, row.get(3)?);
+            if row.get_ref(0)?.as_str().is_ok_and(|kind| kind == "index") {
+                found.indexes.insert(name, definition);
+            } else {
+                let triggers = found.triggers.entry(row.get(2)?).or_default();
+                triggers.push((name, definition));
+            }
+        }
+        Ok(found)
+    }
 }
 
 /// The columns of `table`, from the schema SQLite has already read.
@@ -92,7 +133,12 @@ pub(crate) fn table_columns(c: &Connection, table: &str) -> Result<Vec<ColumnSch
     Ok(columns.collect::<std::result::Result<_, _>>()?)
 }
 
-fn inspect_table(c: &Connection, name: String, definition: Option<String>) -> Result<TableSchema> {
+fn inspect_table(
+    c: &Connection,
+    name: String,
+    definition: Option<String>,
+    attached: &AttachedDefinitions,
+) -> Result<TableSchema> {
     // Custom WCDB tokenizers/modules are not part of this reader. Retain
     // their SQL in the fingerprint without asking SQLite to instantiate it.
     if definition.as_ref().is_some_and(|s| {
@@ -127,14 +173,7 @@ fn inspect_table(c: &Connection, name: String, definition: Option<String>) -> Re
         let columns = s
             .query_map([], |r| r.get::<_, Option<String>>(2))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let definition = c
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type='index' AND name=?1",
-                [&name],
-                |r| r.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten();
+        let definition = attached.indexes.get(&name).cloned().flatten();
         indexes.push(IndexSchema {
             name,
             unique,
@@ -145,12 +184,7 @@ fn inspect_table(c: &Connection, name: String, definition: Option<String>) -> Re
         });
     }
     indexes.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut s = c.prepare(
-        "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?1 ORDER BY name",
-    )?;
-    let triggers = s
-        .query_map([&name], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let triggers = attached.triggers.get(&name).cloned().unwrap_or_default();
     Ok(TableSchema {
         name,
         definition,
@@ -174,9 +208,10 @@ pub(crate) fn inspect(c: &Connection, database: &str) -> Result<SchemaReport> {
     if names.len() > MAX_SCHEMA_TABLES {
         return Err(ProfileError::ResourceLimit);
     }
+    let attached = AttachedDefinitions::all(c)?;
     let tables = names
         .into_iter()
-        .map(|(name, definition)| inspect_table(c, name, definition))
+        .map(|(name, definition)| inspect_table(c, name, definition, &attached))
         .collect::<Result<Vec<_>>>()?;
     // Counter excluded: rebuilding an identical schema need not change the
     // compatibility fingerprint. The actual definitions/columns/indexes bind it.
@@ -321,3 +356,7 @@ impl SchemaReport {
         Err(ProfileError::WritesUnsupported)
     }
 }
+
+#[cfg(test)]
+#[path = "schema_tests.rs"]
+mod tests;

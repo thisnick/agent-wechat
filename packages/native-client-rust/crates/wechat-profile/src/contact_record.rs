@@ -17,6 +17,7 @@
 //! which Linux derives for business and app accounts, and any unknown number.
 //! A saved `extra_buffer` that doesn't parse reads as empty, as the official
 //! parser leaves it.
+use crate::contact_ids::contact_id;
 use crate::known_tables::check_known_table;
 use crate::projection::{
     apply_row, business_fields, checked_identity, identity, map_id, nullable_fields, ownership,
@@ -243,15 +244,15 @@ pub fn saved_contact_field_controls(
     let database = find_database(location, "contact.db")?;
     let connection = open_write(location, &database, keys, options.allow_plaintext)?;
     check_known_table(&connection, "contact")?;
-    let rows = connection
-        .prepare("SELECT extra_buffer FROM contact WHERE username=?1 LIMIT 2")?
-        .query_map([username], |row| row.get::<_, Option<Vec<u8>>>(0))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    match rows.as_slice() {
-        [] => Ok(Vec::new()),
-        [extra] => Ok(readable_controls(extra.as_deref().unwrap_or_default())),
-        _ => Err(ProfileError::InvalidMetadata),
-    }
+    let Some(id) = contact_id(&connection, username)? else {
+        return Ok(Vec::new());
+    };
+    let extra: Option<Vec<u8>> = connection.query_row(
+        "SELECT extra_buffer FROM contact WHERE id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(readable_controls(extra.as_deref().unwrap_or_default()))
 }
 
 /// The saved controls, or none when the saved `extra_buffer` (or its field 43)

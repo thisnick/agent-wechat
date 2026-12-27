@@ -33,6 +33,7 @@
 //! in turn, so the newest wins. `last_msg_ext_type` stays 0 here, as for the
 //! chat's own row. Folding, unfolding, reading or removing a chat never
 //! touches the holder row.
+use crate::contact_ids::contact_id;
 use crate::projection::{check_known_table, identity, map_id, ownership, MessageSessionProjection};
 use crate::schema::quote_identifier;
 use crate::writer::{find_database, find_database_if_present, open_read, open_write};
@@ -512,21 +513,19 @@ fn holder_sender(
     let Ok(c) = open_read(location, &db, keys, options.allow_plaintext) else {
         return Ok(None);
     };
-    let row = c
-        .query_row(
-            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer \
-             FROM contact WHERE username=?1",
-            [&input.peer],
-            crate::reader::raw,
-        )
-        .optional();
+    let Ok(Some(id)) = contact_id(&c, &input.peer) else {
+        return Ok(None);
+    };
+    let row = c.query_row(
+        "SELECT username,flag,local_type,delete_flag,is_in_chat_room,extra_buffer \
+         FROM contact WHERE id=?1",
+        [id],
+        crate::reader::raw,
+    );
     let Ok(row) = row else {
         return Ok(None);
     };
-    let folded = row.is_some_and(|fields| {
-        crate::reader::thread_previews::row_folded(&input.peer, &fields) == Some(true)
-    });
-    if !folded {
+    if crate::reader::thread_previews::row_folded(&input.peer, &row) != Some(true) {
         return Ok(None);
     }
     let sender = match &input.sender {
@@ -538,10 +537,10 @@ fn holder_sender(
     let display = if input.outgoing || sender.is_empty() {
         String::new()
     } else {
-        let names = c
-            .query_row(
-                "SELECT remark,nick_name FROM contact WHERE username=?1",
-                [&sender],
+        let names = contact_id(&c, &sender).ok().flatten().and_then(|id| {
+            c.query_row(
+                "SELECT remark,nick_name FROM contact WHERE id=?1",
+                [id],
                 |r| {
                     Ok((
                         r.get::<_, Option<String>>(0)?,
@@ -549,9 +548,8 @@ fn holder_sender(
                     ))
                 },
             )
-            .optional()
             .ok()
-            .flatten();
+        });
         let (remark, nick) = names.unwrap_or_default();
         [remark, nick]
             .into_iter()
