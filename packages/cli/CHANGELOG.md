@@ -1,5 +1,19 @@
 # @agent-wechat/cli
 
+## 4.19.0
+
+### Patch Changes
+
+- [#1580](https://github.com/thisnick/agent-wechat/pull/1580) [`6e7fd24`](https://github.com/thisnick/agent-wechat/commit/6e7fd24322fea91ab03299c21a905964f509e1f1) Thanks [@thisnick](https://github.com/thisnick)! - Accept all XML 1.0 characters (including `U+007F` through `U+009F`) in incoming recall notices, friend request greetings, template notices, plain system notices, and transfer notices so sender or group display names containing those characters no longer block sync batches or drop notices (thanks @kurobaryo for the diagnosis in #1572). Already blocked recall batches are picked up automatically on daemon restart or projection recovery.
+
+- [#1570](https://github.com/thisnick/agent-wechat/pull/1570) [`e5f75a1`](https://github.com/thisnick/agent-wechat/commit/e5f75a1cf3a90e5c72452d8898fc6c2fae86640f) Thanks [@thisnick](https://github.com/thisnick)! - Interrupted large-file uploads now continue automatically after a daemon restart or crash using the same reservation, so recipients see one completed file instead of an unfinished notice. Automatic continuation stops after 3 hours, after 3 attempts, or if the prepared file is missing or changed (`needs_review`), while refused reservations stay `failed` without reserving again. Cancelling or signing out marks a queued upload `cancelled` and a running one `needs_review`, and manual retries are unaffected by the 3-hour window.
+
+- [#1584](https://github.com/thisnick/agent-wechat/pull/1584) [`83ed522`](https://github.com/thisnick/agent-wechat/commit/83ed522d7987530a9780d50ea261ddb9cfcc1afd) Thanks [@thisnick](https://github.com/thisnick)! - The daemon now raises its own limit on open files when it starts. On macOS, the desktop app's hub started with a limit of 256, which one signed-in account could use up while the app loaded chats and contacts. The hub then failed requests with `profile_unavailable` or `operation_failed` and stopped answering, including `GET /health`, until the app was restarted.
+
+- [#1586](https://github.com/thisnick/agent-wechat/pull/1586) [`5451146`](https://github.com/thisnick/agent-wechat/commit/54511463db30e93b4afc5294e02e0256c6d64216) Thanks [@thisnick](https://github.com/thisnick)! - Accounts with tens of thousands of saved people respond quickly again. Listing or searching contacts, opening one contact, and loading chats, groups and group messages no longer reread the whole contact list for every request, and contact lists now work beyond 100,000 people (up to 500,000).
+
+  For Rust callers, `wechat-profile` adds `ProfileReader::contact_catalog_entries`, which reads the names that order and search a contact list, and `ProfileReader::contacts_by_usernames`, which reads up to 200 contacts by username.
+
 ## 4.18.0
 
 ### Minor Changes

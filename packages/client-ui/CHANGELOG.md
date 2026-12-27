@@ -1,5 +1,19 @@
 # @agent-wechat/client-ui
 
+## 0.22.1
+
+### Patch Changes
+
+- [#1577](https://github.com/thisnick/agent-wechat/pull/1577) [`78223ba`](https://github.com/thisnick/agent-wechat/commit/78223ba5f12c8c2a60637b371f70f9dc16062249) Thanks [@thisnick](https://github.com/thisnick)! - Make `http://`, `https://`, and `www.` web addresses clickable inline inside plain-text chat messages, replies, pending sends, forwarded chat-history viewer items, Group Notes, translations, and voice transcripts while keeping visible text exact and leaving previews and notifications plain.
+
+  Chat bubbles, previews and notifications also draw an emoji code that directly follows an address, such as `https://example.com/docs[OK]`.
+
+- [#1581](https://github.com/thisnick/agent-wechat/pull/1581) [`079dc80`](https://github.com/thisnick/agent-wechat/commit/079dc80a12fd8c3d0888ecb91f15480b1491008c) Thanks [@thisnick](https://github.com/thisnick)! - Keep the "Marked unread here, but could not notify other devices." warning when an update for the same chat arrives while it is being marked unread, and keep Retry available when retrying fails. Both could disappear while other devices still showed the chat as read.
+
+- [#1575](https://github.com/thisnick/agent-wechat/pull/1575) [`59b8943`](https://github.com/thisnick/agent-wechat/commit/59b8943c28ee3213143dd8fb4d1a30c8992ae500) Thanks [@thisnick](https://github.com/thisnick)! - Show a single neutral update notice instead of repeated error cards and dead-end retry buttons when a feature's collection route is missing on an older agent-wechat hub (plain HTTP 404). Official Accounts, personal Status on the Me screen, Message Reminders, and OmniSearch now explain which hub version is needed and recover cleanly when refreshed after an upgrade, while keeping existing error banners and Retry for network failures, 5xx errors, coded 404s, and missing individual items.
+
+- [#1576](https://github.com/thisnick/agent-wechat/pull/1576) [`e1e16e0`](https://github.com/thisnick/agent-wechat/commit/e1e16e09abf84a56f714854911c94470c3cbfa83) Thanks [@thisnick](https://github.com/thisnick)! - Use the shared OmniSearch trigger across Messages, Contacts, Favorites, and Official Accounts so every sidebar search bar has the same appearance and behavior and opens OmniSearch with that tab's filter active (`All`, `Friends`, `Favorites`, and `Official accounts`). Remove the separate sidebar-only text inputs from Favorites and Official Accounts while keeping their filter chips and tags, and show the real note title or location name for untitled Favorites matches in OmniSearch.
+
 ## 0.22.0
 
 ### Minor Changes
