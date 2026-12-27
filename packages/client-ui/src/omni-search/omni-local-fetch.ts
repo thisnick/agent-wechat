@@ -2,6 +2,7 @@ import { isNativeTombstone, type Favorite, type NativeGroup, type NativeMessage 
 import type { Connection } from "../connection.ts";
 import { isOfficialAccountContact } from "../contact-card-helpers.ts";
 import { favoriteDisplaySubtitle, favoriteDisplayTitle } from "../favorites/favorites-helpers.ts";
+import { fetchUntitledFavoriteDetails } from "../favorites/favorites-state.ts";
 import { t } from "../i18n.ts";
 import { formatMomentLocation, momentUnixSeconds, resolveMomentAuthor } from "../moments/moment-helpers.ts";
 import type { FavoritesCoverage, LocalHit, LocalSearchSource, MomentsCoverage } from "./omni-search-types.ts";
@@ -25,8 +26,6 @@ export type LocalSourcePageResult = {
   momentsCoverage?: MomentsCoverage;
 };
 
-const FAVORITE_ENRICH_BATCH_SIZE = 6;
-
 async function fetchFavoritesSourcePage({
   client,
   account,
@@ -43,22 +42,8 @@ async function fetchFavoritesSourcePage({
   signal: AbortSignal;
 }): Promise<LocalSourcePageResult> {
   const page = await client.favorites(account, { search, limit, cursor }, signal);
-  const detailsById = new Map<number, Favorite>();
-  if (typeof client.favorite === "function") {
-    const untitled = page.items.filter((fav) => fav.status === "complete" && !fav.title?.trim() && !fav.description?.trim());
-    for (let index = 0; index < untitled.length; index += FAVORITE_ENRICH_BATCH_SIZE) {
-      if (signal.aborted) break;
-      const batch = await Promise.all(
-        untitled.slice(index, index + FAVORITE_ENRICH_BATCH_SIZE).map((fav) => client.favorite(account, fav.id, signal).catch(() => null)),
-      );
-      for (const detail of batch) {
-        if (detail) detailsById.set(detail.id, detail);
-      }
-    }
-    if (signal.aborted) {
-      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
-    }
-  }
+  const loadedDetails = await fetchUntitledFavoriteDetails(client, account, page.items, { signal });
+  const detailsById = new Map<number, Favorite>(loadedDetails.map((detail) => [detail.id, detail]));
   const rows: LocalHit[] = page.items.map((fav) => {
     const detail = detailsById.get(fav.id);
     return {

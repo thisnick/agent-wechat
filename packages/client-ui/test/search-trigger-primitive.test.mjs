@@ -119,7 +119,7 @@ function fakeSessionState() {
   };
 }
 
-test("SearchTrigger renders semantic button, icon, default label, ref forwarding, focus/click activation, and disabled guard", async () => {
+test("SearchTrigger renders semantic button, icon, default label, ref forwarding, click activation (without opening on focus), and disabled guard", async () => {
   const html = renderToStaticMarkup(createElement(SearchTrigger, { title: "Search favorites", onOpen: () => {} }));
   assert.match(html, /^<button type="button" title="Search favorites" class="search search-trigger" aria-label="Search everything">/);
   assert.match(html, /lucide-search/);
@@ -148,15 +148,12 @@ test("SearchTrigger renders semantic button, icon, default label, ref forwarding
     assert.equal(triggerRef.current, button, "forwards ref to button element");
     assert.equal(button.getAttribute("type"), "button");
 
-    await act(async () => {
-      invokeReactEvent(button, "onFocus");
-    });
-    assert.equal(opens, 1, "onFocus opens search");
+    assert.equal(reactPropsOf(button)?.onFocus, undefined, "SearchTrigger does not attach onFocus so Tab navigation is never hijacked");
 
     await act(async () => {
       invokeReactEvent(button, "onClick");
     });
-    assert.equal(opens, 2, "onClick opens search");
+    assert.equal(opens, 1, "onClick opens search");
 
     await mounted.render(
       createElement(SearchTrigger, {
@@ -168,10 +165,9 @@ test("SearchTrigger renders semantic button, icon, default label, ref forwarding
       }),
     );
     await act(async () => {
-      invokeReactEvent(button, "onFocus");
       invokeReactEvent(button, "onClick");
     });
-    assert.equal(opens, 2, "disabled trigger ignores focus and click");
+    assert.equal(opens, 1, "disabled trigger ignores click");
   } finally {
     await mounted.unmount();
   }
@@ -385,13 +381,11 @@ test("all four sidebar tabs render the shared SearchTrigger and open their match
       const searchInputs = walkNodes(mounted.container, (node) => node.tagName === "INPUT" && node.getAttribute("type") === "search");
       assert.equal(searchInputs.length, 0, `${item.tab} sidebar must not render a local <input type="search">`);
 
-      await act(async () => {
-        invokeReactEvent(trigger, "onFocus");
-      });
+      assert.equal(reactPropsOf(trigger)?.onFocus, undefined, `${item.tab} trigger does not attach onFocus`);
       await act(async () => {
         invokeReactEvent(trigger, "onClick");
       });
-      assert.deepEqual(openedScopes, [item.expectedScope, item.expectedScope], `${item.tab} trigger opens ${item.expectedScope} on focus and click`);
+      assert.deepEqual(openedScopes, [item.expectedScope], `${item.tab} trigger opens ${item.expectedScope} on click`);
 
       if (item.tab === "Favorites") {
         const chips = walkNodes(mounted.container, (node) => node.tagName === "BUTTON" && getClasses(node).includes("filter-chip"));

@@ -80,7 +80,7 @@ export const contactScenes = [
         await page.getByRole("button", { name: "Review request", exact: true }).click();
         await expect(page.getByRole("dialog", { name: "Contact details" })).toBeVisible();
       } else if (name === "omni-search" || name === "omni-message-search" || name === "add-contact") {
-        await page.locator(".search-trigger").focus();
+        await page.locator(".search-trigger").click();
         const search = page.getByRole("dialog", { name: "Search everything" });
         await expect(search).toBeVisible();
         if (name === "omni-message-search") {
@@ -124,7 +124,7 @@ export const contactScenes = [
       await expect(row(page, "Mei Chen")).toBeVisible();
     },
     actions: async ({ page, expect }) => {
-      await page.locator(".search-trigger").focus();
+      await page.locator(".search-trigger").click();
       const search = page.getByRole("dialog", { name: "Search everything" });
       await search.getByRole("button", { name: "Other people", exact: true }).click();
       await search.getByRole("combobox").fill("mei.example");
@@ -229,7 +229,7 @@ export const contactScenes = [
       await expect(row(page, "Mei Chen")).toBeVisible();
     },
     actions: async ({ page, expect }) => {
-      await page.locator(".search-trigger").focus();
+      await page.locator(".search-trigger").click();
       const search = page.getByRole("dialog", { name: "Search everything" });
       await search.getByRole("button", { name: "Other people", exact: true }).click();
       await search.getByRole("combobox").fill("avery.example");
@@ -702,7 +702,7 @@ export const contactScenes = [
     },
     actions: async ({ page, expect }) => {
       if (name === "contact-details-search") {
-        await page.locator(".search-trigger").focus();
+        await page.locator(".search-trigger").click();
         const search = page.getByRole("dialog", { name: "Search everything" });
         const match = search.locator("[cmdk-item]").filter({ hasText: "Mei Chen" });
         await expect(match.getByRole("button", { name: "Message", exact: true })).toBeVisible();

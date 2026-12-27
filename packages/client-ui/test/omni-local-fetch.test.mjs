@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { fetchUntitledFavoriteDetails, isUntitledCompleteFavorite } from "../src/favorites/favorites-state.ts";
 import { fetchLocalSourcePage } from "../src/omni-search/omni-local-fetch.ts";
 
 function untitledNote(id) {
@@ -213,4 +214,44 @@ test("fetchLocalSourcePage batches untitled favorite enrichment in groups of 6 a
     (err) => err?.name === "AbortError",
   );
   assert.deepEqual(abortedCalls, [200, 201, 202, 203, 204, 205]);
+});
+
+test("fetchUntitledFavoriteDetails trims whitespace titles, skips unchanged cached details, respects types, and returns empty when stale", async () => {
+  const whitespaceNote = { ...untitledNote(301), title: "   ", description: "\n\t" };
+  const cachedNote = untitledNote(302);
+  const locationItem = { ...untitledNote(303), type: "location", typeCode: 6 };
+  assert.equal(isUntitledCompleteFavorite(whitespaceNote), true);
+  assert.equal(isUntitledCompleteFavorite({ ...untitledNote(304), title: "Has title" }), false);
+
+  const requested = [];
+  const client = {
+    favorite: async (_account, id) => {
+      requested.push(id);
+      return { ...untitledNote(id), link: null, location: null, dataItems: [], chatHistory: null, channels: null };
+    },
+  };
+
+  const loaded = await fetchUntitledFavoriteDetails(client, "acct1", [whitespaceNote, cachedNote, locationItem], {
+    knownDetails: { 302: { ...cachedNote, link: null, location: null, dataItems: [], chatHistory: null, channels: null } },
+    types: new Set(["note"]),
+  });
+  assert.deepEqual(requested, [301]);
+  assert.deepEqual(
+    loaded.map((item) => item.id),
+    [301],
+  );
+
+  let stale = false;
+  const staleResult = await fetchUntitledFavoriteDetails(
+    {
+      favorite: async (_account, id) => {
+        stale = true;
+        return { ...untitledNote(id), link: null, location: null, dataItems: [], chatHistory: null, channels: null };
+      },
+    },
+    "acct1",
+    [whitespaceNote],
+    { isStale: () => stale },
+  );
+  assert.deepEqual(staleResult, []);
 });

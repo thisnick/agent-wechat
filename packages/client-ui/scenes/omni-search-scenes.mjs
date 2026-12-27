@@ -349,8 +349,16 @@ export const omniSearchScenes = [
         await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
       }
 
-      // Focusing the trigger also opens OmniSearch in Favorites scope; choosing the untitled note opens it in place.
-      await page.locator(".search-trigger").focus();
+      // Focusing the trigger does not hijack keyboard navigation: Tab moves past it to filter chips,
+      // and Enter activates OmniSearch in Favorites scope to open the untitled note in place.
+      const trigger = page.locator(".search-trigger");
+      await trigger.focus();
+      await expect(search).toHaveCount(0);
+      await page.keyboard.press("Tab");
+      await expect(search).toHaveCount(0);
+      await expect(page.locator(".fav-filters :focus")).toHaveCount(1);
+      await trigger.focus();
+      await trigger.press("Enter");
       await expect(search).toBeVisible();
       await expect(search.getByRole("button", { name: "Favorites", exact: true })).toHaveAttribute("aria-pressed", "true");
       await search.getByRole("combobox").fill("Kyoto");
@@ -421,8 +429,15 @@ export const omniSearchScenes = [
         await expect(page.getByRole("heading", { name: "Harbour Hiking Club" }).first()).toBeVisible();
       }
 
-      // Focusing opens OmniSearch again; choosing an account opens its profile in place.
-      await page.locator(".search-trigger").focus();
+      // Focusing does not trap Tab; Space activates OmniSearch and choosing an account opens its profile in place.
+      const trigger = page.locator(".search-trigger");
+      await trigger.focus();
+      await expect(search).toHaveCount(0);
+      await page.keyboard.press("Tab");
+      await expect(search).toHaveCount(0);
+      await expect(page.locator(".oa-filters :focus")).toHaveCount(1);
+      await trigger.focus();
+      await trigger.press(" ");
       await expect(search).toBeVisible();
       await search.getByRole("combobox").fill("Harbour");
       await search.locator("[cmdk-item]").filter({ hasText: "Harbour Transit" }).click();

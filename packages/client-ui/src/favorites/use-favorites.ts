@@ -11,13 +11,16 @@ import {
   type FavoriteTag,
   type FavoriteTagName,
   type FavoriteTagsChange,
+  type FavoriteType,
   type FavoriteUsage,
 } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { readableError } from "../session.ts";
 import { apiStarredForFilter, apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
-import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, removeFavoriteDetail } from "./favorites-state.ts";
+import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, fetchUntitledFavoriteDetails, removeFavoriteDetail } from "./favorites-state.ts";
+
+const SIDEBAR_PREFETCH_TYPES: ReadonlySet<FavoriteType> = new Set<FavoriteType>(["note"]);
 
 /**
  * Plain-text WeChat notes carry no `<title>` or `<desc>` on their `<favitem>` root, so
@@ -33,18 +36,11 @@ async function prefetchUntitledNotes(
   isCurrent: () => boolean,
   onLoaded: (loaded: Favorite[]) => void,
 ): Promise<void> {
-  const pending = pageItems.filter(
-    (item) => item.type === "note" && item.status === "complete" && !item.title && !item.description && knownDetails[item.id]?.updatedAt !== item.updatedAt,
-  );
-  if (pending.length === 0) return;
-  const loaded: Favorite[] = [];
-  for (let index = 0; index < pending.length; index += 6) {
-    if (!isCurrent()) return;
-    const batch = await Promise.all(pending.slice(index, index + 6).map((item) => client.favorite(account, item.id).catch(() => null)));
-    for (const detail of batch) {
-      if (detail) loaded.push(detail);
-    }
-  }
+  const loaded = await fetchUntitledFavoriteDetails(client, account, pageItems, {
+    knownDetails,
+    isStale: () => !isCurrent(),
+    types: SIDEBAR_PREFETCH_TYPES,
+  });
   if (loaded.length > 0 && isCurrent()) onLoaded(loaded);
 }
 
