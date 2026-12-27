@@ -1,6 +1,7 @@
 // Visual scenes for expanded OmniSearch across local types (Contacts, Groups, Messages,
 // Favorites, Moments, Official Accounts, Articles) and explicit tagged On WeChat lookups.
 import { ACCOUNT } from "./accounts.mjs";
+import { serveArticlePictures } from "./article-scenes.mjs";
 import { prepareContactScenes } from "./contact-scene-fixtures.mjs";
 import { officialAccountsWorld } from "./official-accounts-scenes.mjs";
 import { row, standardWorld } from "./shared.mjs";
@@ -286,6 +287,187 @@ export const omniSearchScenes = [
       await expect(card).toContainText("Mei Rivera");
       await card.getByRole("button", { name: "Close", exact: true }).click();
       await expect(card).toHaveCount(0);
+    },
+  },
+  {
+    name: "omni-search-from-favorites",
+    route: "favorites",
+    description:
+      "Favorites sidebar search trigger opens OmniSearch prefiltered to Favorites, preserves chips, tags and scroll on close, and opens an untitled note match in place.",
+    viewports: ["desktop", "narrow"],
+    setup: searchEverythingWorld,
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByText("128 MB of 2 GB")).toBeVisible();
+      await expect(page.locator(".fav-row").filter({ hasText: "Kyoto autumn checklist" })).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      // Scroll the Favorites list before filtering so we assert real non-zero scroll preservation across Escape.
+      const scrollBefore = await page.locator(".fav-sidebar-scroll").evaluate((el) => {
+        el.scrollTop = 36;
+        return el.scrollTop;
+      });
+      expect(scrollBefore).toBeGreaterThan(0);
+
+      // Clicking the shared trigger opens OmniSearch in Favorites scope; Escape preserves scroll position unchanged.
+      await page.locator(".search-trigger").click();
+      const search = page.getByRole("dialog", { name: "Search everything" });
+      await expect(search).toBeVisible();
+      const favoritesPill = search.getByRole("button", { name: "Favorites", exact: true });
+      await expect(favoritesPill).toHaveAttribute("aria-pressed", "true");
+      await expect
+        .poll(async () => {
+          const viewportBox = await search.locator(".ui-horizontal-scroller-viewport").boundingBox();
+          const pillBox = await favoritesPill.boundingBox();
+          return Boolean(viewportBox && pillBox && pillBox.x >= viewportBox.x - 1 && pillBox.x + pillBox.width <= viewportBox.x + viewportBox.width + 1);
+        })
+        .toBe(true);
+      await expect(search.getByText("Type to search Favorites", { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(search).toHaveCount(0);
+      await expect.poll(() => page.locator(".fav-sidebar-scroll").evaluate((el) => el.scrollTop)).toBe(scrollBefore);
+
+      // Select an active tag and type chip (and a favorite on desktop), then verify Escape keeps them intact.
+      if ((page.viewportSize()?.width ?? 1280) > 720) {
+        await page.locator(".fav-row").filter({ hasText: "Weekend Trail Crew" }).click();
+        await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
+      }
+      const travelTag = page.locator(".fav-tag-select").filter({ hasText: "Travel" });
+      await travelTag.click();
+      await expect(travelTag).toHaveAttribute("aria-pressed", "true");
+      const notesChip = page.locator(".fav-filters").getByRole("button", { name: "Notes", exact: true });
+      await notesChip.click();
+      await expect(notesChip).toHaveAttribute("aria-pressed", "true");
+
+      await page.locator(".search-trigger").click();
+      await expect(search).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(search).toHaveCount(0);
+      await expect(travelTag).toHaveAttribute("aria-pressed", "true");
+      await expect(notesChip).toHaveAttribute("aria-pressed", "true");
+      if ((page.viewportSize()?.width ?? 1280) > 720) {
+        await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Weekend Trail Crew" })).toBeVisible();
+      }
+
+      // Focusing the trigger does not hijack keyboard navigation: Tab moves past it to filter chips,
+      // and Enter activates OmniSearch in Favorites scope to open the untitled note in place.
+      const trigger = page.locator(".search-trigger");
+      await trigger.focus();
+      await expect(search).toHaveCount(0);
+      await page.keyboard.press("Tab");
+      await expect(search).toHaveCount(0);
+      await expect(page.locator(".fav-filters :focus")).toHaveCount(1);
+      await trigger.focus();
+      await trigger.press("Enter");
+      await expect(search).toBeVisible();
+      await expect(search.getByRole("button", { name: "Favorites", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await search.getByRole("combobox").fill("Kyoto");
+      const noteHit = search.locator("[cmdk-item]").filter({ hasText: "Kyoto autumn checklist" });
+      await expect(noteHit).toBeVisible();
+      await expect(noteHit).toContainText("ICOCA card on phone wallet");
+      await expect(search.locator("[cmdk-item]").filter({ hasText: "Kyoto-Ryokan-Receipt.pdf" })).toBeVisible();
+      await noteHit.click();
+      await expect(search).toHaveCount(0);
+      await expect(page.locator(".fav-detail-card").getByRole("heading", { name: "Kyoto autumn checklist" })).toBeVisible();
+
+      // Reopen OmniSearch on Favorites scope for the captured screenshot (returning to the list on phone width).
+      if ((page.viewportSize()?.width ?? 1280) <= 720) {
+        await page.getByRole("button", { name: "Back to Favorites", exact: true }).click();
+        await expect(page.locator(".search-trigger")).toBeVisible();
+      }
+      await page.locator(".search-trigger").click();
+      await expect(search).toBeVisible();
+      await expect(search.getByRole("button", { name: "Favorites", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await search.getByRole("combobox").fill("Kyoto");
+      await expect(search.locator("[cmdk-item]").filter({ hasText: "Kyoto autumn checklist" })).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
+    },
+  },
+  {
+    name: "omni-search-from-official-accounts",
+    route: "official-accounts",
+    description:
+      "Official Accounts sidebar search trigger opens OmniSearch prefiltered to Official accounts, preserves filter chips on close, and opens both accounts and saved articles in place.",
+    viewports: ["desktop", "narrow"],
+    setup: searchEverythingWorld,
+    prepare: ({ page }) => serveArticlePictures(page),
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Official Accounts", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Harbour Hiking Club/ }).first()).toBeVisible();
+    },
+    actions: async ({ page, expect }) => {
+      const subscriptionsChip = page.locator(".oa-filters").getByRole("button", { name: "Subscriptions", exact: true });
+      await subscriptionsChip.click();
+      await expect(subscriptionsChip).toHaveAttribute("aria-pressed", "true");
+      if ((page.viewportSize()?.width ?? 1280) > 720) {
+        await page
+          .getByRole("button", { name: /Harbour Hiking Club/ })
+          .first()
+          .click();
+        await expect(page.getByRole("heading", { name: "Harbour Hiking Club" }).first()).toBeVisible();
+      }
+
+      // Clicking the shared trigger opens OmniSearch in Official accounts scope; Escape keeps chips and selection intact.
+      await page.locator(".search-trigger").click();
+      const search = page.getByRole("dialog", { name: "Search everything" });
+      await expect(search).toBeVisible();
+      const oaPill = search.getByRole("button", { name: "Official accounts", exact: true });
+      await expect(oaPill).toHaveAttribute("aria-pressed", "true");
+      await expect
+        .poll(async () => {
+          const viewportBox = await search.locator(".ui-horizontal-scroller-viewport").boundingBox();
+          const pillBox = await oaPill.boundingBox();
+          return Boolean(viewportBox && pillBox && pillBox.x >= viewportBox.x - 1 && pillBox.x + pillBox.width <= viewportBox.x + viewportBox.width + 1);
+        })
+        .toBe(true);
+      await expect(search.getByRole("group", { name: "Official accounts", exact: true })).toContainText("Harbour Hiking Club");
+      await page.keyboard.press("Escape");
+      await expect(search).toHaveCount(0);
+      await expect(subscriptionsChip).toHaveAttribute("aria-pressed", "true");
+      if ((page.viewportSize()?.width ?? 1280) > 720) {
+        await expect(page.getByRole("heading", { name: "Harbour Hiking Club" }).first()).toBeVisible();
+      }
+
+      // Focusing does not trap Tab; Space activates OmniSearch and choosing an account opens its profile in place.
+      const trigger = page.locator(".search-trigger");
+      await trigger.focus();
+      await expect(search).toHaveCount(0);
+      await page.keyboard.press("Tab");
+      await expect(search).toHaveCount(0);
+      await expect(page.locator(".oa-filters :focus")).toHaveCount(1);
+      await trigger.focus();
+      await trigger.press(" ");
+      await expect(search).toBeVisible();
+      await search.getByRole("combobox").fill("Harbour");
+      await search.locator("[cmdk-item]").filter({ hasText: "Harbour Transit" }).click();
+      await expect(search).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Harbour Transit" }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Refresh profile", exact: true })).toBeVisible();
+
+      // Switching to Articles opens a saved article in place over the current tab.
+      if ((page.viewportSize()?.width ?? 1280) <= 720) {
+        await page.getByRole("button", { name: "Back to Official Accounts", exact: true }).click();
+        await expect(page.locator(".search-trigger")).toBeVisible();
+      }
+      await page.locator(".search-trigger").click();
+      await expect(search).toBeVisible();
+      await search.getByRole("button", { name: "Articles", exact: true }).click();
+      await expect(search.getByRole("button", { name: "Articles", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await search.locator("[cmdk-item]").filter({ hasText: "Five quiet trails for an autumn weekend" }).click();
+      const reader = page.getByRole("dialog", { name: "Five quiet trails for an autumn weekend" });
+      await expect(reader).toBeVisible();
+      await expect(reader.getByRole("img", { name: "Morning light on the ridge path" })).toHaveJSProperty("complete", true);
+      await page.keyboard.press("Escape");
+      await expect(reader).toHaveCount(0);
+
+      // Capture the Official accounts scope dialog opened from the Official Accounts tab.
+      await page.locator(".search-trigger").click();
+      await expect(search).toBeVisible();
+      await expect(search.getByRole("button", { name: "Official accounts", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await search.getByRole("combobox").fill("Harbour");
+      await expect(search.locator("[cmdk-item]").filter({ hasText: "Harbour Hiking Club" })).toBeVisible();
+      await expect(page.locator(".moments-rail-dot")).toHaveCount(0);
     },
   },
 ];

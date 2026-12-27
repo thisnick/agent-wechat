@@ -11,13 +11,16 @@ import {
   type FavoriteTag,
   type FavoriteTagName,
   type FavoriteTagsChange,
+  type FavoriteType,
   type FavoriteUsage,
 } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
 import { readableError } from "../session.ts";
 import { apiStarredForFilter, apiTypeForFilter, shouldRefreshAfterFavoritesSync, type FavoriteFilterId } from "./favorites-helpers.ts";
-import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, removeFavoriteDetail } from "./favorites-state.ts";
+import { DetailRequestTracker, FAVORITES_PAGE_LIMIT, fetchFavoritePages, fetchUntitledFavoriteDetails, removeFavoriteDetail } from "./favorites-state.ts";
+
+const SIDEBAR_PREFETCH_TYPES: ReadonlySet<FavoriteType> = new Set<FavoriteType>(["note"]);
 
 /**
  * Plain-text WeChat notes carry no `<title>` or `<desc>` on their `<favitem>` root, so
@@ -33,18 +36,11 @@ async function prefetchUntitledNotes(
   isCurrent: () => boolean,
   onLoaded: (loaded: Favorite[]) => void,
 ): Promise<void> {
-  const pending = pageItems.filter(
-    (item) => item.type === "note" && item.status === "complete" && !item.title && !item.description && knownDetails[item.id]?.updatedAt !== item.updatedAt,
-  );
-  if (pending.length === 0) return;
-  const loaded: Favorite[] = [];
-  for (let index = 0; index < pending.length; index += 6) {
-    if (!isCurrent()) return;
-    const batch = await Promise.all(pending.slice(index, index + 6).map((item) => client.favorite(account, item.id).catch(() => null)));
-    for (const detail of batch) {
-      if (detail) loaded.push(detail);
-    }
-  }
+  const loaded = await fetchUntitledFavoriteDetails(client, account, pageItems, {
+    knownDetails,
+    isStale: () => !isCurrent(),
+    types: SIDEBAR_PREFETCH_TYPES,
+  });
   if (loaded.length > 0 && isCurrent()) onLoaded(loaded);
 }
 
@@ -62,7 +58,6 @@ export type FavoritesState = {
   securityCheckRequired: boolean;
   filter: FavoriteFilterId;
   selectedTagId: number | null;
-  searchQuery: string;
   detailsById: Record<number, Favorite>;
   activeDetail: Favorite | null;
   detailLoading: boolean;
@@ -71,7 +66,6 @@ export type FavoritesState = {
   clearNotice: () => void;
   setFilter: (filter: FavoriteFilterId) => void;
   setSelectedTagId: (tagId: number | null) => void;
-  setSearchQuery: (query: string) => void;
   refresh: () => Promise<void>;
   loadMore: () => Promise<void>;
   retry: () => void;
@@ -111,7 +105,6 @@ export function useFavorites({
   const [securityCheckRequired, setSecurityCheckRequired] = useState(false);
   const [filter, setFilter] = useState<FavoriteFilterId>("all");
   const [selectedTagId, setSelectedTagId] = useState<number | null>(null);
-  const [searchQuery, setSearchQuery] = useState("");
   const [detailsById, setDetailsById] = useState<Record<number, Favorite>>({});
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -172,7 +165,6 @@ export function useFavorites({
     setSecurityCheckRequired(false);
     setFilter("all");
     setSelectedTagId(null);
-    setSearchQuery("");
     setDetailsById({});
     setDetailLoading(false);
     setDetailError(null);
@@ -642,7 +634,6 @@ export function useFavorites({
     securityCheckRequired,
     filter,
     selectedTagId,
-    searchQuery,
     detailsById,
     activeDetail: selectedId != null ? (detailsById[selectedId] ?? null) : null,
     detailLoading,
@@ -651,7 +642,6 @@ export function useFavorites({
     clearNotice,
     setFilter,
     setSelectedTagId,
-    setSearchQuery,
     refresh,
     loadMore,
     retry,

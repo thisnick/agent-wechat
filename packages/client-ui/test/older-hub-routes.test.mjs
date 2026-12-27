@@ -111,9 +111,7 @@ function fakeOfficialAccountsState(overrides = {}) {
     selectedAccount: null,
     selectedAccountLoading: false,
     filter: "all",
-    searchQuery: "",
     setFilter: () => {},
-    setSearchQuery: () => {},
     feedItems: [],
     feedNextCursor: null,
     feedLoading: false,
@@ -228,7 +226,7 @@ test("OfficialAccountsWorkspace and OfficialAccountsSidebar render one calm noti
   assert.equal(findAll(ws.container, (n) => n.getAttribute("role") === "alert").length, 0);
   assert.match(textOf(ws.container), /Official Accounts need a newer agent-wechat hub/);
 
-  // Sidebar omits "0 accounts", empty text, Follow (+), filters, and All articles; keeps Refresh and narrow-viewport notice.
+  // Sidebar omits "0 accounts", empty text, Follow (+), search, filters, and All articles; keeps Refresh and narrow-viewport notice.
   const sb = await renderNode(
     t,
     createElement(OfficialAccountsSidebar, {
@@ -239,6 +237,7 @@ test("OfficialAccountsWorkspace and OfficialAccountsSidebar render one calm noti
       here,
       selectedId: null,
       officialAccounts: unsupportedState,
+      setOmniScope: () => {},
       onOpenFeed: () => {},
       localHubBanner: null,
       localHubStatus: null,
@@ -249,6 +248,8 @@ test("OfficialAccountsWorkspace and OfficialAccountsSidebar render one calm noti
   assert.doesNotMatch(textOf(sb.container), /No followed Official Accounts saved yet/);
   assert.doesNotMatch(textOf(sb.container), /All articles/);
   assert.equal(findAll(sb.container, (n) => n.getAttribute("aria-label") === "Follow Official Account").length, 0);
+  assert.equal(findAll(sb.container, (n) => classList(n).includes("search-trigger")).length, 0);
+  assert.equal(findAll(sb.container, (n) => classList(n).includes("filter-chip")).length, 0);
   const refreshButtons = findAll(sb.container, (n) => n.tagName === "BUTTON" && n.getAttribute("aria-label") === "Refresh");
   assert.equal(refreshButtons.length, 1);
   assert.equal(refreshButtons[0].getAttribute("disabled"), null);

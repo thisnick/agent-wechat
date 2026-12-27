@@ -30,9 +30,7 @@ export type OfficialAccountsState = {
   selectedAccount: OfficialAccount | null;
   selectedAccountLoading: boolean;
   filter: OfficialAccountFilterId;
-  searchQuery: string;
   setFilter: (filter: OfficialAccountFilterId) => void;
-  setSearchQuery: (query: string) => void;
   feedItems: OfficialAccountFeedItem[];
   feedNextCursor: string | null;
   feedLoading: boolean;
@@ -125,7 +123,6 @@ export function useOfficialAccounts({
   const [fallbackAccount, setFallbackAccount] = useState<OfficialAccount | null>(null);
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [filter, setFilter] = useState<OfficialAccountFilterId>("all");
-  const [searchQuery, setSearchQuery] = useState("");
   const [feedItems, setFeedItems] = useState<OfficialAccountFeedItem[]>([]);
   const [feedNextCursor, setFeedNextCursor] = useState<string | null>(null);
   const [feedLoading, setFeedLoading] = useState(false);
@@ -183,7 +180,6 @@ export function useOfficialAccounts({
     setFallbackAccount(null);
     setFallbackLoading(false);
     setFilter("all");
-    setSearchQuery("");
     setFeedItems([]);
     setFeedNextCursor(null);
     setFeedLoading(false);
@@ -656,9 +652,7 @@ export function useOfficialAccounts({
     selectedAccount,
     selectedAccountLoading,
     filter,
-    searchQuery,
     setFilter,
-    setSearchQuery,
     feedItems,
     feedNextCursor,
     feedLoading,

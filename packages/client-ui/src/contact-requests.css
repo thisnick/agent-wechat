@@ -1,11 +1,4 @@
 /* Unified search and friend requests share the existing account theme. */
-.search-trigger {
-  width: 100%;
-  text-align: left;
-  color: var(--muted);
-  cursor: pointer;
-  border: 1px solid var(--line);
-}
 .nav-btn {
   position: relative;
 }
