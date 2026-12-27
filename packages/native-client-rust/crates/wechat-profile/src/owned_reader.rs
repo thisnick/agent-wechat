@@ -24,6 +24,7 @@ struct CachedDatabase {
     connection: Arc<Mutex<Connection>>,
     schema: SchemaReport,
     schema_version: i64,
+    contact_name2id: Arc<Mutex<Option<(String, bool)>>>,
 }
 
 fn same_database_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
@@ -152,6 +153,7 @@ impl OwnedReaderCache {
             _temp: None,
             owned: BTreeMap::new(),
             pinned: None,
+            contact_name2id: Arc::new(Mutex::new(None)),
         };
         let mut generation = Sha256::new();
         generation.update(snapshot.location.root.as_os_str().as_encoded_bytes());
@@ -249,6 +251,7 @@ impl OwnedReaderCache {
                             connection: Arc::new(Mutex::new(connection)),
                             schema,
                             schema_version,
+                            contact_name2id: Arc::new(Mutex::new(None)),
                         };
                         if self.databases.len() < MAX_CACHED_DATABASES {
                             self.databases.insert(relative.clone(), database);
@@ -294,6 +297,9 @@ impl OwnedReaderCache {
                     snapshot
                         .owned
                         .insert(relative.clone(), cached.connection.clone());
+                    if relative.rsplit('/').next() == Some("contact.db") {
+                        snapshot.contact_name2id = cached.contact_name2id.clone();
+                    }
                 }
             }
             let stamp = hex::encode(stamp.finalize());

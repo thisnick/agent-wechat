@@ -1,4 +1,5 @@
 use crate::{
+    contact_catalog::ContactLookup,
     model::*,
     schema::{inspect, message_table, quote_identifier},
     snapshot::Snapshot,
@@ -211,7 +212,7 @@ fn label(r: &RawFields, username: &str) -> String {
         .or_else(|| text(r, "nick_name").filter(|s| !s.is_empty()))
         .unwrap_or_else(|| username.into())
 }
-fn contact(r: RawFields) -> Result<Contact> {
+pub(crate) fn contact(r: RawFields) -> Result<Contact> {
     let username = text(&r, "username").ok_or(ProfileError::InvalidMetadata)?;
     let id = num(&r, "id").ok_or(ProfileError::InvalidMetadata)?;
     Ok(Contact {
@@ -438,9 +439,15 @@ impl ProfileReader {
     /// Missing rows return `NotCached`; duplicate usernames return `InvalidMetadata`.
     pub fn contact(&self, username: &str) -> Result<Contact> {
         validate_name(username)?;
-        let c = self.snapshot.open(self.role("contact.db", "contacts")?)?;
-        let mut statement =
-            c.prepare("SELECT * FROM contact WHERE username=?1 COLLATE BINARY LIMIT 2")?;
+        let database = self.role("contact.db", "contacts")?;
+        let c = self.snapshot.open(database)?;
+        let ContactLookup {
+            from,
+            username: key,
+        } = self.contact_lookup(database, &c);
+        let mut statement = c.prepare(&format!(
+            "SELECT c.* FROM {from} WHERE {key}=?1 COLLATE BINARY LIMIT 2"
+        ))?;
         let mut rows = statement.query_map([username], raw)?;
         let record = rows.next().transpose()?.ok_or(ProfileError::NotCached)?;
         if rows.next().transpose()?.is_some() {
@@ -459,48 +466,21 @@ impl ProfileReader {
         };
         let database = self.role("contact.db", "contacts")?;
         let c = self.snapshot.open(database)?;
-        // Keep readable layouts without a deletion column working. When the
-        // marker exists, filter before pagination; historical labels and group
-        // rosters still read the retained rows independently.
-        let has_delete_flag = self
-            .schemas
-            .iter()
-            .filter(|schema| schema.database == database)
-            .flat_map(|schema| &schema.tables)
-            .filter(|table| table.name == "contact")
-            .flat_map(|table| &table.columns)
-            .any(|column| column.name == "delete_flag");
-        let present = if has_delete_flag {
-            "coalesce(delete_flag,0)=0"
-        } else {
-            "1"
-        };
-        let has_membership_fields = ["flag", "local_type"].iter().all(|name| {
-            self.schemas
-                .iter()
-                .filter(|schema| schema.database == database)
-                .flat_map(|schema| &schema.tables)
-                .filter(|table| table.name == "contact")
-                .flat_map(|table| &table.columns)
-                .any(|column| &column.name == name)
-        });
-        let removed = if has_membership_fields {
-            " AND NOT (coalesce(local_type,0) IN (3,4) AND typeof(flag)='integer' AND (flag&1)=0)"
-        } else {
-            ""
-        };
         register_search_lower(&c)?;
         let terms = search_terms(q.search.as_deref());
         let mut values = vec![Value::Text(after)];
+        let ContactLookup { from, username } = self.contact_lookup(database, &c);
+        let active = self.contact_active_filter(database);
         let clause = search_clause(
-            &["username", "nick_name", "remark", "alias"],
+            &["c.username", "c.nick_name", "c.remark", "c.alias"],
             &terms,
             &mut values,
         );
         let limit = values.len() + 1;
         values.push(Value::Integer((n + 1) as i64));
         let mut s = c.prepare(&format!(
-            "SELECT * FROM contact WHERE username>?1 AND {present}{removed}{clause} ORDER BY username LIMIT ?{limit}"
+            "SELECT c.* FROM {from} WHERE {username}>?1 AND {active}{clause} \
+             ORDER BY {username} LIMIT ?{limit}"
         ))?;
         let records = s
             .query_map(rusqlite::params_from_iter(values.iter()), raw)?
@@ -543,7 +523,8 @@ impl ProfileReader {
                 raw,
             )?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let labels = self.labels()?;
+        let usernames: Vec<_> = records.iter().filter_map(|r| text(r, "username")).collect();
+        let labels = self.labels_for_usernames(&usernames)?;
         let items = records
             .into_iter()
             .map(|r| {
@@ -572,6 +553,8 @@ impl ProfileReader {
         let Ok(rel) = self.role("contact.db", "contacts") else {
             return Ok(BTreeMap::new());
         };
+        #[cfg(test)]
+        crate::contact_catalog::counters::record(|counts| counts.label_scans += 1);
         let c = self.snapshot.open(rel)?;
         let mut s = c.prepare("SELECT username,remark,nick_name FROM contact LIMIT 1000001")?;
         let mut out = BTreeMap::new();
@@ -676,9 +659,6 @@ impl ProfileReader {
         if shards.is_empty() || shards.iter().any(|db| db.state != DatabaseState::Readable) {
             return Err(ProfileError::KeyUnavailable("message shards".into()));
         }
-        // The selected conversation already supplies the peer identity, so do
-        // not rescan the contact namespace for every preview's table hash.
-        let labels = BTreeMap::new();
         let mut result: BTreeMap<String, Message> = BTreeMap::new();
         for db in shards {
             let schema = self
@@ -754,17 +734,16 @@ impl ProfileReader {
                 let local = num(&fields, "local_id")
                     .filter(|id| *id > 0)
                     .ok_or(ProfileError::InvalidMetadata)?;
-                let message = self.message_from_fields_with_peer(
+                let message = self.message_record(
                     fields,
                     &SourceMessageId {
                         database: db.relative_path.clone(),
                         table: table.name.clone(),
                         local_id: local.to_string(),
                     },
+                    Some((*chat).clone()),
                     own_username,
-                    &labels,
                     &names,
-                    Some(chat),
                 )?;
                 if result.get(*chat).is_none_or(|old| {
                     messages::latest_message_order(&message) > messages::latest_message_order(old)
@@ -784,8 +763,8 @@ impl ProfileReader {
         }
         let c = self.snapshot.open(&id.database)?;
         let names = name_map(&c)?;
-        let labels = self.labels()?;
-        self.message_from_connection(&c, id, own_username, &labels, &names)
+        let peer = self.resolve_table_peer(&id.table, &names, &mut BTreeMap::new(), &mut None)?;
+        self.message_from_connection(&c, id, own_username, peer, &names)
     }
 
     /// Resolve at most one page (up to `200 + MAX_MEDIA_GROUP_TAIL` IDs) without
@@ -812,13 +791,20 @@ impl ProfileReader {
             }
             groups.entry(&id.database).or_default().push(id);
         }
-        let labels = self.labels()?;
+        let mut contact_labels = None;
         let mut result = Vec::with_capacity(ids.len());
         for (database, group) in groups {
             let c = self.snapshot.open(database)?;
             let names = name_map(&c)?;
+            let mut table_peers = BTreeMap::new();
             for id in group {
-                match self.message_from_connection(&c, id, own_username, &labels, &names) {
+                let peer = self.resolve_table_peer(
+                    &id.table,
+                    &names,
+                    &mut table_peers,
+                    &mut contact_labels,
+                )?;
+                match self.message_from_connection(&c, id, own_username, peer, &names) {
                     Ok(message) => result.push(message),
                     Err(ProfileError::NotCached) => {}
                     Err(error) => return Err(error),
@@ -844,7 +830,6 @@ impl ProfileReader {
             return Err(ProfileError::InvalidQuery);
         }
         let table_name = format!("Msg_{:x}", Md5::digest(chat.as_bytes()));
-        let labels = self.labels()?;
         let mut result = Vec::new();
         let shards: Vec<_> = self.schemas.iter().filter(|s| shard(&s.database)).collect();
         if shards.len() > 128 {
@@ -878,7 +863,9 @@ impl ProfileReader {
                 .query_map([server as i64], |row| row.get::<_, i64>(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             for local in ids {
-                let mut message = self.message_from_connection(
+                // The exact table hash proves the peer even when Name2Id no
+                // longer contains this conversation's label.
+                let message = self.message_from_connection(
                     &c,
                     &SourceMessageId {
                         database: schema.database.clone(),
@@ -886,12 +873,9 @@ impl ProfileReader {
                         local_id: local.to_string(),
                     },
                     own_username,
-                    &labels,
+                    Some(chat.into()),
                     &names,
                 )?;
-                // The exact table hash proves the peer even when Name2Id no
-                // longer contains this conversation's label.
-                message.peer = Some(chat.into());
                 result.push(message);
                 if result.len() == 2 {
                     return Ok(result);
@@ -946,7 +930,6 @@ impl ProfileReader {
         {
             return Err(ProfileError::KeyUnavailable("message shards".into()).into());
         }
-        let labels = self.labels()?;
         let mut counts: BTreeMap<(&str, i64), usize> = BTreeMap::new();
         for schema in shards {
             let tables: Vec<_> = groups
@@ -993,9 +976,13 @@ impl ProfileReader {
                         table: table.name.clone(),
                         local_id: local.to_string(),
                     };
-                    let mut message =
-                        self.message_from_fields(raw(row)?, &id, own_username, &labels, &names)?;
-                    message.peer = Some(chat.into());
+                    let message = self.message_record(
+                        raw(row)?,
+                        &id,
+                        Some(chat.into()),
+                        own_username,
+                        &names,
+                    )?;
                     visit(message)?;
                     *count += 1;
                 }
@@ -1009,7 +996,7 @@ impl ProfileReader {
         c: &Connection,
         id: &SourceMessageId,
         own_username: Option<&str>,
-        labels: &BTreeMap<String, String>,
+        peer: Option<String>,
         names: &BTreeMap<i64, String>,
     ) -> Result<Message> {
         if !message_table(&id.table) || !shard(&id.database) {
@@ -1060,47 +1047,6 @@ impl ProfileReader {
             )
             .optional()?
             .ok_or(ProfileError::NotCached)?;
-        self.message_from_fields(r, id, own_username, labels, names)
-    }
-
-    fn message_from_fields(
-        &self,
-        r: RawFields,
-        id: &SourceMessageId,
-        own_username: Option<&str>,
-        labels: &BTreeMap<String, String>,
-        names: &BTreeMap<i64, String>,
-    ) -> Result<Message> {
-        self.message_from_fields_with_peer(r, id, own_username, labels, names, None)
-    }
-
-    fn message_from_fields_with_peer(
-        &self,
-        r: RawFields,
-        id: &SourceMessageId,
-        own_username: Option<&str>,
-        labels: &BTreeMap<String, String>,
-        names: &BTreeMap<i64, String>,
-        known_peer: Option<&str>,
-    ) -> Result<Message> {
-        let peer = if let Some(peer) = known_peer {
-            Some(peer.to_owned())
-        } else {
-            let mut candidates = labels
-                .keys()
-                .cloned()
-                .chain(names.values().cloned())
-                .filter(|name| {
-                    format!("{:x}", Md5::digest(name.as_bytes()))
-                        .eq_ignore_ascii_case(&id.table[4..])
-                })
-                .collect::<BTreeSet<_>>();
-            if candidates.len() == 1 {
-                candidates.pop_first()
-            } else {
-                None
-            }
-        };
         self.message_record(r, id, peer, own_username, names)
     }
 
@@ -1151,12 +1097,14 @@ impl ProfileReader {
             Some(CursorKey::Name { name }) => name,
             _ => return Err(ProfileError::InvalidCursor),
         };
-        let c = self.snapshot.open(self.role("contact.db", "groups")?)?;
+        let database = self.role("contact.db", "groups")?;
+        let c = self.snapshot.open(database)?;
         let mut s=c.prepare("SELECT * FROM chat_room WHERE username>?1 AND (?2 IS NULL OR instr(username,?2)>0) ORDER BY username LIMIT ?3")?;
         let records = s
             .query_map(params![after, q.search, n + 1], raw)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let labels = self.labels()?;
+        let usernames: Vec<_> = records.iter().filter_map(|r| text(r, "username")).collect();
+        let labels = self.labels_for_usernames(&usernames)?;
         let mut items = Vec::new();
         for r in records {
             let username = text(&r, "username").ok_or(ProfileError::InvalidMetadata)?;
@@ -1193,13 +1141,23 @@ impl ProfileReader {
         own: Option<&str>,
     ) -> Result<GroupMentionPermissions> {
         validate_name(room)?;
-        let c = self.snapshot.open(self.role("contact.db", "groups")?)?;
+        let database = self.role("contact.db", "groups")?;
+        let c = self.snapshot.open(database)?;
+        let ContactLookup { from, username } = self.contact_lookup(database, &c);
+        let sql = format!(
+            "SELECT r.id,r.owner,r.ext_buffer,\
+             (SELECT c.is_in_chat_room FROM {from} WHERE {username}=r.username) \
+             FROM chat_room r WHERE r.username=?1"
+        );
         let (id, owner, packed, membership) = c
-            .query_row(
-                "SELECT r.id,r.owner,r.ext_buffer,c.is_in_chat_room FROM chat_room r LEFT JOIN contact c ON c.username=r.username WHERE r.username=?1",
-                [room],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<Vec<u8>>>(2)?, r.get::<_, Option<i64>>(3)?)),
-            )
+            .query_row(&sql, [room], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, Option<Vec<u8>>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            })
             .optional()?
             .ok_or(ProfileError::NotCached)?;
         let administrator_ids = packed.as_deref().map(room_administrators).transpose()?;

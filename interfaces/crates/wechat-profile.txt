@@ -41,6 +41,7 @@ const wechat_profile::PAT_LOCAL_TYPE | u64 | The stored `local_type` of a pat li
 const wechat_profile::TRANSFER_EXPIRED | i64 | Stored transfer status that means the transfer expired.
 enum wechat_profile::AccountPosition | #[non_exhaustive] enum | A position that an account keeps in one of its two position stores.
 enum wechat_profile::AppMessageExpansion | enum | Replacement payload or terminal failure status for an unexpanded subtype-40 app message.
+enum wechat_profile::ContactCatalogRelation | enum | Which people [`ProfileReader::contact_catalog_entries`] returns.
 enum wechat_profile::ContactExtValue | #[non_exhaustive] enum | A value of one `ContactExtData` field.
 enum wechat_profile::ContactFoldWrite | #[non_exhaustive] enum | One accepted fold step, as it changes a chat's saved flags.
 enum wechat_profile::DatabaseState | enum | MISSING DOC
@@ -148,6 +149,19 @@ field wechat_profile::Contact::nickname | core::option::Option<alloc::string::St
 field wechat_profile::Contact::raw_fields | wechat_profile::model::RawFields | MISSING DOC
 field wechat_profile::Contact::remark | core::option::Option<alloc::string::String> | MISSING DOC
 field wechat_profile::Contact::username | alloc::string::String | MISSING DOC
+field wechat_profile::ContactCatalogEntry::alias | core::option::Option<alloc::string::String> | Custom WeChat ID. Read only with `search_fields`.
+field wechat_profile::ContactCatalogEntry::description | core::option::Option<alloc::string::String> | Private description. Read only with `search_fields`.
+field wechat_profile::ContactCatalogEntry::label_list | core::option::Option<alloc::string::String> | Saved comma-separated label IDs, as [`contact_label_list`](crate::contact_label_list) reads them. Read only with `search_fields`; `None` also when the saved list is unreadable.
+field wechat_profile::ContactCatalogEntry::nick_name | core::option::Option<alloc::string::String> | Nickname.
+field wechat_profile::ContactCatalogEntry::pin_yin_initial | core::option::Option<alloc::string::String> | Stored pinyin initials of `nick_name`. Read only with `search_fields`.
+field wechat_profile::ContactCatalogEntry::quan_pin | core::option::Option<alloc::string::String> | Stored full pinyin of `nick_name`.
+field wechat_profile::ContactCatalogEntry::remark | core::option::Option<alloc::string::String> | Personal remark.
+field wechat_profile::ContactCatalogEntry::remark_pin_yin_initial | core::option::Option<alloc::string::String> | Stored pinyin initials of `remark`. Read only with `search_fields`.
+field wechat_profile::ContactCatalogEntry::remark_quan_pin | core::option::Option<alloc::string::String> | Stored full pinyin of `remark`.
+field wechat_profile::ContactCatalogEntry::username | alloc::string::String | Canonical username.
+field wechat_profile::ContactCatalogQuery::blocked | core::option::Option<bool> | Only blocked (`true`) or only unblocked (`false`) people. Anyone who is not a friend counts as unblocked.
+field wechat_profile::ContactCatalogQuery::relation | wechat_profile::contact_catalog::ContactCatalogRelation | Which people to return.
+field wechat_profile::ContactCatalogQuery::search_fields | bool | Also read the columns only a text search needs. Without it those fields are `None`.
 field wechat_profile::ContactControlPlan::kept | alloc::collections::btree::set::BTreeSet<u32> | ModContact field numbers whose saved values stay.
 field wechat_profile::ContactExtField::number | u32 | Field number in `ContactExtData`.
 field wechat_profile::ContactExtField::value | wechat_profile::contact_record::ContactExtValue | Its value.
@@ -1164,12 +1178,14 @@ fn wechat_profile::ProfileReader::cached_image | fn(&self, id: &wechat_profile::
 fn wechat_profile::ProfileReader::cached_voice | fn(&self, database: &str, chat: &str, local_id: &str, server_id: core::option::Option<&str>) -> wechat_profile::Result<wechat_profile::model::CachedBytes> | Read one exact cached voice record. The supplied media-shard namespace is explicit; its Name2Id is not interchangeable with the message shard.
 fn wechat_profile::ProfileReader::contact | fn(&self, username: &str) -> wechat_profile::Result<wechat_profile::model::Contact> | Read one retained contact or group row by its exact username, including deleted rows. Callers must check its flags before admitting mutations. Missing rows return `NotCached`; duplicate usernames return `InvalidMetadata`.
 fn wechat_profile::ProfileReader::contact_aliases | fn(&self) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>> | Read non-empty WeChat ID aliases (`alias`) from `contact.db`, keyed by username. Returns an empty map when `contact.db` is unavailable or an older readable layout has no `alias` column.
+fn wechat_profile::ProfileReader::contact_catalog_entries | fn(&self, query: &wechat_profile::contact_catalog::ContactCatalogQuery) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::contact_catalog::ContactCatalogEntry>> | Read the names of every saved person matching `query`, in one pass over the contact table and in no particular order. Leaves out groups, deleted rows and removed members, as [`Self::contacts`] does. Fails with [`ProfileError::ResourceLimit`] past 500,000 people.
 fn wechat_profile::ProfileReader::contact_for_request | fn(&self, username: &str) -> wechat_profile::Result<core::option::Option<wechat_profile::model::Contact>> | Resolve the saved contact for an ordinary or encrypted request identity. An @stranger alias is tried first and must identify exactly one row; ordinary identities use the canonical username lookup. No relationship is inferred from the lookup alone; inspect membership flags.
 fn wechat_profile::ProfileReader::contact_labels | fn(&self) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::contact_labels::ProfileContactLabel>> | Read the account's labels in `sort_order_` order. A profile without `contact.db` has none. No network access.
 fn wechat_profile::ProfileReader::contact_pinyin | fn(&self) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::model::ContactPinyin>> | Read stored phonetic sort fields from `contact.db`, keyed by username. Returns an empty map when `contact.db` is unavailable; columns absent from an older readable layout are returned as `None`.
 fn wechat_profile::ProfileReader::contact_request | fn(&self, username: &str) -> wechat_profile::Result<wechat_profile::contact_requests::ContactRequestRecord> | Read one exact retained request row, including its current version.
 fn wechat_profile::ProfileReader::contact_requests | fn(&self) -> wechat_profile::Result<alloc::vec::Vec<wechat_profile::contact_requests::ContactRequestRecord>> | Read retained per-peer request rows. No network access or pending-state inference.
 fn wechat_profile::ProfileReader::contacts | fn(&self, q: &wechat_profile::model::ListQuery) -> wechat_profile::Result<wechat_profile::model::Page<wechat_profile::model::Contact>> | MISSING DOC
+fn wechat_profile::ProfileReader::contacts_by_usernames | fn(&self, usernames: &[alloc::string::String]) -> wechat_profile::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, wechat_profile::model::Contact>> | Read up to 200 retained contact or group rows by exact username in one query, including deleted rows, as [`Self::contact`] reads one. Usernames with no row, or that no row can have, are left out of the result. Of two rows with one username, which no complete profile has, the last counts, so that one damaged contact does not hide the others.
 fn wechat_profile::ProfileReader::coverage | fn(&self) -> wechat_profile::model::Coverage | MISSING DOC
 fn wechat_profile::ProfileReader::decode_dat | fn(&self, bytes: &[u8]) -> wechat_profile::Result<(alloc::vec::Vec<u8>, wechat_profile::dat::DatLayout)> | MISSING DOC
 fn wechat_profile::ProfileReader::favorite_item | fn(&self, id: u32) -> wechat_profile::Result<core::option::Option<wechat_profile::favorites::read::FavoriteItem>> | One stored favorite by server ID, including one whose details have not been fetched yet.
@@ -1442,6 +1458,9 @@ impl core::clone::Clone for wechat_profile::ColumnSchema | impl | -
 impl core::clone::Clone for wechat_profile::CompressedFieldPosition | impl | -
 impl core::clone::Clone for wechat_profile::CompressedFieldRepair | impl | -
 impl core::clone::Clone for wechat_profile::Contact | impl | -
+impl core::clone::Clone for wechat_profile::ContactCatalogEntry | impl | -
+impl core::clone::Clone for wechat_profile::ContactCatalogQuery | impl | -
+impl core::clone::Clone for wechat_profile::ContactCatalogRelation | impl | -
 impl core::clone::Clone for wechat_profile::ContactControlPlan | impl | -
 impl core::clone::Clone for wechat_profile::ContactExtField | impl | -
 impl core::clone::Clone for wechat_profile::ContactExtValue | impl | -
@@ -1623,6 +1642,8 @@ impl core::cmp::Eq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::Eq for wechat_profile::ColumnSchema | impl | -
 impl core::cmp::Eq for wechat_profile::CompressedFieldPosition | impl | -
 impl core::cmp::Eq for wechat_profile::CompressedFieldRepair | impl | -
+impl core::cmp::Eq for wechat_profile::ContactCatalogEntry | impl | -
+impl core::cmp::Eq for wechat_profile::ContactCatalogRelation | impl | -
 impl core::cmp::Eq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::Eq for wechat_profile::ContactExtValue | impl | -
@@ -1733,6 +1754,8 @@ impl core::cmp::PartialEq for wechat_profile::AppMessageExpansion | impl | -
 impl core::cmp::PartialEq for wechat_profile::ColumnSchema | impl | -
 impl core::cmp::PartialEq for wechat_profile::CompressedFieldPosition | impl | -
 impl core::cmp::PartialEq for wechat_profile::CompressedFieldRepair | impl | -
+impl core::cmp::PartialEq for wechat_profile::ContactCatalogEntry | impl | -
+impl core::cmp::PartialEq for wechat_profile::ContactCatalogRelation | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtField | impl | -
 impl core::cmp::PartialEq for wechat_profile::ContactExtValue | impl | -
@@ -1847,6 +1870,8 @@ impl core::convert::From<std::io::error::Error> for wechat_profile::ProfileError
 impl core::convert::From<wechat_profile::wal_conversion::WalConversionReport> for wechat_profile::WalConversionReport | impl | -
 impl core::default::Default for wechat_profile::BusinessContactProjection | impl | -
 impl core::default::Default for wechat_profile::CompressedFieldRepair | impl | -
+impl core::default::Default for wechat_profile::ContactCatalogQuery | impl | -
+impl core::default::Default for wechat_profile::ContactCatalogRelation | impl | -
 impl core::default::Default for wechat_profile::ContactControlPlan | impl | -
 impl core::default::Default for wechat_profile::ContactPinyin | impl | -
 impl core::default::Default for wechat_profile::ContactProfile | impl | -
@@ -1919,6 +1944,9 @@ impl core::fmt::Debug for wechat_profile::ColumnSchema | impl | -
 impl core::fmt::Debug for wechat_profile::CompressedFieldPosition | impl | -
 impl core::fmt::Debug for wechat_profile::CompressedFieldRepair | impl | -
 impl core::fmt::Debug for wechat_profile::Contact | impl | -
+impl core::fmt::Debug for wechat_profile::ContactCatalogEntry | impl | -
+impl core::fmt::Debug for wechat_profile::ContactCatalogQuery | impl | -
+impl core::fmt::Debug for wechat_profile::ContactCatalogRelation | impl | -
 impl core::fmt::Debug for wechat_profile::ContactControlPlan | impl | -
 impl core::fmt::Debug for wechat_profile::ContactExtField | impl | -
 impl core::fmt::Debug for wechat_profile::ContactExtValue | impl | -
@@ -2066,6 +2094,7 @@ impl core::fmt::Debug for wechat_profile::WriteOptions | impl | -
 impl core::fmt::Display for wechat_profile::ProfileError | impl | -
 impl core::hash::Hash for wechat_profile::FavoriteMediaSlot | impl | -
 impl core::marker::Copy for wechat_profile::AccountPosition | impl | -
+impl core::marker::Copy for wechat_profile::ContactCatalogRelation | impl | -
 impl core::marker::Copy for wechat_profile::ContactFoldWrite | impl | -
 impl core::marker::Copy for wechat_profile::DatLayout | impl | -
 impl core::marker::Copy for wechat_profile::DecodeState | impl | -
@@ -2106,6 +2135,8 @@ impl core::marker::StructuralPartialEq for wechat_profile::AppMessageExpansion |
 impl core::marker::StructuralPartialEq for wechat_profile::ColumnSchema | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::CompressedFieldPosition | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::CompressedFieldRepair | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::ContactCatalogEntry | impl | -
+impl core::marker::StructuralPartialEq for wechat_profile::ContactCatalogRelation | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactControlPlan | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtField | impl | -
 impl core::marker::StructuralPartialEq for wechat_profile::ContactExtValue | impl | -
@@ -2362,6 +2393,8 @@ struct wechat_profile::ColumnSchema | struct { public fields } | MISSING DOC
 struct wechat_profile::CompressedFieldPosition | struct { private fields } | Where the next pass of [`apply_compressed_field_sizes`] continues.
 struct wechat_profile::CompressedFieldRepair | struct { public fields } | What one pass of [`apply_compressed_field_sizes`] did.
 struct wechat_profile::Contact | struct { public fields } | MISSING DOC
+struct wechat_profile::ContactCatalogEntry | #[non_exhaustive] struct { public fields } | The saved names of one person, for ordering and searching a contact list. Read the full row with [`ProfileReader::contacts_by_usernames`].
+struct wechat_profile::ContactCatalogQuery | struct { public fields } | Filters for [`ProfileReader::contact_catalog_entries`].
 struct wechat_profile::ContactControlPlan | struct { private fields } | What a record's field controls do against the saved ones. Made by [`plan_contact_field_controls`].
 struct wechat_profile::ContactExtField | #[non_exhaustive] struct { public fields } | One `ContactExtData` field a record sets.
 struct wechat_profile::ContactFieldControl | #[non_exhaustive] struct { public fields } | One field-control entry (`FieldUpdateCtrlInfo`), received in ModContact field 89 or saved in `extra_buffer` field 43.
@@ -2525,6 +2558,10 @@ variant wechat_profile::AccountPosition::Messages | - | The message sync key in 
 variant wechat_profile::AccountPosition::WeCom | - | The WeCom sync buffer (`sync_12`) in `config/rs_config`.
 variant wechat_profile::AppMessageExpansion::Expanded | { public fields } | Replace the subtype-40 stub with its downloaded inner application-message XML.
 variant wechat_profile::AppMessageExpansion::Failed | - | Record terminal download failure (`download_status = 3`) while keeping the stub intact.
+variant wechat_profile::ContactCatalogRelation::All | - | Everyone.
+variant wechat_profile::ContactCatalogRelation::Friend | - | People whose saved flags say they are friends.
+variant wechat_profile::ContactCatalogRelation::NonContact | - | People whose saved flags are readable and say they are not friends.
+variant wechat_profile::ContactCatalogRelation::Unknown | - | People whose saved flags are missing or unreadable.
 variant wechat_profile::ContactExtValue::Bytes | (alloc::vec::Vec<u8>) | A length-delimited field's bytes.
 variant wechat_profile::ContactExtValue::Varint | (u64) | A varint, as encoded. An int32 field's negative value is sign-extended to 64 bits.
 variant wechat_profile::ContactFoldWrite::Contact | { public fields } | A full-contact write (oplog opcode 2): the primary flags it sent and, for a direct chat, its secondary flags, saved in `extra_buffer` field 37. `None` leaves field 37 as it is.

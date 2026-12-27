@@ -138,7 +138,7 @@ pub fn contact_label_list(contact: &Contact) -> Result<Option<String>> {
     }
 }
 
-fn label_list_in(extra: &[u8]) -> Result<Option<String>> {
+pub(crate) fn label_list_in(extra: &[u8]) -> Result<Option<String>> {
     let mut found = None;
     for chunk in proto_chunks(extra)? {
         if chunk.field != LABEL_LIST_FIELD {

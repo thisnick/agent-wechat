@@ -288,16 +288,18 @@ impl Core {
     }
 
     /// Add what a contact read carries besides the catalog row: relationship
-    /// privacy, saved labels, gender and the other profile details.
+    /// privacy, saved labels, gender and the other profile details. `saved`
+    /// holds the profile rows of `contacts`, read with `reader`.
     pub(crate) fn annotate_contacts(
         &self,
         account: &str,
         own: Option<&str>,
         reader: &wechat_profile::ProfileReader,
         contacts: &mut [Value],
+        saved: &BTreeMap<String, wechat_profile::Contact>,
     ) -> Result<()> {
-        self.add_contact_privacy(account, own, reader, contacts)?;
-        self.add_contact_details(reader, contacts)
+        self.add_contact_privacy(account, own, reader, contacts, saved)?;
+        self.add_contact_details(reader, contacts, saved)
     }
 
     /// Add each contact's saved labels as `labels: [{id, name}]`, in the
@@ -312,6 +314,7 @@ impl Core {
         &self,
         reader: &wechat_profile::ProfileReader,
         contacts: &mut [Value],
+        saved: &BTreeMap<String, wechat_profile::Contact>,
     ) -> Result<()> {
         if contacts.is_empty() {
             return Ok(());
@@ -321,21 +324,13 @@ impl Core {
             let Some(id) = item["id"].as_str().map(str::to_owned) else {
                 continue;
             };
-            let ids = match reader.contact(&id) {
-                Ok(contact) => {
-                    crate::contact_profile::add_profile_fields(item, Some(&contact));
-                    if crate::peer_classification::openim_peer(&id) {
-                        // A WeCom contact's gender is in its saved WeCom details.
-                        item["gender"] =
-                            json!(crate::peer_classification::saved_gender(reader, &id));
-                    }
-                    saved_label_ids(&contact)
-                }
-                Err(_) => {
-                    crate::contact_profile::add_profile_fields(item, None);
-                    Vec::new()
-                }
-            };
+            let contact = saved.get(&id);
+            crate::contact_profile::add_profile_fields(item, contact);
+            if contact.is_some() && crate::peer_classification::openim_peer(&id) {
+                // A WeCom contact's gender is in its saved WeCom details.
+                item["gender"] = json!(crate::peer_classification::saved_gender(reader, &id));
+            }
+            let ids = contact.map(saved_label_ids).unwrap_or_default();
             item["labels"] = Value::Array(
                 ids.into_iter()
                     .filter_map(|id| names.get(&id).map(|name| json!({"id":id,"name":name})))
@@ -359,13 +354,18 @@ pub(crate) fn saved_label_names(
         .collect()
 }
 
+/// Parse a saved comma-separated label-ID string; returns empty when invalid.
+pub(crate) fn parse_saved_label_ids(list: &str) -> Vec<u32> {
+    labels::parse_label_ids(list).unwrap_or_default()
+}
+
 /// A contact's saved label IDs in its list's order: empty when it has no
 /// saved list, or one this build can't read.
 pub(crate) fn saved_label_ids(contact: &wechat_profile::Contact) -> Vec<u32> {
     wechat_profile::contact_label_list(contact)
         .ok()
         .flatten()
-        .and_then(|list| labels::parse_label_ids(&list).ok())
+        .map(|list| parse_saved_label_ids(&list))
         .unwrap_or_default()
 }
 

@@ -95,6 +95,7 @@ pub(crate) struct Snapshot {
     pub(crate) _temp: Option<wechat_platform::PrivateTempDir>,
     pub(crate) owned: BTreeMap<String, Arc<Mutex<Connection>>>,
     pub(crate) pinned: Option<PinnedTransactions>,
+    pub(crate) contact_name2id: Arc<Mutex<Option<(String, bool)>>>,
 }
 
 pub(crate) struct PinnedTransactions {
@@ -339,6 +340,7 @@ impl Snapshot {
             _temp: Some(temp),
             owned: BTreeMap::new(),
             pinned: None,
+            contact_name2id: Arc::new(Mutex::new(None)),
         };
         for i in 0..result.inventory.len() {
             let rel = result.inventory[i].relative_path.clone();

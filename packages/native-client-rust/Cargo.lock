@@ -3810,6 +3810,7 @@ dependencies = [
  "clap",
  "fs2",
  "image",
+ "md-5",
  "pinyin",
  "reqwest",
  "rqrr",

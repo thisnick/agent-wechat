@@ -46,7 +46,19 @@ struct View {
     #[serde(default)]
     message_threads: BTreeMap<String, String>,
 }
+/// One request's place in a retained view.
+struct OpenView {
+    id: String,
+    view: View,
+    /// Event cursor from when the view was created.
+    boundary: String,
+    expires: i64,
+    /// Index of the page's first item.
+    start: usize,
+}
 const MAX_ITEMS: usize = 100_000;
+#[path = "contact_pages.rs"]
+pub(crate) mod contact_pages;
 #[path = "message_pages.rs"]
 mod message_pages;
 // Large history exports need a bounded window longer than an interactive read.
@@ -90,7 +102,7 @@ impl Core {
         account: &str,
         query: &str,
         encoded: &str,
-    ) -> Result<(Cursor, View, String, usize)> {
+    ) -> Result<OpenView> {
         if encoded.len() > 8192 {
             bail!(codes::INVALID_CURSOR);
         }
@@ -124,12 +136,78 @@ impl Core {
             .position(|id| id == &cursor.last)
             .context(codes::INVALID_CURSOR)?
             + 1;
-        Ok((cursor, view, retained.event_cursor, start))
+        Ok(OpenView {
+            id: cursor.view,
+            view,
+            boundary: retained.event_cursor,
+            expires: cursor.expires,
+            start,
+        })
+    }
+    /// Start a view, saving it when a page of `size` items leaves some over.
+    fn start_view(&self, account: &str, query: &str, view: View, size: usize) -> Result<OpenView> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let boundary = self.store.event_boundary(account)?;
+        let expires = wechat_store::unix_seconds() + VIEW_SECONDS;
+        if view.ids.len() > size {
+            let payload = self.vault.seal(
+                account,
+                &format!("pagination-view:{id}"),
+                &serde_json::to_vec(&view)?,
+            )?;
+            self.live_store
+                .as_ref()
+                .unwrap_or(&self.store)
+                .save_pagination_view(account, &id, query, &boundary, expires, &payload)?;
+        }
+        Ok(OpenView {
+            id,
+            view,
+            boundary,
+            expires,
+            start: 0,
+        })
+    }
+    /// The response for a page whose `items` run up to `end` in the view.
+    fn view_page(
+        &self,
+        account: &str,
+        query: &str,
+        open: OpenView,
+        items: Vec<Value>,
+        end: usize,
+    ) -> Result<Value> {
+        let next = if end < open.view.ids.len() {
+            let cursor = Cursor {
+                version: 1,
+                view: open.id,
+                query: query.into(),
+                last: open.view.ids[end - 1].clone(),
+                expires: open.expires,
+            };
+            Some(URL_SAFE_NO_PAD.encode(self.cursor_vault.seal(
+                account,
+                "pagination-cursor",
+                &serde_json::to_vec(&cursor)?,
+            )?))
+        } else {
+            None
+        };
+        let mut result = open.view.metadata;
+        let object = result.as_object_mut().context("invalid page metadata")?;
+        object.insert("items".into(), json!(items));
+        object.insert("nextCursor".into(), json!(next));
+        object.insert("asOfEventCursor".into(), json!(open.boundary));
+        object.insert("viewExpiresAt".into(), json!(open.expires));
+        Ok(result)
     }
 
     pub fn catalog_item(&self, account: &str, kind: &str, id: &str) -> Result<Value> {
         if !matches!(kind, "threads" | "contacts" | "groups") || id.is_empty() || id.len() > 512 {
             bail!(codes::INVALID_REQUEST);
+        }
+        if kind == "contacts" {
+            return self.contact_catalog_item(account, id);
         }
         let reader = self.profile_reader_owned(account)?;
         let own = self.profile_username(account)?;
@@ -147,14 +225,6 @@ impl Core {
             )?;
         } else {
             self.classify_peers(account, std::slice::from_mut(&mut item), &reader)?;
-        }
-        if kind == "contacts" {
-            self.annotate_contacts(
-                account,
-                own.as_deref(),
-                &reader,
-                std::slice::from_mut(&mut item),
-            )?;
         }
         Ok(item)
     }
@@ -188,6 +258,9 @@ impl Core {
         if !(1..=200).contains(&limit) {
             bail!(codes::INVALID_REQUEST);
         }
+        if kind == "contacts" {
+            return self.contact_catalog_page(account, q, relation, &query, limit);
+        }
         if kind == "messages"
             && (!catalog_search_terms(q.search.as_deref()).is_empty()
                 || (subject.is_none() && q.thread_kind.is_some()))
@@ -196,8 +269,8 @@ impl Core {
         }
         let continuation = match q.cursor.as_deref() {
             Some(cursor) if kind == "messages" => {
-                let (_, view, _, start) = self.pagination_continuation(account, &query, cursor)?;
-                Some((view, start))
+                let open = self.pagination_continuation(account, &query, cursor)?;
+                Some((open.view, open.start))
             }
             _ => None,
         };
@@ -276,18 +349,6 @@ impl Core {
                 self.catalog_rows(account, kind, subject, &reader, own.as_deref())?
             }
         };
-        let rows = if kind == "contacts" && (relation != "all" || q.blocked.is_some()) {
-            rows.into_iter()
-                .filter(|row| relation == "all" || row["relation"] == relation)
-                // Anyone who isn't a friend has no `blocked` and counts as not blocked.
-                .filter(|row| {
-                    q.blocked
-                        .is_none_or(|blocked| row["blocked"].as_bool().unwrap_or(false) == blocked)
-                })
-                .collect()
-        } else {
-            rows
-        };
         let rows = match q.folded {
             Some(folded) if kind == "threads" => {
                 crate::thread_summaries::retain_folded(&reader, rows, folded)?
@@ -295,7 +356,13 @@ impl Core {
             _ => rows,
         };
         let metadata = json!({"sourceGeneration":reader.generation(),"coverage":reader.coverage(),"order":rows.iter().map(|r|r["id"].clone()).collect::<Vec<_>>()});
-        let keys = search_keys(kind, q.search.as_deref(), q.cursor.is_some(), &reader)?;
+        let keys = search_keys(
+            kind,
+            q.search.as_deref(),
+            q.cursor.is_some(),
+            &rows,
+            &reader,
+        )?;
         let mut page = self.paginate_view(account, &query, q, rows, metadata, &keys, size)?;
         if kind == "threads" {
             self.thread_summaries(
@@ -304,19 +371,11 @@ impl Core {
                 &reader,
                 own.as_deref(),
             )?;
-        } else if matches!(kind, "contacts" | "groups" | "members") {
+        } else if matches!(kind, "groups" | "members") {
             self.classify_peers(
                 account,
                 page["items"].as_array_mut().context("invalid page")?,
                 &reader,
-            )?;
-        }
-        if kind == "contacts" {
-            self.annotate_contacts(
-                account,
-                own.as_deref(),
-                &reader,
-                page["items"].as_array_mut().context("invalid page")?,
             )?;
         }
         Ok(page)
@@ -361,10 +420,8 @@ impl Core {
                 ))
             })
             .collect::<Result<_>>()?;
-        let (view_id, view, boundary, expires, start) = if let Some(encoded) = &q.cursor {
-            let (cursor, view, boundary, start) =
-                self.pagination_continuation(account, query, encoded)?;
-            (cursor.view, view, boundary, cursor.expires, start)
+        let open = if let Some(encoded) = &q.cursor {
+            self.pagination_continuation(account, query, encoded)?
         } else {
             // Preserve the source ordering explicitly; the current resource map
             // is used only for field resolution, never as the ordering contract.
@@ -413,54 +470,20 @@ impl Core {
                 ids,
                 metadata: clean_metadata,
             };
-            let id = uuid::Uuid::new_v4().to_string();
-            let boundary = self.store.event_boundary(account)?;
-            let expires = wechat_store::unix_seconds() + VIEW_SECONDS;
-            if view.ids.len() > size {
-                let payload = self.vault.seal(
-                    account,
-                    &format!("pagination-view:{id}"),
-                    &serde_json::to_vec(&view)?,
-                )?;
-                self.live_store
-                    .as_ref()
-                    .unwrap_or(&self.store)
-                    .save_pagination_view(account, &id, query, &boundary, expires, &payload)?;
-            }
-            (id, view, boundary, expires, 0)
+            self.start_view(account, query, view, size)?
         };
-        let end = start.saturating_add(size).min(view.ids.len());
-        let items: Vec<_> = view.ids[start..end]
+        let view = &open.view;
+        let end = open.start.saturating_add(size).min(view.ids.len());
+        let items: Vec<_> = view.ids[open.start..end]
             .iter()
             .map(|id| {
-                current.get(id).cloned().unwrap_or_else(
-                    || json!({"id":id,"deleted":true,"version":metadata_version(&view.metadata)}),
-                )
+                current
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| tombstone(id, &view.metadata))
             })
             .collect();
-        let next = if end < view.ids.len() {
-            let cursor = Cursor {
-                version: 1,
-                view: view_id,
-                query: query.into(),
-                last: view.ids[end - 1].clone(),
-                expires,
-            };
-            Some(URL_SAFE_NO_PAD.encode(self.cursor_vault.seal(
-                account,
-                "pagination-cursor",
-                &serde_json::to_vec(&cursor)?,
-            )?))
-        } else {
-            None
-        };
-        let mut result = view.metadata;
-        let object = result.as_object_mut().context("invalid page metadata")?;
-        object.insert("items".into(), json!(items));
-        object.insert("nextCursor".into(), json!(next));
-        object.insert("asOfEventCursor".into(), json!(boundary));
-        object.insert("viewExpiresAt".into(), json!(expires));
-        Ok(result)
+        self.view_page(account, query, open, items, end)
     }
     pub(crate) fn catalog_rows(
         &self,
@@ -475,11 +498,6 @@ impl Core {
         let mut encoded_bytes = 0usize;
         let mut thread_order = BTreeMap::new();
         let mut sort_keys = BTreeMap::new();
-        let group_pinyin = if kind == "groups" {
-            reader.contact_pinyin()?
-        } else {
-            BTreeMap::new()
-        };
         loop {
             let q = ListQuery {
                 limit: Some(200),
@@ -522,35 +540,17 @@ impl Core {
                     )?;
                     (rows, page.next_cursor)
                 }
-                "contacts" => {
-                    let page = reader.contacts(&q)?;
-                    let rows = page
-                        .items
-                        .into_iter()
-                        .filter(|c| !c.is_group)
-                        .map(|c| {
-                            sort_keys
-                                .insert(c.username.clone(), crate::contact_sort::contact_sort_key(&c));
-                            let relation = crate::runtime::contact_requests::contact_relation(&c);
-                            let mut row = json!({"id":c.username,"username":c.username,"displayName":c.label,"nickname":c.nickname,"remark":c.remark,"alias":c.alias,"relation":relation,"version":reader.generation()});
-                            crate::runtime::contact_requests::add_contact_marks(&mut row, &c);
-                            row
-                        })
-                        .collect();
-                    (rows, page.next_cursor)
-                }
                 "groups" => {
                     let page = reader.groups(&q)?;
+                    let ids: Vec<_> = page.items.iter().map(|g| g.username.clone()).collect();
+                    let saved = contact_pages::saved_groups(reader, &ids)?;
                     let rows = page
                         .items
                         .into_iter()
                         .map(|g| {
                             sort_keys.insert(
                                 g.username.clone(),
-                                crate::contact_sort::group_sort_key(
-                                    &g,
-                                    group_pinyin.get(&g.username),
-                                ),
+                                crate::contact_sort::group_sort_key(&g, saved.get(&g.username)),
                             );
                             json!({"id":g.username,"roomId":g.username,"displayName":g.label,"ownerId":g.owner,"announcement":g.announcement,"version":reader.generation()})
                         })
@@ -612,7 +612,7 @@ impl Core {
                 let (pinned, timestamp) = thread_order.get(id).copied().unwrap_or_default();
                 (Reverse(pinned), Reverse(timestamp), id.to_owned())
             });
-        } else if matches!(kind, "contacts" | "groups" | "members") {
+        } else if matches!(kind, "groups" | "members") {
             result.sort_by(|left, right| {
                 let left_id = left["id"].as_str().unwrap_or_default();
                 let right_id = right["id"].as_str().unwrap_or_default();
@@ -659,11 +659,10 @@ pub(crate) fn catalog_query_hash(
         query
     })
 }
-fn metadata_version(metadata: &Value) -> Value {
-    metadata
-        .get("sourceGeneration")
-        .cloned()
-        .unwrap_or(Value::Null)
+/// The item for a member of a view that is no longer in the list.
+fn tombstone(id: &str, metadata: &Value) -> Value {
+    let version = metadata.get("sourceGeneration").unwrap_or(&Value::Null);
+    json!({"id": id, "deleted": true, "version": version})
 }
 
 #[cfg(test)]

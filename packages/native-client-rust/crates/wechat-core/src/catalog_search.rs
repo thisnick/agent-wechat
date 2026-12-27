@@ -16,12 +16,11 @@
 //!
 //! Nothing is written: no index, no profile change, no sidecar copy.
 use crate::contact_sort::{derived_pinyin, non_empty, raw_text};
-use crate::runtime::contact_labels::{saved_label_ids, saved_label_names};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use pinyin::ToPinyin;
 use serde_json::Value;
 use std::collections::HashMap;
-use wechat_profile::{ListQuery, ProfileReader};
+use wechat_profile::ProfileReader;
 
 /// Fields consulted by the saved-catalog text search.
 const CATALOG_SEARCH_FIELDS: [&str; 7] = [
@@ -86,86 +85,51 @@ pub(crate) fn catalog_item_matches(item: &Value, extra: &[String], terms: &[Stri
         })
 }
 
-/// Read the extra search keys a first page of `kind` needs. Empty unless this
-/// is a contacts or groups search: a continuation reuses the saved view, and
-/// a listing without search reads nothing more.
+/// Read the extra search keys a first page of `rows` needs. Empty unless this
+/// is a groups search: a continuation reuses the saved view, a listing without
+/// search reads nothing more, and `contact_pages` searches contacts itself.
 pub(crate) fn search_keys(
     kind: &str,
     search: Option<&str>,
     continuation: bool,
+    rows: &[Value],
     reader: &ProfileReader,
 ) -> Result<SearchKeys> {
     if continuation || catalog_search_terms(search).is_empty() {
         return Ok(SearchKeys::new());
     }
     match kind {
-        "contacts" => contact_search_keys(reader),
-        "groups" => group_search_keys(reader),
+        "groups" => group_search_keys(rows, reader),
         _ => Ok(SearchKeys::new()),
     }
 }
 
-fn contact_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
-    let label_names: HashMap<u32, String> = saved_label_names(reader)
-        .into_iter()
-        .map(|(id, name)| (id, fold_search_text(&name)))
+fn group_search_keys(rows: &[Value], reader: &ProfileReader) -> Result<SearchKeys> {
+    let group_ids: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
         .collect();
-    let mut keys = SearchKeys::new();
-    let mut cursor = None;
-    loop {
-        let page = reader.contacts(&ListQuery {
-            limit: Some(200),
-            cursor: cursor.clone(),
-            search: None,
-        })?;
-        for contact in page.items.iter().filter(|c| !c.is_group) {
-            let fields = &contact.raw_fields;
-            let mut own = name_keys(
-                contact.nickname.as_deref(),
-                raw_text(fields, "quan_pin"),
-                raw_text(fields, "pin_yin_initial"),
-            );
-            own.extend(name_keys(
-                contact.remark.as_deref(),
-                raw_text(fields, "remark_quan_pin"),
-                raw_text(fields, "remark_pin_yin_initial"),
-            ));
-            own.extend(non_empty(raw_text(fields, "description")).map(fold_search_text));
-            let ids = saved_label_ids(contact);
-            own.extend(ids.iter().filter_map(|id| label_names.get(id)).cloned());
-            if !own.is_empty() {
-                keys.insert(contact.username.clone(), own);
-            }
-        }
-        match page.next_cursor {
-            Some(next) if cursor.as_ref() != Some(&next) => cursor = Some(next),
-            Some(_) => bail!("invalid profile continuation"),
-            None => return Ok(keys),
-        }
-    }
-}
-
-fn group_search_keys(reader: &ProfileReader) -> Result<SearchKeys> {
-    Ok(reader
-        .contact_pinyin()?
-        .into_iter()
-        .filter(|(username, _)| username.ends_with("@chatroom"))
-        .filter_map(|(username, row)| {
-            let mut own = name_keys(
-                row.nick_name.as_deref(),
-                row.quan_pin.as_deref(),
-                row.pin_yin_initial.as_deref(),
-            );
-            own.extend(name_keys(
-                row.remark.as_deref(),
-                row.remark_quan_pin.as_deref(),
-                row.remark_pin_yin_initial.as_deref(),
-            ));
-            own.extend(non_empty(row.nick_name.as_deref()).map(fold_search_text));
-            own.extend(non_empty(row.remark.as_deref()).map(fold_search_text));
-            (!own.is_empty()).then_some((username, own))
-        })
-        .collect())
+    Ok(
+        crate::pagination::contact_pages::saved_groups(reader, &group_ids)?
+            .into_iter()
+            .filter_map(|(username, row)| {
+                let stored = |column| raw_text(&row.raw_fields, column);
+                let mut own = name_keys(
+                    row.nickname.as_deref(),
+                    stored("quan_pin"),
+                    stored("pin_yin_initial"),
+                );
+                own.extend(name_keys(
+                    row.remark.as_deref(),
+                    stored("remark_quan_pin"),
+                    stored("remark_pin_yin_initial"),
+                ));
+                own.extend(non_empty(row.nickname.as_deref()).map(fold_search_text));
+                own.extend(non_empty(row.remark.as_deref()).map(fold_search_text));
+                (!own.is_empty()).then_some((username, own))
+            })
+            .collect(),
+    )
 }
 
 /// The pinyin keys of one name: the stored full pinyin and initials, each

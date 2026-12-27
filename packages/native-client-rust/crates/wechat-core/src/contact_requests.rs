@@ -135,6 +135,7 @@ impl Core {
         own: Option<&str>,
         reader: &wechat_profile::ProfileReader,
         contacts: &mut [Value],
+        saved: &BTreeMap<String, wechat_profile::Contact>,
     ) -> Result<()> {
         if !contacts
             .iter()
@@ -163,13 +164,13 @@ impl Core {
                 item["privacyUnavailable"] = json!("profile_identity_unavailable");
                 continue;
             };
-            let contact = reader.contact(id)?;
-            if ordinary_privacy_contact(&contact, own).is_err() {
+            let contact = saved.get(id).context("contact row missing")?;
+            if ordinary_privacy_contact(contact, own).is_err() {
                 item["privacyUnavailable"] = json!("ordinary_contact_required");
                 // A WeCom contact has no privacy settings, but its remark can
                 // be edited against this version of its flags.
                 if wecom::is_wecom(id) {
-                    if let Ok(snapshot) = canonical_privacy(account, id, &contact) {
+                    if let Ok(snapshot) = canonical_privacy(account, id, contact) {
                         item["privacyVersion"] = json!(snapshot.version);
                     }
                 }
@@ -183,7 +184,7 @@ impl Core {
                 item["privacyPending"] = json!(true);
                 continue;
             }
-            match canonical_privacy(account, id, &contact) {
+            match canonical_privacy(account, id, contact) {
                 Ok(snapshot) => {
                     item["privacy"] = serde_json::to_value(snapshot.privacy)?;
                     item["privacyVersion"] = json!(snapshot.version);

@@ -147,11 +147,13 @@ impl ProfileReader {
             .is_autocommit()
             .then(|| connection.unchecked_transaction())
             .transpose()?;
+        let use_name2id = self.contact_names_indexed(&database.relative_path, &connection);
         let result = read_metadata(
             &connection,
             schema,
             peers,
             self.snapshot.options.max_blob_bytes,
+            use_name2id,
         );
         if let Some(transaction) = transaction {
             transaction.rollback()?;
@@ -165,13 +167,30 @@ fn read_metadata(
     schema: &SchemaReport,
     peers: &[String],
     max_blob_bytes: usize,
+    use_name2id: bool,
 ) -> Result<BTreeMap<String, PeerMetadata>> {
     let placeholders = vec!["?"; peers.len()].join(",");
     record_query();
-    let mut statement = connection.prepare(&format!(
-        "SELECT username,local_type,flag,delete_flag,verify_flag,CASE WHEN length(extra_buffer)<={max_blob_bytes} THEN extra_buffer END FROM contact WHERE id IN (SELECT min(id) FROM contact WHERE username IN ({placeholders}) GROUP BY username HAVING count(*)=1) LIMIT {}",
-        MAX_PEERS + 1
-    ))?;
+    let sql = if use_name2id {
+        format!(
+            "SELECT c.username,c.local_type,c.flag,c.delete_flag,c.verify_flag,\
+             CASE WHEN length(c.extra_buffer)<={max_blob_bytes} THEN c.extra_buffer END \
+             FROM name2id n JOIN contact c ON c.id=n.rowid \
+             WHERE n.username IN ({placeholders}) LIMIT {}",
+            MAX_PEERS + 1
+        )
+    } else {
+        format!(
+            "SELECT username,local_type,flag,delete_flag,verify_flag,\
+             CASE WHEN length(extra_buffer)<={max_blob_bytes} THEN extra_buffer END \
+             FROM contact WHERE id IN (\
+                 SELECT min(id) FROM contact WHERE username IN ({placeholders}) \
+                 GROUP BY username HAVING count(*)=1\
+             ) LIMIT {}",
+            MAX_PEERS + 1
+        )
+    };
+    let mut statement = connection.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(peers))?;
     let mut metadata = BTreeMap::new();
     let mut count = 0;
