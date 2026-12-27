@@ -34,6 +34,7 @@ import { downloadScenes } from "./download-scenes.mjs";
 import { fileUploadScenes } from "./file-upload-scenes.mjs";
 import { redPacketScenes } from "./red-packet-scenes.mjs";
 import { remindersAndRecallScenes } from "./reminders-and-recall-scenes.mjs";
+import { loginFaultScenes } from "./login-fault-scenes.mjs";
 import { locationAndMiniProgramScenes } from "./location-and-miniprogram-scenes.mjs";
 import { groupExtrasScenes } from "./group-extras-scenes.mjs";
 import { groupManagementScenes } from "./group-management-scenes.mjs";
@@ -223,6 +224,7 @@ export const scenes = [
       await expect(page.getByText("Details: login_failed · saved_device_login · -999")).toBeVisible();
     },
   },
+  ...loginFaultScenes,
   {
     name: "login-signed-out-waits",
     route: "chats",
