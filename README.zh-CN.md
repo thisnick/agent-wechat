@@ -54,7 +54,7 @@ wx favorites list --limit 10
 wx events --watch
 ```
 
-详见[其他安装方式](https://thisnick.github.io/agent-wechat/zh-cn/start/install/)（pnpm、独立二进制、Docker）、[CLI 用法](https://thisnick.github.io/agent-wechat/zh-cn/use/read/)、[HTTP API](https://thisnick.github.io/agent-wechat/zh-cn/api/overview/) 与[服务端部署](https://thisnick.github.io/agent-wechat/zh-cn/start/run/)。如需语音和视频处理，请在 Daemon 主机安装 FFmpeg。
+详见[其他安装方式](https://thisnick.github.io/agent-wechat/zh-cn/start/install/)（pnpm、独立二进制、Docker）、[CLI 用法](https://thisnick.github.io/agent-wechat/zh-cn/use/read/)、[HTTP API](https://thisnick.github.io/agent-wechat/zh-cn/api/overview/) 与[服务端部署](https://thisnick.github.io/agent-wechat/zh-cn/start/run/)。如需处理语音、视频或预览 WXGF 表情，请在 Daemon 主机安装 FFmpeg。
 
 ### OpenClaw
 

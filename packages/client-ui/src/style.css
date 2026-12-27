@@ -270,6 +270,8 @@ h1 {
   }
 }
 .chat-list {
+  /* Anchor absolute screen-reader labels inside the scrolling list. */
+  position: relative;
   overflow: auto;
   padding: 0 10px;
   flex: 1;
@@ -462,6 +464,7 @@ h1 {
 .messages {
   padding: 27px 34px 20px;
   overflow: auto;
+  overscroll-behavior-y: contain;
   flex: 1;
   scroll-behavior: smooth;
 }

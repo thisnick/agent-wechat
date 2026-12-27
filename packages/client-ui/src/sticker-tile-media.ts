@@ -1,6 +1,12 @@
 import type { CustomSticker, NativeWeChatClient, StickerPackSticker } from "@agent-wechat/shared";
 import { waitStickerJob } from "./sticker-jobs.ts";
 
+/** Browsers cannot display a WXGF original when the hub lacks a decoder. */
+export function stickerRepresentation(asset: { contentType?: string | null; preview?: unknown }, reducedMotion: boolean) {
+  if (asset.contentType === "image/x-wxgf") return asset.preview ? "preview" : null;
+  return reducedMotion && asset.preview ? "preview" : "original";
+}
+
 let previewTransfers = 0;
 const previewQueue: Array<() => void> = [];
 async function previewTransfer<T>(action: () => Promise<T>, signal?: AbortSignal): Promise<T> {

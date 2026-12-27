@@ -19,7 +19,7 @@ import { Button, CloseButton, Icon } from "./ui.tsx";
 import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { StickerJobError, waitStickerJob } from "./sticker-jobs.ts";
-import { loadStickerPreview, loadStickerTileAsset } from "./sticker-tile-media.ts";
+import { loadStickerPreview, loadStickerTileAsset, stickerRepresentation } from "./sticker-tile-media.ts";
 import {
   FPS_STOPS,
   MAX_STICKER_EDGE,
@@ -102,11 +102,15 @@ export function StickerImage({
       }
       if (current?.state !== "available") return;
       abort.signal.throwIfAborted();
-      const preview = current.contentType === "image/x-wxgf" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const representation = stickerRepresentation(current, matchMedia("(prefers-reduced-motion: reduce)").matches);
+      if (!representation) {
+        if (isPreview) onPreviewErrorRef.current?.();
+        return;
+      }
       const content = await client.mediaContent(account, current.id, {
         maxBytes: 16 * 1024 * 1024,
         signal: abort.signal,
-        representation: preview && current.preview ? "preview" : "original",
+        representation,
       });
       abort.signal.throwIfAborted();
       owned = URL.createObjectURL(new Blob([new Uint8Array(content.bytes)], { type: content.contentType }));
@@ -118,7 +122,7 @@ export function StickerImage({
       abort.abort();
       if (owned) URL.revokeObjectURL(owned);
     };
-  }, [client, account, asset?.id, asset?.sha256, asset?.state, acquire, visible]);
+  }, [client, account, asset?.id, asset?.sha256, asset?.state, asset?.contentType, asset?.preview?.sha256, acquire, visible]);
   return url ? (
     <img
       ref={(node) => {
@@ -134,6 +138,7 @@ export function StickerImage({
         element.current = node;
       }}
       className="sticker-unloaded"
+      title={asset?.contentType === "image/x-wxgf" && !asset.preview ? t("media.previewUnavailable") : undefined}
       aria-label={label}
     >
       <Icon name="smile" />
