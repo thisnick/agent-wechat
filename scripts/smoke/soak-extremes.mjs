@@ -206,6 +206,7 @@ async function cost(name, request, problems) {
   const result = await request();
   const work = counted.since(await hub.counts(), before).profile;
   log(`  ${name}: ${JSON.stringify(measure(work))}`);
+  log(`    opens ${JSON.stringify(work.opens)}`);
   if (LIMITS[name]) problems.push(...readFindings(name, work, LIMITS[name]));
   return result;
 }
