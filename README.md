@@ -2,6 +2,8 @@
 
 English | [简体中文](README.zh-CN.md)
 
+<a href="https://trendshift.io/repositories/202471"><img src="https://trendshift.io/api/badge/repositories/202471" alt="thisnick/agent-wechat on Trendshift" width="250" height="55"></a>
+
 **Open source WeChat client alternative for desktop, AI agents, and automation.**
 
 开源微信客户端：支持桌面端、命令行（CLI）、HTTP API 与 OpenClaw AI 智能体，无需运行官方微信。

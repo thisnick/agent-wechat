@@ -2,6 +2,8 @@
 
 [English](README.md) | 简体中文
 
+<a href="https://trendshift.io/repositories/202471"><img src="https://trendshift.io/api/badge/repositories/202471" alt="thisnick/agent-wechat on Trendshift" width="250" height="55"></a>
+
 **面向桌面端、AI 智能体与自动化的开源微信替代客户端。**
 
 以原生桌面应用、命令行（CLI）、HTTP API 或 AI 智能体的方式使用微信，无需运行官方微信客户端。基于官方 Linux 版微信实现，Agent WeChat 致力于将完整的微信客户端能力带到桌面端、CLI、API 与你的 AI 智能体。
