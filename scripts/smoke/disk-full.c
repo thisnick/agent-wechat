@@ -2,8 +2,9 @@
 // it fails every write that would make a file longer with ENOSPC, as a full
 // ext4 disk does, while writes inside a file still succeed. It affects files
 // under the folder DISK_FULL_ROOT, and only while the file DISK_FULL_SWITCH
-// exists, so space can run out and come back while the process runs. A mounted
-// file system of a fixed size would need root on the CI runner.
+// exists, so space can run out and come back while the process runs. The first
+// write refused after that creates the file DISK_FULL_REFUSED. A mounted file
+// system of a fixed size would need root on the CI runner.
 //
 // Build: cc -shared -fPIC -O1 -o disk-full.so disk-full.c -ldl
 #define _GNU_SOURCE
@@ -58,6 +59,9 @@ static int refused(int fd, size_t length, off64_t offset) {
     offset = flags >= 0 && (flags & O_APPEND) ? size : lseek64(fd, 0, SEEK_CUR);
   }
   if (offset + (off64_t)length <= size) return 0;
+  const char *mark = getenv("DISK_FULL_REFUSED");
+  const int marked = mark == NULL ? -1 : openat(AT_FDCWD, mark, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+  if (marked >= 0) close(marked);
   errno = ENOSPC;
   return 1;
 }

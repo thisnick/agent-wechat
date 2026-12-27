@@ -14,13 +14,14 @@
 // SOAK_FAULTS_DIR keeps the data folder.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as counted from "./soak-counts.mjs";
 import { Processes, Upstream, waitFor } from "./soak-harness.mjs";
 import { Hub } from "./soak-hub.mjs";
-import { StreamClient } from "./soak-streams.mjs";
+import { StreamClient, streamFindings } from "./soak-streams.mjs";
 
 const repository = resolve(import.meta.dirname, "../..");
 const binary = resolve(process.env.WX_DEV_BINARY ?? join(repository, "packages/native-client-rust/target/debug/wx-dev"));
@@ -33,6 +34,8 @@ const hub = new Hub(processes, account);
 const started = Date.now();
 // The disk is full while this file exists (disk-full.c).
 const fullSwitch = `${data}-disk-full`;
+// It creates this file when it first refuses a write.
+const refused = `${data}-disk-full-refused`;
 let upstream;
 let room;
 
@@ -47,14 +50,14 @@ async function arrived(serverId, what) {
   await waitFor(what, async () => (await hub.client.messages(account, CHAT, { limit: 50 })).items.some((item) => item.serverId === serverId), 120000);
 }
 
-/** The cursors of all events after `cursor`, from the paged read. */
+/** The cursor and kind of all events after `cursor`, from the paged read. */
 async function eventsAfter(cursor) {
-  const cursors = [];
+  const events = [];
   let after = cursor;
   while (true) {
     const page = await hub.client.request(`v1/accounts/${account}/events?after=${after}&limit=100`);
-    if (page.items.length === 0) return cursors;
-    cursors.push(...page.items.map((item) => item.cursor));
+    if (page.items.length === 0) return events;
+    events.push(...page.items.map((item) => ({ cursor: item.cursor, kind: item.kind })));
     after = page.nextCursor;
   }
 }
@@ -69,18 +72,19 @@ async function slowStreamClient() {
   await arrived(chats[CHAT].at(-1), "messages while a client is slow");
   await hub.idle();
   for (const [chat, ids] of Object.entries(chats)) await hub.checkMessages(chat, ids, "while a stream client is slow");
-  const expected = await eventsAfter(start);
+  const stored = await eventsAfter(start);
+  const last = stored.at(-1).cursor;
   for (const client of [first, second]) {
-    await waitFor("events of a reading client", () => client.cursors.length >= expected.length);
-    assert.deepEqual(client.cursors, expected, "events of a client that kept reading");
+    await waitFor("events of a client that kept reading", () => client.reached(last));
+    assert.deepEqual(streamFindings(client.events, stored), [], "events of a client that kept reading");
   }
   const loops = (await hub.counts()).loops;
   log(
-    `${expected.length} events; the slow client read ${slow.cursors.length}; loops busy ${counted.describe(loops.busy)}, running ${counted.describe(loops.running)}`,
+    `${stored.length} events; the slow client read ${slow.events.length}; loops busy ${counted.describe(loops.busy)}, running ${counted.describe(loops.running)}`,
   );
   slow.resume();
-  await waitFor("events of the slow client", () => slow.cursors.length >= expected.length);
-  assert.deepEqual(slow.cursors, expected, "events of the client that stopped reading");
+  await waitFor("events of the client that stopped reading", () => slow.reached(last));
+  assert.deepEqual(streamFindings(slow.events, stored), [], "events of the client that stopped reading");
   for (const client of [first, second, slow]) client.close();
 }
 
@@ -146,12 +150,12 @@ async function fullDisk() {
     (error) => ({ status: error.status, code: error.code, message: error.message }),
   );
   log(`a send on a full disk: ${JSON.stringify(failure)}`);
-  await waitFor("the hub to run out of space", () => /No space left on device|disk is full/.test(hub.process.diagnostics()), 120000);
+  await waitFor("a write that finds the disk full", () => existsSync(refused));
   assert.equal((await fetch(`${hub.endpoint}/health`)).status, 200);
   await hub.client.account(account);
   const listed = await hub.client.messages(account, CHAT, { limit: 20 });
   assert.equal(listed.items.length, 20, "messages can be read while the disk is full");
-  log(`full: ${counted.describe(counted.since(await hub.counts(), before).sync)}`);
+  log(`full: ${counted.describe(counted.since(await hub.counts(), before).sync)}; ${hub.process.diagnostics().slice(-600)}`);
   await rm(fullSwitch);
   await arrived(ids.at(-1), "messages that arrived while the disk was full");
   await hub.idle();
@@ -166,7 +170,7 @@ function diskFull() {
   if (process.platform !== "linux") return undefined;
   const library = `${data}-disk-full.so`;
   execFileSync("cc", ["-shared", "-fPIC", "-O1", "-o", library, join(import.meta.dirname, "disk-full.c"), "-ldl"]);
-  return { LD_PRELOAD: library, DISK_FULL_ROOT: `${data}/`, DISK_FULL_SWITCH: fullSwitch };
+  return { LD_PRELOAD: library, DISK_FULL_ROOT: `${data}/`, DISK_FULL_SWITCH: fullSwitch, DISK_FULL_REFUSED: refused };
 }
 
 try {
@@ -180,7 +184,7 @@ try {
   await hub.idle();
   log("signed in");
   const problems = [];
-  for (const [name, stage] of Object.entries({ slowStreamClient, oddContent, ...(env ? { fullDisk } : {}) })) {
+  for (const [name, stage] of Object.entries({ slowStreamClient, ...(env ? { fullDisk } : {}), oddContent })) {
     await stage().then(
       () => log(`${name}: ok`),
       (error) => {

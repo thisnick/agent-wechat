@@ -2,9 +2,35 @@
 // connection, for the soak's slow-client check.
 import http from "node:http";
 
+// The one kind of event the hub removes again: the next progress report of a
+// media job replaces the one before (`job_updated_event` in wechat-store). A
+// client that keeps reading can see events that are gone when read later.
+const REPLACED = "job.updated";
+
+/**
+ * What is wrong with the `events` a stream client received, given the `stored`
+ * ones once no more were added. Both are lists of `{cursor, kind}`; what came
+ * after the last stored one is left out.
+ */
+export function streamFindings(events, stored) {
+  const last = Number(stored.at(-1)?.cursor ?? 0);
+  const received = events.filter((event) => Number(event.cursor) <= last);
+  const findings = [];
+  for (const [index, event] of received.entries()) {
+    if (index > 0 && Number(event.cursor) <= Number(received[index - 1].cursor))
+      findings.push(`event ${event.cursor} came after event ${received[index - 1].cursor}`);
+  }
+  const got = new Set(received.map((event) => event.cursor));
+  for (const event of stored) if (!got.has(event.cursor)) findings.push(`event ${event.cursor} (${event.kind}) never came`);
+  const kept = new Set(stored.map((event) => event.cursor));
+  for (const event of received)
+    if (event.kind !== REPLACED && !kept.has(event.cursor)) findings.push(`event ${event.cursor} (${event.kind}) came but isn't stored`);
+  return findings;
+}
+
 export class StreamClient {
-  /** Cursors of the events received, in order. */
-  cursors = [];
+  /** The events received, in order, as `{cursor, kind}`. */
+  events = [];
   /** Whether the hub closed the stream. */
   closed = false;
   #response;
@@ -44,9 +70,18 @@ export class StreamClient {
     this.#request.destroy();
   }
 
+  /** Whether the event `cursor` or a later one has come. */
+  reached(cursor) {
+    return Number(this.events.at(-1)?.cursor ?? 0) >= Number(cursor);
+  }
+
   #read(text) {
     const lines = (this.#rest + text).split("\n");
     this.#rest = lines.pop();
-    for (const line of lines) if (line.startsWith("id:")) this.cursors.push(line.slice(3).trim());
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      const { cursor, kind } = JSON.parse(line.slice(5));
+      this.events.push({ cursor, kind });
+    }
   }
 }
