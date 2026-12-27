@@ -53,7 +53,8 @@ fn opens_emoji_code(before: char, text: &str) -> bool {
 
 /// Length in bytes of the address `text` starts with, up to whitespace, CJK punctuation or an emoji
 /// code. The webview also ends its links where Chinese text follows an address directly. Here that
-/// text counts as part of the address, so a code after it such as `/:rose` can stay as text.
+/// text counts as part of the address, so a code after it such as `/:rose` can stay as text. So can
+/// a code after `_https://example.com/a_`, whose closing marker the webview leaves out of the link.
 fn address_length(text: &str) -> usize {
     let mut before = ' ';
     for (index, c) in text.char_indices() {

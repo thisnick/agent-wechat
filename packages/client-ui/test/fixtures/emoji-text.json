@@ -42,6 +42,11 @@
   ["https://example.com/s?a[OK]=1&q=[Smile] [OK]", "https://example.com/s?a[OK]=1&q=[Smile] 👌"],
   ["https://example.com/a，谢谢/::) https://example.com/b。[OK]", "https://example.com/a，谢谢🙂 https://example.com/b。👌"],
   ["https://example.com/s?a[微笑]=1 [微笑]", "https://example.com/s?a[微笑]=1 🙂"],
+  [
+    "Link:https://example.com/a[OK] **https://example.com/a**[OK] https://example.com，找@小明[OK]",
+    "Link:https://example.com/a👌 **https://example.com/a**👌 https://example.com，找@小明👌"
+  ],
+  ["https://example.com/a,https://example.com/b[OK] https://example.com- [OK]", "https://example.com/a,https://example.com/b👌 https://example.com- 👌"],
   ["https://example.com/[Smile]/a https://example.com/a[0]", "https://example.com/[Smile]/a https://example.com/a[0]"],
   ["https://bücher.example/a[OK] https://bücher.example/?q=[OK]", "https://bücher.example/a👌 https://bücher.example/?q=[OK]"]
 ]
