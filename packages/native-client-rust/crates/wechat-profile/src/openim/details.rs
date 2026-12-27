@@ -38,8 +38,13 @@ impl ProfileReader {
         identity(username)?;
         let relative = self.role("contact.db", "contacts")?;
         let connection = self.snapshot.open(relative)?;
+        let lookup = self.contact_lookup(relative, &connection);
+        let sql = format!(
+            "SELECT c.local_type,c.extra_buffer FROM {} WHERE {}=?1 LIMIT 2",
+            lookup.from, lookup.username
+        );
         let rows = connection
-            .prepare("SELECT local_type,extra_buffer FROM contact WHERE username=?1 LIMIT 2")?
+            .prepare(&sql)?
             .query_map([username], |row| {
                 let local_type = match row.get_ref(0)? {
                     ValueRef::Integer(value) => Some(value),

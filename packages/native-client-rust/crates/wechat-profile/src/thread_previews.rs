@@ -39,12 +39,15 @@ impl ProfileReader {
         for thread in threads {
             validate_name(thread)?;
         }
-        let c = self.snapshot.open(self.role("contact.db", "contacts")?)?;
+        let database = self.role("contact.db", "contacts")?;
+        let c = self.snapshot.open(database)?;
         #[cfg(test)]
         super::batch_lookup_tests::record_batch_query();
         let placeholders = vec!["?"; threads.len()].join(",");
+        let ContactLookup { from, username } = self.contact_lookup(database, &c);
         let mut statement = c.prepare(&format!(
-            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,verify_flag FROM contact WHERE username IN ({placeholders})"
+            "SELECT c.username,c.flag,c.local_type,c.delete_flag,c.is_in_chat_room,c.verify_flag \
+             FROM {from} WHERE {username} IN ({placeholders})"
         ))?;
         let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
         let mut pinned = BTreeMap::new();
@@ -83,12 +86,15 @@ impl ProfileReader {
         for thread in threads {
             validate_name(thread)?;
         }
-        let c = self.snapshot.open(self.role("contact.db", "contacts")?)?;
+        let database = self.role("contact.db", "contacts")?;
+        let c = self.snapshot.open(database)?;
         #[cfg(test)]
         super::batch_lookup_tests::record_batch_query();
         let placeholders = vec!["?"; threads.len()].join(",");
+        let ContactLookup { from, username } = self.contact_lookup(database, &c);
         let mut statement = c.prepare(&format!(
-            "SELECT username,flag,chat_room_notify,local_type,delete_flag,verify_flag FROM contact WHERE username IN ({placeholders})"
+            "SELECT c.username,c.flag,c.chat_room_notify,c.local_type,c.delete_flag,c.verify_flag \
+             FROM {from} WHERE {username} IN ({placeholders})"
         ))?;
         let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
         let mut muted = BTreeMap::new();
@@ -137,10 +143,13 @@ impl ProfileReader {
         for thread in threads {
             validate_name(thread)?;
         }
-        let c = self.snapshot.open(self.role("contact.db", "contacts")?)?;
+        let database = self.role("contact.db", "contacts")?;
+        let c = self.snapshot.open(database)?;
         let placeholders = vec!["?"; threads.len()].join(",");
+        let ContactLookup { from, username } = self.contact_lookup(database, &c);
         let mut statement = c.prepare(&format!(
-            "SELECT username,flag,local_type,delete_flag,is_in_chat_room,verify_flag,extra_buffer FROM contact WHERE username IN ({placeholders})"
+            "SELECT c.username,c.flag,c.local_type,c.delete_flag,c.is_in_chat_room,c.verify_flag,\
+             c.extra_buffer FROM {from} WHERE {username} IN ({placeholders})"
         ))?;
         let rows = statement.query_map(rusqlite::params_from_iter(threads), raw)?;
         let mut folded = BTreeMap::new();
@@ -169,7 +178,8 @@ impl ProfileReader {
         for room in rooms {
             validate_name(room)?;
         }
-        let c = self.snapshot.open(self.role("contact.db", "groups")?)?;
+        let database = self.role("contact.db", "groups")?;
+        let c = self.snapshot.open(database)?;
         let placeholders = vec!["?"; rooms.len()].join(",");
         let mut statement = c.prepare(&format!(
             "SELECT id,username,ext_buffer FROM chat_room WHERE username IN ({placeholders})"
@@ -236,8 +246,9 @@ impl ProfileReader {
         let mut contacts = BTreeMap::new();
         if !names.is_empty() {
             let placeholders = vec!["?"; names.len()].join(",");
+            let ContactLookup { from, username } = self.contact_lookup(database, &c);
             let mut statement = c.prepare(&format!(
-                "SELECT * FROM contact WHERE username IN ({placeholders})"
+                "SELECT c.* FROM {from} WHERE {username} IN ({placeholders})"
             ))?;
             let rows = statement.query_map(rusqlite::params_from_iter(names), raw)?;
             for row in rows {

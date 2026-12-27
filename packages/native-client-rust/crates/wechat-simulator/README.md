@@ -154,6 +154,24 @@ daemon applies it and announces it as `thread.updated` with `markedUnread`.
 `thread_read` opens and leaves the chat there, which reads it. With
 `"notify":false` the daemon learns of either only at its next sync.
 
+## Large accounts
+
+`wechat_simulator::large_account` fills an official-format profile with the
+people, groups and chats of a large account: 150,000 saved people, 3,300 of them
+friends, unless told otherwise. `LargeAccount::create` writes a new profile, and
+`LargeAccount::fill` adds the same rows to databases that are already open, for
+example those of a stopped hub.
+
+The `large_account` example times the requests a client makes against such an
+account, through the hub's HTTP routes:
+
+```sh
+cargo run --release --locked --manifest-path packages/native-client-rust/Cargo.toml -p wechat-simulator --example large_account -- --people 50000
+```
+
+The lengths of names, avatar addresses and other columns are estimates, so
+compare its timings between builds and not with a real account.
+
 ## Isolation and current limits
 
 - The development executable is `wx-dev`; normal `wx serve` has no simulator

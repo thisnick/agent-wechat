@@ -20,7 +20,7 @@
 //! keys break ties deterministically by lowercased display label, then username.
 
 use pinyin::ToPinyin;
-use wechat_profile::{Contact, ContactPinyin, Group, GroupMember, RawFields, SqlValue};
+use wechat_profile::{Contact, Group, GroupMember, RawFields, SqlValue};
 
 /// Deterministic, totally ordered sort key for a contact, group, or member row.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -124,26 +124,34 @@ fn build_key(stored_pinyin: Option<&str>, fallback_text: &str, label: &str, id: 
     }
 }
 
-pub(crate) fn contact_sort_key(contact: &Contact) -> SortKey {
-    if let Some(remark) = non_empty(contact.remark.as_deref()) {
-        let stored = non_empty(raw_text(&contact.raw_fields, "remark_quan_pin"));
-        return build_key(stored, remark, &contact.label, &contact.username);
+/// The sort key of a contact from its saved names and their stored pinyin.
+pub(crate) fn contact_sort_key(
+    username: &str,
+    (remark, remark_quan_pin): (Option<&str>, Option<&str>),
+    (nickname, quan_pin): (Option<&str>, Option<&str>),
+) -> SortKey {
+    let label = remark
+        .filter(|name| !name.is_empty())
+        .or_else(|| nickname.filter(|name| !name.is_empty()))
+        .unwrap_or(username);
+    if let Some(remark) = non_empty(remark) {
+        return build_key(non_empty(remark_quan_pin), remark, label, username);
     }
-    if let Some(nickname) = non_empty(contact.nickname.as_deref()) {
-        let stored = non_empty(raw_text(&contact.raw_fields, "quan_pin"));
-        return build_key(stored, nickname, &contact.label, &contact.username);
+    if let Some(nickname) = non_empty(nickname) {
+        return build_key(non_empty(quan_pin), nickname, label, username);
     }
-    build_key(None, &contact.username, &contact.label, &contact.username)
+    build_key(None, username, label, username)
 }
 
-pub(crate) fn group_sort_key(group: &Group, pinyin: Option<&ContactPinyin>) -> SortKey {
-    if let Some(meta) = pinyin {
-        if let Some(remark) = non_empty(meta.remark.as_deref()) {
-            let stored = non_empty(meta.remark_quan_pin.as_deref());
+/// The sort key of a group. `saved` is its contact row, when there is one.
+pub(crate) fn group_sort_key(group: &Group, saved: Option<&Contact>) -> SortKey {
+    if let Some(saved) = saved {
+        if let Some(remark) = non_empty(saved.remark.as_deref()) {
+            let stored = non_empty(raw_text(&saved.raw_fields, "remark_quan_pin"));
             return build_key(stored, remark, &group.label, &group.username);
         }
-        if let Some(nickname) = non_empty(meta.nick_name.as_deref()) {
-            let stored = non_empty(meta.quan_pin.as_deref());
+        if let Some(nickname) = non_empty(saved.nickname.as_deref()) {
+            let stored = non_empty(raw_text(&saved.raw_fields, "quan_pin"));
             return build_key(stored, nickname, &group.label, &group.username);
         }
     }
@@ -169,6 +177,15 @@ pub(crate) fn member_sort_key(member: &GroupMember) -> SortKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn key(contact: &Contact) -> SortKey {
+        let stored = |column| raw_text(&contact.raw_fields, column);
+        contact_sort_key(
+            &contact.username,
+            (contact.remark.as_deref(), stored("remark_quan_pin")),
+            (contact.nickname.as_deref(), stored("quan_pin")),
+        )
+    }
 
     fn mk_contact(
         username: &str,
@@ -245,7 +262,7 @@ mod tests {
             mk_contact("wx_e", Some("Élodie"), None, None, None, None, None),
             mk_contact("wx_a", Some("alice"), None, None, None, None, None),
         ];
-        contacts.sort_by_key(contact_sort_key);
+        contacts.sort_by_key(key);
         let ordered: Vec<_> = contacts.iter().map(|c| c.username.as_str()).collect();
         assert_eq!(
             ordered,
@@ -286,7 +303,7 @@ mod tests {
                 None,
             ),
         ];
-        contacts.sort_by_key(contact_sort_key);
+        contacts.sort_by_key(key);
         let ordered: Vec<_> = contacts.iter().map(|c| c.username.as_str()).collect();
         assert_eq!(ordered, vec!["wx_d", "wx_zeng"]);
     }

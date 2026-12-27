@@ -372,9 +372,16 @@ impl ProfileReader {
         chat: Option<&str>,
         shards: &[MessageShard<'_>],
     ) -> Result<BTreeMap<String, Vec<String>>> {
+        if let Some(chat) = chat {
+            let mut hashes = BTreeMap::new();
+            hashes.insert(
+                format!("{:x}", Md5::digest(chat.as_bytes())),
+                vec![chat.to_owned()],
+            );
+            return Ok(hashes);
+        }
         let mut names: BTreeSet<String> = self.labels()?.into_keys().collect();
         names.extend(shards.iter().flat_map(|s| s.names.values().cloned()));
-        names.extend(chat.map(str::to_owned));
         let mut hashes: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for name in names {
             hashes

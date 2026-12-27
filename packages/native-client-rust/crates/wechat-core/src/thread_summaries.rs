@@ -116,7 +116,14 @@ impl Core {
             .cloned()
             .collect();
         let mut avatar_members = reader.group_avatar_members(&rooms).unwrap_or_default();
-        let labels = reader.labels().unwrap_or_default();
+        let senders: std::collections::BTreeSet<_> = latest
+            .iter()
+            .flatten()
+            .filter_map(|(_, (sender, _))| sender.clone())
+            .filter(|sender| !sender.is_empty())
+            .collect();
+        let senders: Vec<_> = senders.into_iter().collect();
+        let saved_senders = reader.contacts_by_usernames(&senders).unwrap_or_default();
         for row in rows.iter_mut().filter(|r| r["deleted"] != true) {
             let Some(id) = row["id"].as_str().map(str::to_owned) else {
                 continue;
@@ -147,7 +154,7 @@ impl Core {
                             .iter()
                             .find(|m| m.username == sender)
                             .map(|m| m.label.clone())
-                            .or_else(|| labels.get(sender).cloned())
+                            .or_else(|| saved_senders.get(sender).map(|c| c.label.clone()))
                     });
                     match message {
                         Ok(message) => message_summary(&message, sender_name.as_deref()),
