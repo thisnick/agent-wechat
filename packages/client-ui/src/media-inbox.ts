@@ -1,4 +1,4 @@
-import type { MediaAsset, MediaJob, NativeWeChatClient } from "@agent-wechat/shared";
+import { NativeApiError, type MediaAsset, type MediaJob, type MediaView, type NativeWeChatClient } from "@agent-wechat/shared";
 import type { BrowserCache } from "./browser-cache.ts";
 import { MediaMetadata } from "./media-metadata.ts";
 import { canAutoRetrieve, canRetrieve } from "./media-variants.ts";
@@ -7,6 +7,8 @@ import { pause, readableError } from "./session.ts";
 
 export const mediaJobEnded = (job: MediaJob): boolean =>
   ["available", "accepted", "failed", "cancelled", "needs_review", "partial", "expired", "unsupported"].includes(job.state);
+
+const queueFull = (error: unknown): boolean => error instanceof NativeApiError && error.code === "media_queue_full";
 
 type MediaState = {
   assets: MediaAsset[];
@@ -34,6 +36,13 @@ export class IncomingMedia {
   private policyGeneration = 0;
   private pendingPolicyGeneration = 0;
   private requested = new Set<string>();
+  /** Copies to ask for when the picture is next seen: skipped while it was out of sight, or refused. */
+  private passed = new Set<string>();
+  /** Where the picture is shown now. */
+  private views: MediaView[] = [];
+  /** How many times it has come into sight. */
+  private seen = 0;
+  private sleeping = new Set<() => void>();
   private value: MediaState = {
     assets: [],
     jobs: {},
@@ -105,10 +114,64 @@ export class IncomingMedia {
     });
     if (this.observed()) void this.load(true);
   }
+  /**
+   * A person sees this picture: `screen` in the chat, `open` in the viewer. The hub is told each
+   * time, so that copies still waiting move ahead of pictures seen earlier. Returns what to call
+   * when it is out of sight; a late reply then no longer makes its chat look like the open one.
+   */
+  show(view: MediaView): () => void {
+    this.views.push(view);
+    this.seen++;
+    for (const wake of this.sleeping) wake();
+    const passed = this.value.assets.filter((asset) => this.passed.has(asset.id));
+    this.passed.clear();
+    for (const asset of passed) this.ensure(asset);
+    return () => {
+      const at = this.views.indexOf(view);
+      if (at >= 0) this.views.splice(at, 1);
+    };
+  }
+  private get view(): MediaView | undefined {
+    return this.views.includes("open") ? "open" : this.views[0];
+  }
+  private request(asset: MediaAsset, view?: MediaView): Promise<MediaJob> {
+    const request = { messageId: this.messageId, assetId: asset.id, quality: asset.variant };
+    return this.itemId
+      ? this.client.transferChatHistoryItemMedia(this.account, this.itemId, request, view)
+      : this.client.transferMedia(this.account, request, view);
+  }
+  /** Asks for a copy. While the picture is open, a full queue is asked again until it has room. */
+  private async start(asset: MediaAsset, automatic: boolean): Promise<MediaJob> {
+    for (;;) {
+      try {
+        return await this.request(asset, automatic ? this.view : undefined);
+      } catch (error) {
+        if (!queueFull(error) || this.view !== "open") throw error;
+        await this.sleep();
+        if (this.controller.signal.aborted) throw error;
+      }
+    }
+  }
+  /** One polling interval, cut short when the picture is seen again. */
+  private sleep(): Promise<void> {
+    return new Promise((done) => {
+      const wake = () => {
+        this.sleeping.delete(wake);
+        done();
+      };
+      this.sleeping.add(wake);
+      void pause(this.interval, this.controller.signal).then(wake);
+    });
+  }
   ensure(asset: MediaAsset): void {
     asset = this.value.assets.find((current) => current.id === asset.id) ?? asset;
     // Automatic retrieval never restarts a finished attempt; Retry does.
-    if (asset.state !== "pending" || !canAutoRetrieve(asset) || !canRetrieve(asset) || this.requested.has(asset.id)) return;
+    if (asset.state !== "pending" || !canAutoRetrieve(asset) || this.requested.has(asset.id)) return;
+    // A copy the hub already queued by itself isn't retryable; asking only moves it up.
+    if (!canRetrieve(asset) && !(this.view && asset.jobId)) {
+      if (asset.jobId) this.passed.add(asset.id);
+      return;
+    }
     this.requested.add(asset.id);
     void this.retrieve(asset, true);
   }
@@ -116,31 +179,35 @@ export class IncomingMedia {
   async retrieve(asset: MediaAsset, automatic = false): Promise<void> {
     if (this.working(asset) || this.controller.signal.aborted) return;
     this.publish({ starting: [...this.value.starting, asset.id], error: "" });
+    let job: MediaJob | undefined;
     try {
       const previous = this.value.jobs[asset.id];
-      const request = {
-        messageId: this.messageId,
-        assetId: asset.id,
-        quality: asset.variant,
-      };
-      let job =
-        previous?.retryable && mediaJobEnded(previous)
-          ? await this.client.retryJob(this.account, previous.id)
-          : this.itemId
-            ? await this.client.transferChatHistoryItemMedia(this.account, this.itemId, request)
-            : await this.client.transferMedia(this.account, request);
+      const rerun = previous?.retryable && mediaJobEnded(previous);
+      // A person's Load or Retry asks for the copy itself; that someone is looking comes after.
+      let told = automatic ? this.seen : 0;
+      job = rerun ? await this.client.retryJob(this.account, previous.id) : await this.start(asset, automatic);
       // A cancelled download, or one that failed for a passing reason, comes
       // back as the same ended job; run it again instead of showing it again.
       if (!automatic && job.retryable && (job.state === "failed" || job.state === "cancelled")) job = await this.client.retryJob(this.account, job.id);
       this.publish({ jobs: { ...this.value.jobs, [asset.id]: job } });
       while (!this.controller.signal.aborted && !mediaJobEnded(job)) {
-        await pause(this.interval, this.controller.signal);
+        if (job.state !== "queued" || !this.view || told === this.seen) await this.sleep();
         if (this.controller.signal.aborted) return;
-        job = await this.client.job(this.account, job.id, this.controller.signal);
+        if (job.state === "queued" && this.view && told !== this.seen) {
+          told = this.seen;
+          job = await this.request(asset, this.view);
+        } else job = await this.client.job(this.account, job.id, this.controller.signal);
         this.publish({ jobs: { ...this.value.jobs, [asset.id]: job } });
       }
       if (!this.controller.signal.aborted) await this.load(true);
     } catch (error) {
+      // Nothing started, or its progress was lost: seeing the picture again asks again.
+      if (queueFull(error) || (job && !mediaJobEnded(job))) {
+        this.requested.delete(asset.id);
+        this.passed.add(asset.id);
+        const { [asset.id]: _lost, ...jobs } = this.value.jobs;
+        this.publish({ jobs });
+      }
       this.publish({ error: readableError(error) });
     } finally {
       this.publish({

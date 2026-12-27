@@ -292,10 +292,22 @@ async fn assets_batch(
         serde_json::to_value(contracts::NativeMediaBatch { items }).map_err(anyhow::Error::from)?,
     ))
 }
+/// Options for starting a media download.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MediaTransferQuery {
+    /// Set when a person sees the picture: `screen` when it comes on screen in a chat, `open`
+    /// when they open it on its own. A download still waiting then starts before those nobody
+    /// has seen, nearest to what was seen last first. Repeat the request each time it is seen.
+    /// With this and `assetId` set, a download that has ended is returned as it is and never
+    /// run again.
+    view: Option<wechat_core::MediaView>,
+}
 async fn transfer(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id)): Path<(String, String)>,
+    Query(q): Query<MediaTransferQuery>,
     Json(input): Json<MediaTransferRequest>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     c.require(Some(&a), "media")?;
@@ -305,7 +317,7 @@ async fn transfer(
             "message_identity_mismatch",
         ));
     }
-    let job = app.core.media(&a).transfer(input).await?;
+    let job = app.core.media(&a).transfer(input, q.view).await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(serde_json::to_value(job).map_err(anyhow::Error::from)?),
@@ -325,6 +337,7 @@ async fn item_transfer(
     State(app): State<App>,
     Extension(c): Extension<Claims>,
     Path((a, id, item)): Path<(String, String, String)>,
+    Query(q): Query<MediaTransferQuery>,
     Json(input): Json<MediaTransferRequest>,
 ) -> ApiResult<(StatusCode, Json<wechat_core::media_types::MediaJob>)> {
     c.require(Some(&a), "media")?;
@@ -334,7 +347,8 @@ async fn item_transfer(
             "message_identity_mismatch",
         ));
     }
-    let job = app.core.media(&a).item_transfer(&item, input).await?;
+    let media = app.core.media(&a);
+    let job = media.item_transfer(&item, input, q.view).await?;
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 async fn asset(

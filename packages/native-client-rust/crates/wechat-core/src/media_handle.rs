@@ -105,10 +105,17 @@ impl MediaAccount {
     }
     /// Start downloading one attachment of a message, admitted under the
     /// account guard on a blocking thread. Repeating a request returns the job
-    /// already running for it.
-    pub async fn transfer(&self, request: MediaTransferRequest) -> Result<MediaJob> {
-        self.run(move |core, account| core.start_media_transfer(&account, request))
-            .await
+    /// already running for it. `view` says a person is looking at the picture,
+    /// which moves a download still waiting ahead of the others.
+    pub async fn transfer(
+        &self,
+        request: MediaTransferRequest,
+        view: Option<MediaView>,
+    ) -> Result<MediaJob> {
+        self.run(move |core, account| {
+            core.start_viewed_media_transfer(&account, None, request, view)
+        })
+        .await
     }
     /// The attachments of one item inside a forwarded chat history. Listing
     /// creates the item's asset records on first use, so it holds the account
@@ -119,15 +126,16 @@ impl MediaAccount {
             .await
     }
     /// Start downloading one copy of a chat-history item, admitted under the
-    /// account guard on a blocking thread.
+    /// account guard on a blocking thread. `view` is as in [`Self::transfer`].
     pub async fn item_transfer(
         &self,
         item_id: &str,
         request: MediaTransferRequest,
+        view: Option<MediaView>,
     ) -> Result<MediaJob> {
         let item_id = item_id.to_owned();
         self.run(move |core, account| {
-            core.start_chat_history_item_transfer(&account, &item_id, request)
+            core.start_viewed_media_transfer(&account, Some(&item_id), request, view)
         })
         .await
     }

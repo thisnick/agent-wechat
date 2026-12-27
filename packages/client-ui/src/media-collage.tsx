@@ -31,7 +31,7 @@ import { canReply } from "./reply.ts";
 import { readableError } from "./session.ts";
 import { Button, Icon } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
-import { useVisible } from "./visible.tsx";
+import { usePictureOnScreen, useVisible } from "./visible.tsx";
 import "./media-collage.css";
 
 type TileContextMenuState = {
@@ -267,6 +267,9 @@ function MediaCollageTile({
     if (visible) void model.load();
   }, [model, visible]);
 
+  const tile = useRef<HTMLButtonElement>(null);
+  usePictureOnScreen(tile, image ? model : undefined);
+
   useEffect(() => {
     if (!opening && visible && primaryAsset) {
       model.ensure(primaryAsset);
@@ -310,6 +313,7 @@ function MediaCollageTile({
 
   return (
     <button
+      ref={tile}
       type="button"
       className={`media-collage-tile${isTarget ? " is-target-tile" : ""}${selecting ? " is-selecting" : ""}`}
       data-message-id={message.id}

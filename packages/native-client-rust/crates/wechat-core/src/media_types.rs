@@ -71,6 +71,16 @@ pub struct MediaTransferRequest {
     #[serde(default)]
     pub quality: MediaVariant,
 }
+/// How a person is looking at a picture whose download is requested. The nearer a picture is to
+/// what they look at now, the sooner its waiting download starts.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, TS, schemars::JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaView {
+    /// On screen in the open chat.
+    Screen,
+    /// Opened on its own, one picture at a time. It starts first.
+    Open,
+}
 /// Request to download one copy of a favorite item's attachment.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

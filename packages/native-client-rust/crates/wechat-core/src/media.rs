@@ -44,11 +44,14 @@ use discovery::discover;
 mod download;
 #[path = "media_image.rs"]
 pub(crate) mod images;
+#[path = "media_queue.rs"]
+mod queue;
 #[path = "media_renewal.rs"]
 mod renewal;
 #[cfg(test)]
 use images::{decode_send_image, image_decode_error};
 pub(crate) use images::{fit_jpeg, image_variants, ImageVariantSizing};
+pub(crate) use queue::DownloadQueue;
 use renewal::TransferAdmission;
 #[path = "media_identity.rs"]
 mod identity;
@@ -1428,17 +1431,15 @@ impl Core {
         } else {
             None
         };
-        let download_permit = if incoming {
-            Some(self.download_permit(account).await?)
+        let (download_permit, media_guard, guard) = if incoming {
+            let Some((permit, guard)) = self.download_turn(account, id).await? else {
+                return Ok(());
+            };
+            (Some(permit), None, guard)
         } else {
-            None
+            let media_guard = self.lock_media_job(account).await?;
+            (None, Some(media_guard), self.lock_account(account).await?)
         };
-        let media_guard = if incoming {
-            None
-        } else {
-            Some(self.lock_media_job(account).await?)
-        };
-        let guard = self.lock_account(account).await?;
         if self.stopping.load(Ordering::Acquire) {
             return Ok(());
         }

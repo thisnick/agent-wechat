@@ -23,6 +23,10 @@ pub(super) struct PausedDownloads {
     pub(super) refusals: Mutex<Vec<MediaQuality>>,
 }
 impl PausedDownloads {
+    /// CDN downloads started so far.
+    pub(super) fn downloads(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
     /// Keep the next Channels fetch running until `release_channels`, so a
     /// repeated request is checked while the first job is still in flight.
     fn hold_channels(&self) {

@@ -71,6 +71,7 @@ payloads! {
     "MomentMediaQuery" => crate::moments::MomentMediaQuery,
     "MomentPage" => wechat_core::MomentPage,
     "MessageArticleQuery" => crate::article::MessageArticleQuery,
+    "MediaTransferQuery" => crate::media::MediaTransferQuery,
     "MessageArticle" => wechat_core::MessageArticle,
     "MiniProgram" => wechat_core::MiniProgram,
     "OfficialAccountsQuery" => wechat_core::OfficialAccountsQuery,

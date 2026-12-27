@@ -65,6 +65,7 @@ import type {
   MediaJob,
   MediaSendRequest,
   MediaTransferRequest,
+  MediaView,
   MessageDownload,
   MessageDownloadPreview,
   MessageDownloadRequest,
@@ -925,16 +926,21 @@ export class NativeWeChatClient extends NativeProfileMethods {
       ),
     };
   }
-  transferMedia(accountId: string, input: MediaTransferRequest): Promise<MediaJob> {
-    return this.request(`v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/media-transfers`, { method: "POST", body: JSON.stringify(input) });
+  /**
+   * Start downloading one of a message's attachments, or join the download under way. `view` says
+   * a person is looking at the picture, so a download still waiting starts before the others.
+   */
+  transferMedia(accountId: string, input: MediaTransferRequest, view?: MediaView): Promise<MediaJob> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/media-transfers${view ? `?view=${view}` : ""}`;
+    return this.request(path, { method: "POST", body: JSON.stringify(input) });
   }
   /** The copies of one forwarded chat-history item's image, video or file (item IDs come from the message's `chatHistory`). */
   chatHistoryItemMedia(accountId: string, messageId: string, itemId: string, signal?: AbortSignal): Promise<NativeMediaAssets> {
     return this.request(`v1/accounts/${id(accountId)}/messages/${id(messageId)}/items/${id(itemId)}/media`, { signal });
   }
-  /** Start downloading one copy of a forwarded chat-history item's attachment. */
-  transferChatHistoryItemMedia(accountId: string, itemId: string, input: MediaTransferRequest): Promise<MediaJob> {
-    const path = `v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/items/${id(itemId)}/media-transfers`;
+  /** Start downloading one copy of a forwarded chat-history item's attachment. `view` is as for `transferMedia`. */
+  transferChatHistoryItemMedia(accountId: string, itemId: string, input: MediaTransferRequest, view?: MediaView): Promise<MediaJob> {
+    const path = `v1/accounts/${id(accountId)}/messages/${id(input.messageId)}/items/${id(itemId)}/media-transfers${view ? `?view=${view}` : ""}`;
     return this.request(path, { method: "POST", body: JSON.stringify(input) });
   }
   /** List the media copies of one favorite item's picture, video, file or note body (`dataId` from `dataItems`). Never downloads. */
