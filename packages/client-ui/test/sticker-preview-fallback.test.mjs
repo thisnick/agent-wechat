@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { StickerJobError } from "../src/sticker-jobs.ts";
-import { loadStickerPreview, loadStickerTileAsset } from "../src/sticker-tile-media.ts";
+import { loadStickerPreview, loadStickerTileAsset, stickerRepresentation } from "../src/sticker-tile-media.ts";
+
+test("WXGF needs a browser preview, while GIF can use its original", () => {
+  const wxgf = { contentType: "image/x-wxgf" };
+  const gif = { contentType: "image/gif", preview: {} };
+  assert.equal(stickerRepresentation(wxgf, false), null);
+  assert.equal(stickerRepresentation({ ...wxgf, preview: {} }, false), "preview");
+  assert.equal(stickerRepresentation(gif, false), "original");
+  assert.equal(stickerRepresentation(gif, true), "preview");
+});
 
 const account = "account-1",
   pack = "pack-1";

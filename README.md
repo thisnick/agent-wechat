@@ -56,7 +56,7 @@ wx favorites list --limit 10
 wx events --watch
 ```
 
-See [install options](https://thisnick.github.io/agent-wechat/start/install/) (pnpm, binaries, Docker), [CLI usage](https://thisnick.github.io/agent-wechat/use/read/), [HTTP API](https://thisnick.github.io/agent-wechat/api/overview/), and [server hosting](https://thisnick.github.io/agent-wechat/start/run/). Install FFmpeg on the daemon host for voice and video.
+See [install options](https://thisnick.github.io/agent-wechat/start/install/) (pnpm, binaries, Docker), [CLI usage](https://thisnick.github.io/agent-wechat/use/read/), [HTTP API](https://thisnick.github.io/agent-wechat/api/overview/), and [server hosting](https://thisnick.github.io/agent-wechat/start/run/). Install FFmpeg on the daemon host for voice, video, and WXGF sticker previews.
 
 ### OpenClaw
 
