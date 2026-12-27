@@ -606,7 +606,7 @@ impl Core {
                 core.state_unfenced(&account.id)?;
             }
             core.store.recover_uncertain_sends(&account.id)?;
-            core.store.recover_media_jobs(&account.id)?;
+            core.recover_media_jobs(&account.id)?;
             core.store.recover_message_recalls(&account.id)?;
             core.store.recover_group_mutations(&account.id)?;
             core.store.recover_contact_mutations(&account.id)?;

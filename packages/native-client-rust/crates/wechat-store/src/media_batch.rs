@@ -23,9 +23,10 @@ fn has_final_submission_receipt(row: &MediaJobRecord) -> bool {
                 .is_some_and(Vec::is_empty))
 }
 
+/// Durable lifecycle state of a media job row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum JobState {
+pub enum JobState {
     Queued,
     Running,
     Available,
@@ -39,7 +40,8 @@ pub(super) enum JobState {
 }
 
 impl JobState {
-    pub(super) fn of(state: &str) -> Option<Self> {
+    /// Parse a stored media job state string into its enum variant.
+    pub fn of(state: &str) -> Option<Self> {
         serde_json::from_value(Value::String(state.into())).ok()
     }
 

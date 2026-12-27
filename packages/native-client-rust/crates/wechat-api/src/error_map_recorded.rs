@@ -370,7 +370,13 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         500,
         "operation_failed",
     ),
+    (codes::FILE_UPLOAD_CONTINUE_EXPIRED, 500, "operation_failed"),
     (codes::FILE_UPLOAD_PENDING, 409, "file_upload_pending"),
+    (
+        codes::FILE_UPLOAD_RESERVATION_REJECTED,
+        500,
+        "operation_failed",
+    ),
     (codes::FOLD_REQUIRES_MUTE, 409, "fold_requires_mute"),
     (codes::FORBIDDEN, 403, "forbidden"),
     (codes::FORWARD_DISABLED, 403, "forward_disabled"),
@@ -806,6 +812,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::MEDIA_SOURCE_CHANGED, 409, "media_source_changed"),
     (codes::MEDIA_SOURCE_LIMIT, 500, "operation_failed"),
     (codes::MEDIA_SOURCE_MISSING, 500, "operation_failed"),
+    (codes::MEDIA_STORAGE_FULL, 500, "operation_failed"),
     (codes::MEDIA_STORAGE_UNSAFE, 409, "media_storage_unsafe"),
     (
         codes::MEDIA_VOICE_LENGTH_MISSING,
