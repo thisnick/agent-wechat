@@ -511,6 +511,23 @@ pub(super) fn discover_favorite_copies(item: &ParsedFavoriteDataItem) -> Vec<Pla
                 copies.push(orig);
             }
         }
+        Some(data_type::VOICE)
+            if item.format.as_deref() == Some("speex")
+                && item
+                    .html_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("WeNote_")) =>
+        {
+            if let Some(copy) = build_copy(
+                item,
+                MediaKind::File,
+                MediaVariant::Original,
+                FavoriteDownloadKind::File,
+                false,
+            ) {
+                copies.push(copy);
+            }
+        }
         Some(data_type::FILE) => {
             let dl_kind = if item.is_note_body() {
                 FavoriteDownloadKind::NoteBody

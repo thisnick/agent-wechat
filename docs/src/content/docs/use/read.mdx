@@ -593,7 +593,9 @@ Favorites are read from WeChat after the account connects, whenever WeChat repor
 
 ### Add, edit, remove and tag favorites
 
-You can send a synced, editable note you created as a native card. Use `wx favorites get` to find the data IDs, then cache the HTML body and each attachment with `wx favorites media`. Each file must fit the ordinary chat upload limit. The recipient gets a copy. Later edits stay in Favorites. Reuse the same key if you retry the same delivery.
+Send a fully synced note you created as a native card. The card keeps the original formatting, inline pictures, videos, files, Speex recordings and locations. A note with multiple text previews can be sent even when the editor cannot replace it.
+
+Use `wx favorites get` to find the data IDs, then cache the HTML body and each attachment with `wx favorites media`. Each file must fit the ordinary chat upload limit. The recipient gets a copy. Later edits stay in Favorites. Delivery does not confirm that the note has appeared in Favorites on your other devices. Reuse the same key if you retry the same delivery.
 
 <Tabs syncKey="client">
 <TabItem label="App">

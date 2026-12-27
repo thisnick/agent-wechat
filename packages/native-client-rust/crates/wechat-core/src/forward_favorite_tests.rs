@@ -119,3 +119,40 @@ fn preserves_html_and_unicode_without_private_fields() {
         "A & B\n中文 <tag> 👋"
     );
 }
+
+#[test]
+fn sends_interleaved_previews_recording_and_location() {
+    use wechat_protocol::media::MediaQuality;
+    let xml=SAMPLE.replace("</datalist>",r#"<dataitem datatype="3" htmlid="WeNote_1" dataid="voice"><datafmt>speex</datafmt><duration>2100</duration><fullsize>42</fullsize><fullmd5>00112233445566778899aabbccddeeff</fullmd5></dataitem>
+<dataitem datatype="1" htmlid="-1" dataid="txt2"><datadesc>After</datadesc></dataitem>
+<dataitem datatype="6" htmlid="WeNote_2" dataid="map"><locitem><lat>40</lat><lng>120</lng><label>A &amp; B</label><secret>private</secret></locitem></dataitem></datalist>"#);
+    for bad in [
+        xml.replace("speex", "wav"),
+        xml.replace("2100", "0"),
+        xml.replace(">40<", ">NaN<"),
+        xml.replace("WeNote_2", "WeNote_1"),
+        xml.replace("txt2", "txt"),
+    ] {
+        assert!(NoteCard::parse(1, &bad, "wxid_me").is_err());
+    }
+    let mut card = NoteCard::parse(1, &xml, "wxid_me").unwrap();
+    card.items[0]
+        .attach(&upload("body", MediaQuality::File), None)
+        .unwrap();
+    assert!(card.wire("wxid_me").is_err());
+    card.items[2]
+        .attach(&upload("audio", MediaQuality::File), None)
+        .unwrap();
+    let wire = card.wire("wxid_me").unwrap();
+    assert!(!wire.contains("private"));
+    let wrapped = format!("<msg>{wire}</msg>");
+    let doc = roxmltree::Document::parse(&wrapped).unwrap();
+    let record = xml_field(
+        xml_child(doc.root_element(), "appmsg").unwrap(),
+        "recorditem",
+    )
+    .unwrap();
+    assert!(record.contains("<filetype>5</filetype>"));
+    assert!(record.contains("<label>A &amp; B</label>"));
+    assert!(record.contains("<datadesc>After</datadesc>"));
+}

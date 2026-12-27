@@ -2,7 +2,7 @@
 //! presentation fields cross the boundary. Each file gets a fresh chat upload.
 use super::*;
 use crate::xml_writer::XmlWriter;
-use wechat_protocol::favorites::parse_favorite_note;
+use wechat_protocol::favorites::{parse_favorite_note, NOTE_BODY_HTML_ID, NOTE_MEDIA_LIMIT};
 use wechat_protocol::media::{UploadedMedia, MAX_NATIVE_UPLOAD_BYTES};
 
 const FAVORITE_NOTE_TYPE: i32 = 18;
@@ -23,6 +23,8 @@ pub(super) struct NotePart {
     html_id: String,
     datatype: String,
     fields: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    location: Vec<(String, String)>,
 }
 
 pub(super) fn plan(
@@ -65,7 +67,16 @@ impl NoteCard {
         let note = parse_favorite_note(xml)
             .map_err(|_| anyhow::anyhow!(codes::UNSUPPORTED_FAVORITE_NOTE))?;
         ensure!(
-            note.is_editable() && note.own_username == own,
+            !own.is_empty()
+                && note.own_username == own
+                && note.body_items == 1
+                && (note.body_format.is_empty() || note.body_format.eq_ignore_ascii_case(".htm"))
+                && note.title.is_empty()
+                && note.other_fields.is_empty()
+                && note.control_flags == "127"
+                && note.source_type == "6"
+                && !note.source_id.is_empty()
+                && note.media_items <= NOTE_MEDIA_LIMIT,
             codes::UNSUPPORTED_FAVORITE_NOTE
         );
         let doc = parse_xml_bounded(xml, MAX_FORWARD_APP_MSG_XML_BYTES)
@@ -80,9 +91,25 @@ impl NoteCard {
         ensure!(
             items
                 .first()
-                .is_some_and(|p| p.html_id == "WeNoteHtmlFile" && p.datatype == "8"),
+                .is_some_and(|p| p.html_id == NOTE_BODY_HTML_ID && p.datatype == "8"),
             codes::UNSUPPORTED_FAVORITE_NOTE
         );
+        let mut ids = std::collections::HashSet::new();
+        let mut anchors = std::collections::HashSet::new();
+        for (index, part) in items.iter().enumerate() {
+            ensure!(ids.insert(&part.data_id), codes::UNSUPPORTED_FAVORITE_NOTE);
+            if part.datatype == "1" {
+                ensure!(part.html_id == "-1", codes::UNSUPPORTED_FAVORITE_NOTE);
+            } else if index != 0 {
+                ensure!(
+                    part.html_id
+                        .strip_prefix("WeNote_")
+                        .is_some_and(|suffix| suffix.parse::<u32>().is_ok())
+                        && anchors.insert(&part.html_id),
+                    codes::UNSUPPORTED_FAVORITE_NOTE
+                );
+            }
+        }
         // Image-only notes omit the text abstract.
         let preview = items
             .iter()
@@ -103,8 +130,10 @@ impl NoteCard {
 
     pub(super) fn wire(&self, own: &str) -> Result<String> {
         ensure!(
-            self.items.iter().all(|i| i.datatype == "1"
-                || i.field("cdndataurl").is_some() && i.field("cdndatakey").is_some()),
+            self.items
+                .iter()
+                .all(|i| matches!(i.datatype.as_str(), "1" | "6")
+                    || i.field("cdndataurl").is_some() && i.field("cdndatakey").is_some()),
             codes::FORWARD_MEDIA_UNAVAILABLE
         );
         let mut record = XmlWriter::new();
@@ -137,6 +166,25 @@ impl NoteCard {
     }
 }
 
+fn location_fields(item: roxmltree::Node<'_, '_>) -> Result<Vec<(String, String)>> {
+    let loc = xml_child(item, "locitem").context(codes::FAVORITE_DETAILS_INCOMPLETE)?;
+    let mut fields = Vec::new();
+    for (key, limit) in [("lng", 180.0), ("lat", 90.0)] {
+        let value = xml_field(loc, key).context(codes::FAVORITE_DETAILS_INCOMPLETE)?;
+        ensure!(
+            value.parse::<f64>().is_ok_and(|x| x.abs() <= limit),
+            codes::UNSUPPORTED_FAVORITE_NOTE
+        );
+        fields.push((key.to_owned(), value));
+    }
+    for key in ["scale", "label", "poiname", "poiid", "isfrompoilist"] {
+        if let Some(value) = xml_field(loc, key) {
+            fields.push((key.to_owned(), value));
+        }
+    }
+    Ok(fields)
+}
+
 impl NotePart {
     fn parse(item: roxmltree::Node<'_, '_>) -> Result<Self> {
         let attr = |k: &str| {
@@ -157,12 +205,28 @@ impl NotePart {
         .into_iter()
         .filter_map(|k| xml_field(item, k).map(|v| (k.to_string(), v)))
         .collect();
+        let location = if datatype == "6" {
+            location_fields(item)?
+        } else {
+            Vec::new()
+        };
         let part = Self {
+            location,
             data_id: attr("dataid")?,
             html_id: attr("htmlid")?,
             datatype,
             fields,
         };
+        if part.datatype == "3" {
+            ensure!(
+                part.field("datafmt") == Some("speex")
+                    && part
+                        .field("duration")
+                        .and_then(|s| s.parse::<u32>().ok())
+                        .is_some_and(|d| d > 0),
+                codes::UNSUPPORTED_FAVORITE_NOTE
+            );
+        }
         if part.kind()?.is_some() {
             let size = xml_field(item, "fullsize")
                 .and_then(|s| s.parse::<usize>().ok())
@@ -184,14 +248,17 @@ impl NotePart {
 
     pub(super) fn kind(&self) -> Result<Option<MediaKind>> {
         Ok(match self.datatype.as_str() {
-            "1" => None,
+            "1" | "6" => None,
             "2" => Some(MediaKind::Image),
             "4" => Some(MediaKind::Video),
-            "8" => Some(MediaKind::File),
+            "3" | "8" => Some(MediaKind::File),
             _ => bail!(codes::UNSUPPORTED_FAVORITE_NOTE),
         })
     }
     pub(super) fn name(&self) -> &str {
+        if self.datatype == "3" {
+            return "recording.speex";
+        }
         self.field("datatitle").unwrap_or("attachment")
     }
     pub(super) fn verify_digest(&self, md5: &str) -> Result<()> {
@@ -235,6 +302,16 @@ impl NotePart {
                 ("datatype", &self.datatype),
             ],
             |w| {
+                if self.datatype == "3" {
+                    w.text_element("filetype", "5");
+                }
+                if !self.location.is_empty() {
+                    w.element("locitem", &[], |w| {
+                        for (k, v) in &self.location {
+                            w.text_element(k, v);
+                        }
+                    });
+                }
                 for (k, v) in &self.fields {
                     w.text_element(k, v);
                 }
