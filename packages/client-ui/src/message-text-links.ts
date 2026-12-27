@@ -33,16 +33,23 @@ const COMPLETE_HOST = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-
 const USERINFO_STOP = /(?![\p{L}\p{N}])[\s/?#@\u2010-\u2027\u3000-\u303f\uff00-\uffef]/gu;
 // Schemes that contain another address, unlike a label such as `Link:`.
 const WRAPPING_SCHEME = /(?:^|[^a-z0-9])(?:blob|filesystem|jar|javascript|mailto|view-source):$/i;
-const LONGEST_WRAPPING_SCHEME = "view-source:".length;
-// `*`, `_` and `~` directly before an address, as in `**https://example.com**`. Only the nearest few count.
-const OPENING_MARKERS = /[*_~]{1,6}$/;
+// A path without a scheme, which an address after `-`, `.` or `:` belongs to (`example.com/a-https://…`).
+const INSIDE_PATH = /\/[a-z0-9._~%:-]*[-.:]$/i;
+// How far before an address its label, path or emphasis markers are looked for, which keeps the scan linear.
+const LOOK_BEHIND = 48;
+// `*`, `_` and `~~` directly before an address or its label, as in `**https://example.com**` and `**Link:https://example.com**`.
+const OPENING_MARKERS = /((?:[*_]|~~){1,6})$|(?:^|[^a-z0-9*_~])((?:[*_]|~~){1,6})(?![:,.;!?)\u3001\u3002\uff01-\uff1f])[^\s*_~/@]+$/i;
 // What after a closing marker shows that it is a character of the address.
 const ADDRESS_AFTER_MARKER = /[/=&#%+_~*-]|[?.,:;!]?[a-z0-9]/iy;
+// What after a marker can be more of the address (`/Foo_(bar)`, `/WeChat_应用`) or the sentence's.
+const UNCLEAR_AFTER_MARKER = /[([{@$\p{L}\p{N}]/uy;
 // A host with text glued to it: a later label, or the last one, that goes from Latin letters or digits into another script.
 const GLUED_LATER_LABEL = /\.[\p{Script=Latin}\p{M}0-9_-]+[^\p{Script=Latin}\p{M}0-9._-]/u;
 const GLUED_LABEL = /[\p{Script=Latin}\p{M}0-9_-][^\p{Script=Latin}\p{M}0-9._-]/u;
 const ADDRESS_START = /https?:\/\/|www\./iy;
 const EXPLICIT_START = /https?:\/\//iy;
+const JOINED_START = /[*_~]{0,6}https?:\/\//iy;
+const PORT = /:\d{1,5}/y;
 const WWW_PREFIX = /^www\./i;
 const VALID_WWW_TLD = /^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/;
 
@@ -74,6 +81,7 @@ function isAllowedHostBoundaryChar(code: number): boolean {
     code === 91 || // [
     code === 93 || // ]
     code === 123 || // {
+    code === 124 || // |
     code === 125 // }
   );
 }
@@ -95,11 +103,12 @@ function hasValidPrefixBoundary(text: string, start: number, isWww: boolean): bo
   // `git+https://` and `snake_https://` are words, while `Link:https://`, `1.https://` and `_https://` are not.
   if (prev === 43) return !afterWord;
   if (prev === 95) {
-    let before = start - 1;
-    while (before > 0 && text.charCodeAt(before - 1) === 95) before--;
-    return before === 0 || !isAsciiAlnum(text.charCodeAt(before - 1));
+    let run = start - 1;
+    while (run > 0 && text.charCodeAt(run - 1) === 95) run--;
+    return run === 0 || !isAsciiAlnum(text.charCodeAt(run - 1));
   }
-  return prev !== 58 || !WRAPPING_SCHEME.test(text.slice(Math.max(0, start - LONGEST_WRAPPING_SCHEME - 1), start));
+  const before = text.slice(Math.max(0, start - LOOK_BEHIND), start);
+  return !WRAPPING_SCHEME.test(before) && !INSIDE_PATH.test(before);
 }
 
 const ADDRESS_SEPARATORS = "/=#_-&";
@@ -148,7 +157,7 @@ type ScanMode = "embedded" | "whole";
 /**
  * Scans an address's characters from `from` and stops before any unmatched closing `)`, `]` or `}`,
  * before whitespace and sentence punctuation, and before another address glued on after non-ASCII text or
- * after `,`, `;` or `|` (`https://a.com/x,https://b.com/y`), unless a query value has an address already.
+ * after `,`, `;` or `|` (`https://a.com/x,https://b.com/y`), unless a query value starts with an address.
  */
 function scanBalancedTail(text: string, from: number, mode: ScanMode): number {
   let parenDepth = 0;
@@ -173,9 +182,9 @@ function scanBalancedTail(text: string, from: number, mode: ScanMode): number {
     if (mode === "whole" ? ch <= 32 || ch === 127 : !isUrlBodyChar(ch)) break;
     if (afterNonAscii && matchLengthAt(ADDRESS_START, text, i)) break;
     afterNonAscii = false;
-    if (ch === 61) {
+    if (ch === 61 || ch === 63) {
       addressInValue ||= matchLengthAt(EXPLICIT_START, text, i + 1) > 0;
-    } else if ((ch === 44 || ch === 59 || ch === 124) && !addressInValue && matchLengthAt(EXPLICIT_START, text, i + 1)) {
+    } else if ((ch === 44 || ch === 59 || ch === 124) && !addressInValue && matchLengthAt(JOINED_START, text, i + 1)) {
       break;
     }
     if (ch === 40) {
@@ -226,10 +235,10 @@ function trimHostEnd(text: string, start: number, initialEnd: number): number {
   return end;
 }
 
-/** The markers that would close the ones directly before an address: `_**` for `**_https://…`. */
+/** The markers that would close the ones before an address or its label: `_**` for `**_https://…`. */
 function closingMarkers(text: string, start: number): string {
-  const opening = OPENING_MARKERS.exec(text.slice(Math.max(0, start - 6), start))?.[0] ?? "";
-  return opening.split("").reverse().join("");
+  const opening = OPENING_MARKERS.exec(text.slice(Math.max(0, start - LOOK_BEHIND), start));
+  return (opening?.[1] ?? opening?.[2] ?? "").split("").reverse().join("");
 }
 
 /** Whether `markers` at `index` close the ones before the address and are not characters of it. */
@@ -237,14 +246,22 @@ function markersCloseAt(text: string, index: number, markers: string): boolean {
   return markers !== "" && text.startsWith(markers, index) && !matchLengthAt(ADDRESS_AFTER_MARKER, text, index + markers.length);
 }
 
-/** The end of the address in `text`, or the place before `end` where the markers around the address close. */
-function endBeforeMarkers(text: string, from: number, end: number, markers: string): number {
+/**
+ * The end of the address in `text`, or the place before `end` where the markers around the address close.
+ * A place where they clearly close comes first. Without one, `*` and `~~` close at the first unclear place,
+ * and `_`, which is common inside addresses, gives null: the address's end is unknown.
+ */
+function endBeforeMarkers(text: string, from: number, end: number, markers: string): number | null {
   if (!markers) return end;
   const tail = text.slice(from, end);
+  let unclear = -1;
   for (let at = tail.indexOf(markers); at >= 0; at = tail.indexOf(markers, at + 1)) {
-    if (markersCloseAt(text, from + at, markers)) return from + at;
+    if (!markersCloseAt(text, from + at, markers)) continue;
+    if (!matchLengthAt(UNCLEAR_AFTER_MARKER, text, from + at + markers.length)) return from + at;
+    if (unclear < 0) unclear = from + at;
   }
-  return end;
+  if (unclear < 0) return end;
+  return markers.endsWith("_") ? null : unclear;
 }
 
 function validatedLinkHref(raw: string): string | null {
@@ -314,6 +331,15 @@ function isShortenedHost(text: string, authority: string, end: number): boolean 
 }
 
 /**
+ * The end of a refused address whose host ends at `hostEnd`, with its port, path and query.
+ * An address in those is not an address of its own.
+ */
+function refusedAddressEnd(text: string, hostEnd: number): number {
+  const from = hostEnd + matchLengthAt(PORT, text, hostEnd);
+  return /[/?#]/.test(text[from] ?? "") ? scanBalancedTail(text, from, "embedded") : hostEnd;
+}
+
+/**
  * Splits message text into plain-text and validated web-link parts without altering visible text.
  * Matches only explicit `http://`, `https://`, and `www.` addresses (validated via `sharedLinkTarget`).
  */
@@ -330,10 +356,13 @@ export function splitMessageText(text: string): MessageTextPart[] {
   }
   const matcher = new RegExp(URL_AUTHORITY.source, "gi");
   let cursor = 0;
-  // First `@`, `/`, `?`, `#` or whitespace at or after the last matched authority. It only moves forward.
+  // First `USERINFO_STOP` at or after the last matched authority. It only moves forward.
   let userinfoStop = -1;
   // End of a refused host, inside which a `www.` is not an address of its own.
   let refusedHostEnd = 0;
+  // Where the last address ended and the markers around it, which an address joined to it shares.
+  let lastEnd = -1;
+  let markers = "";
 
   for (;;) {
     const match = matcher.exec(text);
@@ -341,7 +370,10 @@ export function splitMessageText(text: string): MessageTextPart[] {
     const start = match.index;
     const authEnd = start + match[0].length;
     const isWww = WWW_PREFIX.test(match[0]);
-    if (!hasValidPrefixBoundary(text, start, isWww)) continue;
+    if (!hasValidPrefixBoundary(text, start, isWww)) {
+      matcher.lastIndex = refusedAddressEnd(text, authEnd);
+      continue;
+    }
     if (start < refusedHostEnd && isWww) continue;
     // `https://user!密码@example.com`: the text up to an `@` is credentials, and the host comes after it.
     if (userinfoStop < authEnd) {
@@ -354,14 +386,13 @@ export function splitMessageText(text: string): MessageTextPart[] {
     }
     if (!/:\d+$/.test(match[0]) && isShortenedHost(text, match[0], authEnd)) {
       refusedHostEnd = authEnd + matchLengthAt(HOST_RUN, text, authEnd);
-      // An address in the refused one's path or query is not an address of its own.
-      if (/[/?#]/.test(text[refusedHostEnd] ?? "")) matcher.lastIndex = scanBalancedTail(text, refusedHostEnd, "embedded");
+      matcher.lastIndex = Math.max(authEnd, refusedAddressEnd(text, refusedHostEnd));
       continue;
     }
     // Only a scheme, with no host this matcher knows.
     if (match[0].endsWith("/")) continue;
 
-    const markers = closingMarkers(text, start);
+    markers = closingMarkers(text, start) || (start === lastEnd + 1 ? markers : "");
     let scannedEnd = authEnd;
     if (authEnd < text.length) {
       const next = text.charCodeAt(authEnd);
@@ -379,8 +410,10 @@ export function splitMessageText(text: string): MessageTextPart[] {
     }
 
     matcher.lastIndex = scannedEnd;
-    const end =
-      scannedEnd === authEnd ? trimHostEnd(text, start, authEnd) : trimCandidateEnd(text, start, endBeforeMarkers(text, authEnd, scannedEnd, markers));
+    lastEnd = scannedEnd;
+    const addressEnd = endBeforeMarkers(text, authEnd, scannedEnd, markers);
+    if (addressEnd === null) continue;
+    const end = scannedEnd === authEnd ? trimHostEnd(text, start, authEnd) : trimCandidateEnd(text, start, addressEnd);
     if (end <= start) continue;
     const raw = text.slice(start, end);
     const href = validatedLinkHref(raw);
