@@ -68,6 +68,31 @@ pub(crate) fn retain(root: &Path, advance_days: &[i64]) -> Result<()> {
     Ok(())
 }
 
+/// Prints, as JSON by account, the work each account of a running hub still has
+/// queued: rows per kind of queued runtime note, and staged sync replies not yet
+/// applied under `stagedSync`. An account with nothing queued has an empty
+/// object. Reads as a second process, like `wal-probe`, and writes nothing.
+pub(crate) fn queued(root: &Path) -> Result<()> {
+    let mut accounts = BTreeMap::new();
+    for (id, agent) in account_agent_dirs(&root.join("hub"))? {
+        let db = open_read_only(&agent.join("control.sqlite"), "mode=ro")?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        let mut work: BTreeMap<String, u64> = wechat_store::audit_runtime(&db)?
+            .families
+            .into_iter()
+            .filter(|(_, usage)| usage.growth == "perJob")
+            .map(|(kind, usage)| (kind, usage.rows))
+            .collect();
+        let staged = staged_sync(&db)?;
+        if staged > 0 {
+            work.insert("stagedSync".to_owned(), staged);
+        }
+        accounts.insert(id, work);
+    }
+    println!("{}", json!(accounts));
+    Ok(())
+}
+
 fn run_pass(
     hub: &Path,
     account: &str,
@@ -123,6 +148,23 @@ fn collect_leftovers(
     Ok(())
 }
 
+fn open_read_only(database: &Path, mode: &str) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        format!("file:{}?{mode}", uri_path(database)),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+            | rusqlite::OpenFlags::SQLITE_OPEN_URI
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?)
+}
+
+fn staged_sync(db: &Connection) -> Result<u64> {
+    Ok(db.query_row(
+        "SELECT count(*) FROM apply_intents WHERE state!='projected'",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 fn audit_account(agent: &Path) -> Result<Value> {
     let database = agent.join("control.sqlite");
     let size = |suffix: &str| {
@@ -136,23 +178,13 @@ fn audit_account(agent: &Path) -> Result<Value> {
     } else {
         "mode=ro"
     };
-    let uri = format!("file:{}?{mode}", uri_path(&database));
-    let db = Connection::open_with_flags(
-        uri,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-            | rusqlite::OpenFlags::SQLITE_OPEN_URI
-            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
+    let db = open_read_only(&database, mode)?;
     let mut report = serde_json::to_value(wechat_store::audit_runtime(&db)?)?;
     report["fileBytes"] = json!(std::fs::metadata(&database)?.len());
     report["walBytes"] = json!(wal);
     report["journalBytes"] = json!(journal);
     // Staged sync replies, of messages and of Moments, not yet applied.
-    report["pendingSync"] = json!(db.query_row(
-        "SELECT count(*) FROM apply_intents WHERE state!='projected'",
-        [],
-        |r| r.get::<_, i64>(0),
-    )?);
+    report["pendingSync"] = json!(staged_sync(&db)?);
     report["storage"] = serde_json::to_value(wechat_store::read_storage_usage(&db)?)?;
     report["unknownByFamily"] = unknown_by_family(&db)?;
     report["tableBreakdown"] = table_breakdown(&db)?;
