@@ -457,6 +457,10 @@ const BY_MESSAGE: &[(&str, StatusCode)] = &[
     ("fold_requires_mute", StatusCode::CONFLICT),
     ("thread_session_unavailable", StatusCode::CONFLICT),
     ("token_limit_reached", StatusCode::CONFLICT),
+    // Starting a sign-in: this computer refused the daemon's files, so
+    // nothing was sent to WeChat.
+    ("local_storage_failed", StatusCode::SERVICE_UNAVAILABLE),
+    ("too_many_open_files", StatusCode::SERVICE_UNAVAILABLE),
     ("quote_target_unavailable", StatusCode::NOT_FOUND),
     // The job is not a send that may reuse its finished upload, or the account
     // is disconnected; the downloads route reports `media_disconnected` as 409.

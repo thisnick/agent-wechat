@@ -1,6 +1,7 @@
 use super::clawbot_sync::{Retry, RETRY_AFTER};
 use super::openim_sync::OpenImTrigger;
 use super::*;
+use crate::local_fault::ConnectionFailure;
 use wechat_error::codes;
 use wechat_protocol::favorites::FavoriteSyncScene;
 use wechat_protocol::openim::{ContactSyncScene, OPENIM_SELECTOR};
@@ -96,9 +97,20 @@ impl Core {
                     }
                     if let Err(error) = result {
                         if core.push_allowed(&account).unwrap_or(false) {
-                            let _ = core.store.append_event_once(&account,
-                                &format!("push:reconnecting:{}", wechat_store::unix_seconds() / 60),
-                                &wechat_store::Diagnostic::new(wechat_store::EventKind::AccountPush, json!({"state":"reconnecting","fallback":"heartbeat_polling","reason":if authentication_required(&error){"auth_required"}else{"connection_unavailable"}})));
+                            let event = wechat_store::Diagnostic::new(
+                                wechat_store::EventKind::AccountPush,
+                                json!({
+                                    "state": "reconnecting",
+                                    "fallback": "heartbeat_polling",
+                                    "reason": ConnectionFailure::of(&error).reason(),
+                                }),
+                            );
+                            let minute = wechat_store::unix_seconds() / 60;
+                            let _ = core.store.append_event_once(
+                                &account,
+                                &format!("push:reconnecting:{minute}"),
+                                &event,
+                            );
                         }
                     }
                     tokio::time::sleep(Duration::from_secs(backoff)).await;

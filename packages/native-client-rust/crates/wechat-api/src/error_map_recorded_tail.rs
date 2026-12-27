@@ -600,6 +600,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
         "thread_session_unavailable",
     ),
     (codes::TOKEN_LIMIT_REACHED, 409, "token_limit_reached"),
+    (codes::TOO_MANY_OPEN_FILES, 503, "too_many_open_files"),
     (
         codes::TRANSFER_STATUS_UNAVAILABLE,
         502,

@@ -4,12 +4,13 @@
 # `nullable` means JSON null is sent; a field that is not `required` is sometimes omitted. Clients must ignore kinds and fields they do not know.
 event account.connection | consumer, data AccountConnectionEvent | The connection to WeChat changed: a session was renewed, or the account needs to sign in again.
 event account.connection.authentication | string | `logged_out` when the account was signed out. Omitted otherwise.
+event account.connection.code | string, values too_many_open_files|local_storage_failed | The problem on this computer, with the `local_error` state. Omitted otherwise.
 event account.connection.renewal | object | The renewal tried before signing out, when one was. Omitted otherwise.
 event account.connection.renewal.outcome | string, required, values accepted|rejected|failed|not_sent|already_renewed | How the renewal ended.
 event account.connection.renewal.serviceCode | integer, required, nullable, format int32 | The code WeChat answered the renewal with, when it rejected it. Null otherwise.
 event account.connection.serviceCode | integer, nullable, format int32 | WeChat's service code, `-13` when it rejected the session. Null when the session was missing rather than rejected; omitted when unrelated to a rejection.
 event account.connection.source | string | The kind of request WeChat rejected. Omitted when unrelated to a rejection.
-event account.connection.state | string, required, values renewed|auth_required|connection_unavailable | What happened.
+event account.connection.state | string, required, values renewed|auth_required|connection_unavailable|local_error | What happened.
 event account.push | diagnostic, data untyped | The persistent connection to WeChat connected or is reconnecting.
 event account.settings_updated | consumer, data AccountSettingsUpdatedEvent | The account's daemon settings were changed.
 event account.settings_updated.accountId | string, required | ID of the account.

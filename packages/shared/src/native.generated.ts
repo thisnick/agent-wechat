@@ -7367,7 +7367,8 @@ unreadCountBefore: number,
  */
 wholeThread: boolean, };
 export type ProfileProjection = "complete" | "partial";
-export type ConnectionState = "renewed" | "auth_required" | "connection_unavailable";
+export type ConnectionState = "renewed" | "auth_required" | "connection_unavailable" | "local_error";
+export type LocalFault = "too_many_open_files" | "local_storage_failed";
 export type RenewalOutcome = "accepted" | "rejected" | "failed" | "not_sent" | "already_renewed";
 export type RenewalReport = {
 /**
@@ -7707,6 +7708,10 @@ export type AccountConnectionEvent = {
  * `logged_out` when the account was signed out. Omitted otherwise.
  */
 authentication?: string,
+/**
+ * The problem on this computer, with the `local_error` state. Omitted otherwise.
+ */
+code?: LocalFault,
 /**
  * The renewal tried before signing out, when one was. Omitted otherwise.
  */

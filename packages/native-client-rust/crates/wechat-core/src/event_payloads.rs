@@ -325,6 +325,9 @@ pub enum ConnectionState {
     AuthRequired,
     /// WeChat could not be reached.
     ConnectionUnavailable,
+    /// A problem on the computer the daemon runs on stopped it; `code` says
+    /// which.
+    LocalError,
 }
 
 /// How the one renewal attempt after a rejected session ended.
@@ -364,6 +367,10 @@ pub struct AccountConnectionEvent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authentication: Option<String>,
+    /// The problem on this computer, with the `local_error` state. Omitted otherwise.
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<crate::LocalFault>,
     /// The renewal tried before signing out, when one was. Omitted otherwise.
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]

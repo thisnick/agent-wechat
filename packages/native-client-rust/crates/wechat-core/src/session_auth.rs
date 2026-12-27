@@ -303,6 +303,7 @@ impl Core {
                     account,
                     &AccountConnectionEvent {
                         authentication: None,
+                        code: None,
                         renewal: None,
                         service_code: source.map(|_| Some(-13)),
                         source: source.map(str::to_owned),
@@ -424,6 +425,7 @@ impl Core {
         self.logout_local(account)?;
         let event = AccountConnectionEvent {
             authentication: Some("logged_out".into()),
+            code: None,
             renewal: renewal.map(|renewal| RenewalReport {
                 outcome: renewal.outcome,
                 service_code: renewal.service_code,

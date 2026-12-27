@@ -152,22 +152,9 @@ impl Store {
         Ok(())
     }
     pub(crate) fn is_fatal_control_error(error: &anyhow::Error) -> bool {
-        error.chain().any(|cause| {
-            cause.is::<std::io::Error>()
-                || matches!(
-                    cause.downcast_ref::<rusqlite::Error>(),
-                    Some(rusqlite::Error::SqliteFailure(err, _))
-                        if matches!(
-                            err.code,
-                            rusqlite::ErrorCode::DatabaseCorrupt
-                                | rusqlite::ErrorCode::NotADatabase
-                                | rusqlite::ErrorCode::SystemIoFailure
-                                | rusqlite::ErrorCode::DiskFull
-                                | rusqlite::ErrorCode::CannotOpen
-                                | rusqlite::ErrorCode::ReadOnly
-                        )
-                )
-        })
+        error
+            .chain()
+            .any(|cause| cause.is::<std::io::Error>() || crate::is_sqlite_storage_failure(cause))
     }
     #[track_caller]
     pub(crate) fn control<T>(

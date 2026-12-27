@@ -54,6 +54,8 @@ pub(crate) use queries::APPLY_INTENT_STREAMS_SQL;
 #[cfg(test)]
 mod schema_interface_tests;
 mod settings;
+mod storage_failure;
+pub use storage_failure::is_sqlite_storage_failure;
 mod store_counts;
 pub use store_counts::{
     AdmissionCounts, Database, ExecutedSql, Label, StoreCounts, TransactionKind, TransactionLabel,
