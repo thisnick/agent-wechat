@@ -83,7 +83,57 @@ function foldedWorld(sim) {
   });
 }
 
+/** Enough chats to scroll the list, "Club 12" being the newest. */
+function longChatList(sim) {
+  return sim.snapshot("long-chat-list", async () => {
+    await sim.addAccount(ACCOUNT);
+    await sim.signIn(ACCOUNT);
+    const clubs = [];
+    for (let number = 1; number <= 12; number += 1) {
+      await sim.advance(60);
+      const club = await sim.createGroup(`Club ${number}`, ["sim_mei", "sim_daniel"]);
+      await sim.inbound(club, "See you on Thursday", { sender: "sim_mei" });
+      await sim.settled(club, 2);
+      clubs.push(club);
+    }
+    return { clubs };
+  });
+}
+
 export const foldScenes = [
+  {
+    name: "chat-list-keeps-scroll",
+    route: "chats",
+    description: "A chat in view that gets a message moves to the top without taking the scrolled chat list along.",
+    viewports: ["desktop", "narrow"],
+    coveredBy: "chat-list",
+    setup: async (sim) => {
+      const { clubs } = await longChatList(sim);
+      const receive = async (number) => {
+        await sim.advance(60);
+        await sim.inbound(clubs[number - 1], "Bring a friend", { sender: "sim_mei" });
+      };
+      return { receive };
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      for (const number of [1, 12]) await expect(row(page, `Club ${number}`)).toContainText("See you on Thursday");
+    },
+    actions: async ({ page, expect, world }) => {
+      const list = page.locator(".chat-list");
+      const position = await list.evaluate((element) => {
+        element.scrollTop = 200;
+        return element.scrollTop;
+      });
+      for (const number of [7, 6, 5]) {
+        await expect(row(page, `Club ${number}`)).toBeInViewport();
+        await world.receive(number);
+        await expect(page.locator(".thread-list-item").first()).toContainText(`Club ${number}`);
+        await expect(row(page, `Club ${number}`)).toContainText("Bring a friend");
+        expect(await list.evaluate((element) => element.scrollTop), `list position after a message in Club ${number}`).toBe(position);
+      }
+    },
+  },
   {
     name: "minimized-groups-row",
     route: "chats",

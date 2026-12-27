@@ -1980,6 +1980,10 @@ button.video-poster:hover:not(:disabled) .video-play,
 .desktop-update-notice { position: fixed; z-index: 2000; right: 24px; bottom: 24px; max-width: min(440px, calc(100vw - 48px)); padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px #0003; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .desktop-update-notice small { flex-basis: 100%; color: var(--muted); }
 
+/* A chat with a new message moves to the top. Browsers would scroll the list along with it to hold their anchor row still. */
+.thread-list-item {
+  overflow-anchor: none;
+}
 .pinned-heading {
   padding: 12px 12px 3px;
   color: var(--muted);
