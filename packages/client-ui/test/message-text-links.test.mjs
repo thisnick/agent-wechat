@@ -147,7 +147,7 @@ test("splitMessageText never links bare domains, filenames, disallowed schemes, 
     "https://.example.com",
     "https://.a/foo",
     "https://example..com",
-    "https://bad_host.example.com",
+    "at https://bad_host.example.com",
     "https://foo%20bar.com",
     "https://foo~bar.com",
     "http://http://example.com",
@@ -268,6 +268,120 @@ test("splitMessageText handles English/Chinese punctuation, balanced parens, Chi
   assert.deepEqual(linkParts("(https://example.com::80);(https://b.example)"), [{ text: "https://b.example", href: "https://b.example/" }]);
 });
 
+test("splitMessageText links all of a message that is one address with non-ASCII characters", () => {
+  for (const [address, href] of [
+    ["https://zh.wikipedia.org/wiki/微信", "https://zh.wikipedia.org/wiki/%E5%BE%AE%E4%BF%A1"],
+    ["https://zh.wikipedia.org/wiki/微信_(app)", "https://zh.wikipedia.org/wiki/%E5%BE%AE%E4%BF%A1_(app)"],
+    ["https://zh.wikipedia.org/wiki/WeChat_(应用)", "https://zh.wikipedia.org/wiki/WeChat_(%E5%BA%94%E7%94%A8)"],
+    ["https://bücher.example/", "https://xn--bcher-kva.example/"],
+    ["https://例子.中国/", "https://xn--fsqu00a.xn--fiqs8s/"],
+    ["https://例子.中国:8080/路径?键=值#节", "https://xn--fsqu00a.xn--fiqs8s:8080/%E8%B7%AF%E5%BE%84?%E9%94%AE=%E5%80%BC#%E8%8A%82"],
+    ["www.例子.中国/a", "https://www.xn--fsqu00a.xn--fiqs8s/a"],
+    ["https://i❤.ws/", "https://xn--i-7iq.ws/"],
+    ["https://example.com/trail地图", "https://example.com/trail%E5%9C%B0%E5%9B%BE"],
+    ["https://example.com/s?q=微信支付&lang=中文", "https://example.com/s?q=%E5%BE%AE%E4%BF%A1%E6%94%AF%E4%BB%98&lang=%E4%B8%AD%E6%96%87"],
+    ["https://en.wikipedia.org/wiki/Mann–Whitney_U_test", "https://en.wikipedia.org/wiki/Mann%E2%80%93Whitney_U_test"],
+    ['https://example.com/s?q="exact"', "https://example.com/s?q=%22exact%22"],
+    ["https://my_host.example.com/a", "https://my_host.example.com/a"],
+  ]) {
+    assert.deepEqual(linkParts(address), [{ text: address, href }]);
+    assert.deepEqual(linkParts(` \n${address}\n`), [{ text: address, href }], "surrounding whitespace is not part of the address");
+  }
+
+  // Sentence punctuation, an emoji code or a second address means there is more than one address here.
+  const link = (address) => ({ text: address, href: new URL(address).href });
+  assert.deepEqual(linkParts("https://example.com/微信."), [link("https://example.com/微信")]);
+  assert.deepEqual(linkParts("https://example.com/trail地图。"), [link("https://example.com/trail")]);
+  assert.deepEqual(linkParts("https://example.com/docs，很好"), [link("https://example.com/docs")]);
+  assert.deepEqual(linkParts("https://example.com/docs[微笑]"), [link("https://example.com/docs")]);
+  assert.deepEqual(linkParts("https://a.example/x和https://b.example/y"), [link("https://a.example/x"), link("https://b.example/y")]);
+
+  // Text glued to an ASCII top-level domain can't be part of a real host.
+  assert.deepEqual(linkParts("https://example.com看看"), []);
+  assert.deepEqual(linkParts("https://用户:密码@example.com/a"), []);
+  assert.deepEqual(linkParts("https://user:密码@example.com/a"), []);
+});
+
+test("splitMessageText follows an embedded address into non-ASCII text only where it clearly continues", () => {
+  const link = (address) => ({ text: address, href: new URL(address).href });
+  for (const address of [
+    "https://zh.wikipedia.org/wiki/微信",
+    "https://zh.wikipedia.org/wiki/微信_(app)",
+    "https://zh.wikipedia.org/wiki/WeChat_(应用)",
+    "https://zh.wikipedia.org/wiki/让·雷诺",
+    "https://example.com/s?q=微信支付&lang=中文",
+    "https://example.com/s?a=1&键=2",
+    "https://example.com/docs#安装",
+    "https://example.com#安装",
+    "https://example.com/trail-地图/v2",
+    "https://example.com/%E5%BE%AE信",
+    "https://ja.wikipedia.org/wiki/東京タワー",
+    "https://example.com/𠮷野家",
+  ]) {
+    for (const [before, after] of [
+      ["见 ", " 好"],
+      ["见", "。好"],
+      ["见（", "）好"],
+      ["见(", ")好"],
+      ["《", "》、还有"],
+      ["See ", ", ok"],
+      ["看 ", "\u200b好"],
+    ]) {
+      assert.deepEqual(linkParts(before + address + after), [link(address)], before + address + after);
+    }
+  }
+
+  // After an ordinary letter or digit the text is the sentence's.
+  assert.deepEqual(linkParts("看https://example.com/trail地图 好"), [link("https://example.com/trail")]);
+  assert.deepEqual(linkParts("看https://example.com/v2版本 好"), [link("https://example.com/v2")]);
+  assert.deepEqual(linkParts("看https://example.com/(官网) 好"), [link("https://example.com/")]);
+  assert.deepEqual(linkParts("看https://example.com/微信[微笑] 好"), [link("https://example.com/微信")]);
+  // A second address glued on after non-ASCII text is still its own link.
+  assert.deepEqual(linkParts("https://a.example/微信https://b.example/支付 好"), [link("https://a.example/微信"), link("https://b.example/支付")]);
+
+  // Never a link to the first part of a longer host.
+  for (const input of [
+    "见 https://bücher.example/ 好",
+    "见 https://例子.中国/ 好",
+    "见 https://www.bücher.example/ 好",
+    "见 www.bücher.example 好",
+    "看https://example.com这个网站 好",
+    "见 https://büwww.example.com 好",
+    "见 https://例子www.example.com 好",
+    "见 https://i❤.ws 好",
+    "见 https://exam\u00adple.com 好",
+    "见 https://user:密码@example.com 好",
+  ]) {
+    assert.deepEqual(linkParts(input), [], input);
+  }
+  assert.deepEqual(linkParts("https://bücher.example/ 和 https://example.org/b"), [link("https://example.org/b")]);
+  assert.deepEqual(linkParts("看https://a.example和https://b.example/x 好"), [link("https://b.example/x")]);
+  assert.deepEqual(linkParts("看https://example.com😀 好"), [{ text: "https://example.com", href: "https://example.com/" }]);
+  assert.deepEqual(linkParts("https://example.com,请联系a@example.org 好"), [{ text: "https://example.com", href: "https://example.com/" }]);
+});
+
+/** Characters read one at a time or matched by a pattern while `split` runs, to catch repeated rescanning. */
+function countWork(split) {
+  const { charCodeAt } = String.prototype;
+  const { exec } = RegExp.prototype;
+  let work = 0;
+  String.prototype.charCodeAt = function (index) {
+    work++;
+    return charCodeAt.call(this, index);
+  };
+  RegExp.prototype.exec = function (text) {
+    const match = exec.call(this, text);
+    work += 1 + (match?.[0].length ?? 0);
+    return match;
+  };
+  try {
+    return { parts: split(), work };
+  } finally {
+    String.prototype.charCodeAt = charCodeAt;
+    RegExp.prototype.exec = exec;
+  }
+}
+
 test("splitMessageText handles very long URLs and very long hostile messages in linear time", () => {
   const longUrl = `https://example.com/${"segment/".repeat(60)}file?token=${"a".repeat(200)}`;
   assert.deepEqual(linkParts(`See ${longUrl} now`), [{ text: longUrl, href: longUrl }]);
@@ -281,14 +395,21 @@ test("splitMessageText handles very long URLs and very long hostile messages in 
     `${"https://user:pass@www.example.com ".repeat(3_000)}`,
     `${"www.notadomain. ".repeat(6_000)}`,
     `${"中文文本没有链接。".repeat(12_000)}https://example.com/end。`,
+    `https://example.com/${"微信".repeat(50_000)}`,
+    `https://${"例".repeat(100_000)}`,
+    `https://${"❤".repeat(100_000)} `,
+    `https://example.com/${"微信(".repeat(30_000)} 好`,
+    `${"https://例子".repeat(12_000)} 好`,
+    `${"www.a例".repeat(20_000)} 好`,
+    `${"www.a.com:中".repeat(12_000)} 好`,
+    `${"https://a.example/微信".repeat(6_000)} 好`,
+    `${"https://a.example/微_[信".repeat(5_000)}。`,
   ];
-  const started = performance.now();
   for (const input of hostileInputs) {
-    const parts = splitMessageText(input);
+    const { parts, work } = countWork(() => splitMessageText(input));
     assert.equal(parts.map((part) => part.text).join(""), input);
+    assert.ok(work < input.length * 20, `${work} characters examined for ${input.length} in ${JSON.stringify(input.slice(0, 40))}`);
   }
-  const elapsedMs = performance.now() - started;
-  assert.ok(elapsedMs < 500, `expected linear-time splitting under 500ms, took ${elapsedMs.toFixed(1)}ms`);
 });
 
 test("MessageText preserves exact visible text, emoji aliases outside links, and partial-quote offset mapping", async () => {
@@ -360,6 +481,28 @@ test("MessageText preserves exact visible text, emoji aliases outside links, and
       assert.equal(inner?.text, linkText.slice(4, 10));
     } finally {
       await rendered.unmount();
+    }
+  }
+
+  // Previews, the bubble and the selection mapping must agree on where an address ends.
+  for (const source of [
+    "https://zh.wikipedia.org/wiki/微信_(app)[微笑]",
+    "见https://example.com/微信[微笑]。[Smile]好",
+    "见 https://example.com/s?q=[微笑]&a=中文 [Smile]",
+    "https://bücher.example/[Smile] [Lol]",
+    "https://example.com/trail地图[微笑]",
+    "https://example.com看看[微笑]",
+  ]) {
+    const view = await render(createElement(MessageText, { text: source }));
+    try {
+      const shown = textOf(view.container);
+      assert.equal(shown, emojiText(source));
+      assert.deepEqual(mapRenderedSelectionToSource(source, 0, shown.length), { start: 0, end: source.length, text: source });
+      const tail = mapRenderedSelectionToSource(source, shown.length - 1, shown.length);
+      assert.equal(tail?.end, source.length);
+      assert.ok(source.endsWith(tail.text) && tail.text.length < source.length);
+    } finally {
+      await view.unmount();
     }
   }
 
@@ -565,6 +708,28 @@ test("Message, Pending, ChatHistoryViewer, MessageTranslationPanel, and VoiceTra
     assert.equal(textOf(links[0]), "https://mp.weixin.qq.com/s/synthetic-article");
   } finally {
     await articleTextView.unmount();
+  }
+
+  // A Group Note's own text links addresses, whether it is the message body or rebuilt from the summary.
+  for (const body of ["Trip https://example.com/trip\n1. Mei", ""]) {
+    const note = {
+      ...baseMsg,
+      id: "m-note",
+      type: WECHAT_MESSAGE_TYPE.APP,
+      appMessageType: WECHAT_APP_SUBTYPE.GROUP_NOTE,
+      body,
+      summary: { kind: "group_note", noteId: "n1", title: "Trip https://example.com/trip", format: "", extra: "", entries: [{ text: "Mei" }] },
+    };
+    const view = await render(createElement(Message, { message: note, connection, name: () => "Mei" }));
+    try {
+      const links = findByTag(view.container, "a");
+      assert.deepEqual(
+        links.map((link) => link.getAttribute("href")),
+        ["https://example.com/trip"],
+      );
+    } finally {
+      await view.unmount();
+    }
   }
 
   // System notices and recalled messages never linkify

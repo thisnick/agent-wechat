@@ -1,5 +1,5 @@
 import { Fragment, type MouseEvent, useMemo } from "react";
-import { emojiText } from "./emoji-text.ts";
+import { emojiTextPart } from "./emoji-text.ts";
 import { splitMessageText } from "./message-text-links.ts";
 import "./message-text.css";
 
@@ -40,7 +40,7 @@ export function MessageText({ text, emoji = true }: { text: string; emoji?: bool
             {part.text}
           </a>
         ) : (
-          <Fragment key={part.start}>{emoji ? emojiText(part.text) : part.text}</Fragment>
+          <Fragment key={part.start}>{emoji ? emojiTextPart(part.text) : part.text}</Fragment>
         ),
       )}
     </>

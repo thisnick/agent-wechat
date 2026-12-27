@@ -6,16 +6,28 @@ import { splitMessageText } from "./message-text-links.ts";
 const escaped = Object.keys(aliases)
   .sort((a, b) => b.length - a.length)
   .map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+// The address alternative keeps codes inside an address that is not linked, such as one with credentials.
 const tokens = new RegExp(`(?:[hH][tT][tT][pP][sS]?:\\/\\/|[wW][wW][wW]\\.)[^\\s<>\\u3000-\\u303f\\uff00-\\uffef\\u2018-\\u2027]+|${escaped.join("|")}`, "g");
 const catalog: Readonly<Record<string, string>> = aliases;
 
-export function emojiText(text: string): string {
+const mayHaveAddress = /https?:\/\/|www\./i;
+
+/** Replaces emoji codes in one plain-text part of `splitMessageText`. */
+export function emojiTextPart(text: string): string {
   return text.replace(tokens, (token) => catalog[token] ?? token);
+}
+
+/** Replaces emoji codes outside web addresses, which end where `MessageText` ends its links. */
+export function emojiText(text: string): string {
+  if (!mayHaveAddress.test(text)) return emojiTextPart(text);
+  return splitMessageText(text)
+    .map((part) => (part.kind === "link" ? part.text : emojiTextPart(part.text)))
+    .join("");
 }
 
 /**
  * Map a UTF-16 selection range `[renderedStart, renderedEnd]` inside a rendered `MessageText`
- * (`splitMessageText` + `emojiText` on plain-text segments) back to exact source offsets in `source`.
+ * (`splitMessageText` + `emojiTextPart` on plain-text segments) back to exact source offsets in `source`.
  * Selecting any part of a display-only emoji glyph expands cleanly to its full `[Alias]` source token.
  */
 export function mapRenderedSelectionToSource(source: string, renderedStart: number, renderedEnd: number): { start: number; end: number; text: string } | null {

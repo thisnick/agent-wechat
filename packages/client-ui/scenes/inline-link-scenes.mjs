@@ -7,6 +7,7 @@ const LONG_URL = "https://example.com/archive/2026/autumn/weekend-itinerary/very
 const INCOMING_MIXED = "See https://en.wikipedia.org/wiki/WeChat_(app) and www.example.org/guide! Plain example.com and notes.txt stay text.";
 const OUTGOING_CJK = "看看https://example.com/trail地图，还有（www.example.org/pack）。[Smile]";
 const INCOMING_LONG = `Full schedule: ${LONG_URL}`;
+const INCOMING_WHOLE = "https://zh.wikipedia.org/wiki/微信";
 const OUTGOING_REPLY = "Updated notes at https://example.com/notes/saturday";
 
 async function seedInlineLinks(sim) {
@@ -24,19 +25,23 @@ async function seedInlineLinks(sim) {
   await sim.advance(25);
   await sim.inbound(world.mei, INCOMING_LONG);
   await sim.advance(25);
+  await sim.inbound(world.mei, INCOMING_WHOLE);
+  await sim.advance(25);
   await sim.inbound(world.mei, OUTGOING_REPLY, { self: true, replyTo: mixed.serverId });
-  const settled = await sim.settled(world.mei, before.length + 4);
+  const settled = await sim.settled(world.mei, before.length + 5);
 
   const cjk = settled.find((m) => m.body === OUTGOING_CJK);
   const longMsg = settled.find((m) => m.body === INCOMING_LONG);
+  const wholeMsg = settled.find((m) => m.body === INCOMING_WHOLE);
   const reply = settled.find((m) => m.body === OUTGOING_REPLY);
-  if (!cjk || !longMsg || !reply) throw new Error("Failed to locate seeded inline-link messages");
+  if (!cjk || !longMsg || !wholeMsg || !reply) throw new Error("Failed to locate seeded inline-link messages");
 
   return {
     ...world,
     mixedId: mixed.id,
     cjkId: cjk.id,
     longId: longMsg.id,
+    wholeId: wholeMsg.id,
     replyId: reply.id,
   };
 }
@@ -82,6 +87,11 @@ async function assertInlineLinksRendered(page, expect, world) {
   });
   expect(fitsBubble, "long URL wraps within its bubble without horizontal overflow").toBe(true);
 
+  // An address that is the whole message keeps its Chinese path.
+  const wholeLink = page.locator(`article[data-message-id="${world.wholeId}"] a.message-inline-link`);
+  await expect(wholeLink).toHaveText(INCOMING_WHOLE);
+  await expect(wholeLink).toHaveAttribute("href", "https://zh.wikipedia.org/wiki/%E5%BE%AE%E4%BF%A1");
+
   // Reply body links its own URL while its quoted preview keeps URLs as plain text.
   await expect(replyArticle.locator(".quote-preview a")).toHaveCount(0);
   const replyLinks = replyArticle.locator("a.message-inline-link");
@@ -95,7 +105,7 @@ export const inlineLinkScenes = [
     name: "chat-inline-links",
     route: "chat",
     description:
-      "Incoming and outgoing messages with inline web links, Chinese punctuation boundaries, balanced parentheses, a wrapping long address, and a quoted reply whose preview stays plain text.",
+      "Incoming and outgoing messages with inline web links, Chinese punctuation boundaries, balanced parentheses, a wrapping long address, an address with a Chinese path, and a quoted reply whose preview stays plain text.",
     viewports: ["desktop", "narrow"],
     setup: inlineLinksWorld,
     target: (world) => ({ account: ACCOUNT.id, thread: world.mei }),
