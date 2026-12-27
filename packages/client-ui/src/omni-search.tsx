@@ -30,6 +30,7 @@ export function OmniSearchHost({
   account,
   here,
   scope,
+  connected = true,
   requests,
   contacts = [],
   officialAccounts = [],
@@ -46,6 +47,7 @@ export function OmniSearchHost({
   account: string;
   here: { server: string; account: string };
   scope: string | null;
+  connected?: boolean;
   requests: NativeContactRequest[];
   contacts?: NativeContact[];
   officialAccounts?: OfficialAccount[];
@@ -134,6 +136,7 @@ export function OmniSearchHost({
           account={account}
           here={here}
           initialScope={scope}
+          connected={connected}
           requests={requests}
           contacts={contacts}
           suspended={suspended}

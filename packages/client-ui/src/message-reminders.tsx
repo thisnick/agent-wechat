@@ -40,8 +40,8 @@ import type { HubSession } from "./session.ts";
 import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
 import { Spinner } from "./primitives/spinner.tsx";
-import { readableError } from "./readable-error.ts";
-import { Icon } from "./ui.tsx";
+import { isUnsupportedHubRoute, readableError } from "./readable-error.ts";
+import { Icon, Notice, NoticeDescription, NoticeTitle } from "./ui.tsx";
 import { useDismissableLayer } from "./use-dismissable-layer.ts";
 
 const NOOP_SUBSCRIBE = () => () => {};
@@ -353,7 +353,12 @@ export function RemindersHeaderButton({
             {state.removeError}
           </p>
         )}
-        {state.loading && activeItems.length === 0 ? (
+        {state.routeUnsupported && activeItems.length === 0 ? (
+          <Notice>
+            <NoticeTitle>{t("messageReminders.hubUpdateTitle")}</NoticeTitle>
+            <NoticeDescription>{t("messageReminders.hubUpdateDescription")}</NoticeDescription>
+          </Notice>
+        ) : state.loading && activeItems.length === 0 ? (
           <div className="reminders-status-row" role="status">
             <Spinner size="xs" tone="accent" />
             <span>{t("messageReminders.loading")}</span>
@@ -466,6 +471,7 @@ export function SetReminderDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [uncertain, setUncertain] = useState(false);
+  const [routeUnsupported, setRouteUnsupported] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -487,6 +493,7 @@ export function SetReminderDialog({
     if (nextDate !== dateValue || nextTime !== timeValue) {
       setError("");
       setUncertain(false);
+      setRouteUnsupported(false);
     }
   }
 
@@ -497,6 +504,7 @@ export function SetReminderDialog({
     if (validationError || !chosen) {
       setError(validationError ?? t("messageReminders.invalidTime"));
       setUncertain(false);
+      setRouteUnsupported(false);
       return;
     }
     abortRef.current?.abort();
@@ -505,6 +513,7 @@ export function SetReminderDialog({
     setBusy(true);
     setError("");
     setUncertain(false);
+    setRouteUnsupported(false);
     try {
       await connection.messageReminders.add(accountId, message.id, toRfc3339Utc(chosen), controller.signal);
       if (controller.signal.aborted) return;
@@ -512,7 +521,9 @@ export function SetReminderDialog({
       onSaved();
     } catch (err) {
       if (controller.signal.aborted) return;
-      if (isUncertainReminderError(err)) {
+      if (isUnsupportedHubRoute(err)) {
+        setRouteUnsupported(true);
+      } else if (isUncertainReminderError(err)) {
         setUncertain(true);
         setError(t("messageReminders.uncertain"));
       } else if (err instanceof NativeApiError && err.status === 403) {
@@ -562,6 +573,7 @@ export function SetReminderDialog({
               setDateValue(event.target.value);
               setError("");
               setUncertain(false);
+              setRouteUnsupported(false);
             }}
           />
         </label>
@@ -577,10 +589,18 @@ export function SetReminderDialog({
               setTimeValue(event.target.value);
               setError("");
               setUncertain(false);
+              setRouteUnsupported(false);
             }}
           />
         </label>
       </div>
+
+      {routeUnsupported && (
+        <Notice>
+          <NoticeTitle>{t("messageReminders.hubUpdateTitle")}</NoticeTitle>
+          <NoticeDescription>{t("messageReminders.hubUpdateDescription")}</NoticeDescription>
+        </Notice>
+      )}
 
       {error && (
         <div className={`reminder-dialog-alert${uncertain ? " is-uncertain" : ""}`} role="alert">

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { NativeApiError } from "@agent-wechat/shared";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { OfficialAccountActionError, shouldResetFollowAttemptKey } from "../src/official-accounts/official-account-error.ts";
@@ -166,11 +167,14 @@ function createFakeConnection(client) {
     emitEvent(event, account = "acc-1") {
       for (const fn of eventListeners) fn(event, account);
     },
+    emitEventGap(account = "acc-1") {
+      for (const fn of gapListeners) fn(account);
+    },
   };
 }
 
-function OfficialAccountsHarness({ connection, selectedId, onChange }) {
-  onChange(useOfficialAccounts({ connection, account: "acc-1", active: true, selectedId }));
+function OfficialAccountsHarness({ connection, selectedId, connected = true, onChange }) {
+  onChange(useOfficialAccounts({ connection, account: "acc-1", active: true, selectedId, connected }));
   return null;
 }
 
@@ -616,6 +620,346 @@ test("useOfficialAccounts handles follow, unfollow, star, rejected serviceCode, 
   });
   assert.equal(unfollowed, true);
   assert.ok(!latest.accounts.some((a) => a.id === "gh_alpha"));
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts distinguishes older hub 404s from coded 404s, 5xx errors, and per-item 404s, and recovers after upgrade", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let mode = "old_hub";
+  let listCalls = 0;
+  let feedCalls = 0;
+  let itemCalls = 0;
+
+  const client = {
+    async officialAccounts() {
+      listCalls += 1;
+      if (mode === "old_hub") throw new NativeApiError(404, "request_failed");
+      if (mode === "coded_404") throw new NativeApiError(404, "account_not_found");
+      if (mode === "server_500") throw new NativeApiError(500, "request_failed");
+      if (mode === "empty_list") return { items: [], total: 0 };
+      return { items: [makeAccount("gh_alpha", "Alpha OA")], total: 1 };
+    },
+    async officialAccount(_account, id) {
+      itemCalls += 1;
+      if (mode === "empty_list") throw new NativeApiError(404, "request_failed");
+      return makeAccount(id, "Alpha OA");
+    },
+    async officialAccountsFeed() {
+      feedCalls += 1;
+      if (mode === "old_hub") throw new NativeApiError(404, "request_failed");
+      if (mode === "coded_404") throw new NativeApiError(404, "account_not_found");
+      if (mode === "server_500") throw new NativeApiError(500, "request_failed");
+      if (mode === "empty_list") return { items: [], nextCursor: undefined };
+      return { items: [makeFeedItem("m_1", "gh_alpha", "Post After Upgrade")], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    latest = value;
+  };
+  const root = createRoot(container);
+
+  // 1. Plain 404 on an older hub (< 4.17.0) marks routeUnsupported without error cards or per-item lookup.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_alpha", onChange }));
+  });
+  assert.equal(latest.routeUnsupported, true);
+  assert.equal(latest.accountsError, null);
+  assert.equal(latest.feedError, null);
+  assert.deepEqual(latest.accounts, []);
+  assert.deepEqual(latest.feedItems, []);
+  assert.equal(itemCalls, 0);
+
+  // Live contact/message events must not spam 404s while routeUnsupported is set.
+  const listBeforeEvents = listCalls;
+  const feedBeforeEvents = feedCalls;
+  await act(async () => {
+    connection.emitEvent({ kind: "contact.updated", data: { contactId: "gh_alpha", source: "remote_sync" } });
+    connection.emitEvent({ kind: "message.committed", data: { threadId: "gh_alpha", messageId: "m_9", direction: "inbound", origin: "live" } });
+  });
+  assert.equal(listCalls, listBeforeEvents);
+  assert.equal(feedCalls, feedBeforeEvents);
+
+  // 2. Refresh after upgrading the hub recovers both list and feed.
+  mode = "upgraded";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(latest.accountsError, null);
+  assert.equal(latest.feedError, null);
+  assert.deepEqual(
+    latest.accounts.map((a) => a.id),
+    ["gh_alpha"],
+  );
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_1"],
+  );
+
+  // 3. Reconnecting via event gap after an upgrade also clears routeUnsupported.
+  mode = "old_hub";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, true);
+  mode = "upgraded";
+  await act(async () => {
+    connection.emitEventGap("acc-1");
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(latest.accounts.length, 1);
+  assert.equal(latest.feedItems.length, 1);
+
+  // 4. Coded 404 keeps ordinary error state (not treated as an older hub).
+  mode = "coded_404";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.ok(latest.accountsError);
+  assert.ok(latest.feedError);
+
+  // 5. 5xx errors keep ordinary error state (not treated as an older hub).
+  mode = "server_500";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.ok(latest.accountsError);
+  assert.ok(latest.feedError);
+
+  // 6. A per-item 404 when the collection routes succeeded must never be treated as an older hub.
+  mode = "empty_list";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(itemCalls > 0, true);
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(latest.selectedAccount, null);
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts still fetches a deep-linked account when the first list load fails with 5xx", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let itemCalls = 0;
+  const deepLinked = makeAccount("gh_deeplink", "Deep Linked OA");
+  const client = {
+    async officialAccounts() {
+      throw new NativeApiError(503, "service_unavailable");
+    },
+    async officialAccount(_account, id) {
+      itemCalls += 1;
+      assert.equal(id, "gh_deeplink");
+      return deepLinked;
+    },
+    async officialAccountsFeed() {
+      return { items: [makeFeedItem("m_dl", "gh_deeplink", "Deep Link Article")], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const root = createRoot(container);
+
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_deeplink", onChange: (v) => (latest = v) }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+
+  assert.equal(latest.routeUnsupported, false);
+  assert.ok(latest.accountsError);
+  assert.equal(itemCalls, 1);
+  assert.equal(latest.selectedAccount?.id, "gh_deeplink");
+  assert.equal(latest.selectedAccount?.displayName, "Deep Linked OA");
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts keeps a loaded deep-linked profile card when a silent list refresh fails and later recovers", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let listMode = "ok";
+  let listCalls = 0;
+  let itemCalls = 0;
+  let sawLoadingDuringSilent = false;
+  let inSilentPhase = false;
+  const deepLinked = makeAccount("gh_unfollowed", "Unfollowed OA");
+
+  const client = {
+    async officialAccounts() {
+      listCalls += 1;
+      if (listMode === "fail_503") throw new NativeApiError(503, "service_unavailable");
+      return { items: [makeAccount("gh_other", "Other OA")], total: 1 };
+    },
+    async officialAccount(_account, id) {
+      itemCalls += 1;
+      assert.equal(id, "gh_unfollowed");
+      return deepLinked;
+    },
+    async officialAccountsFeed() {
+      return { items: [], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    if (inSilentPhase && value.accountsLoading) sawLoadingDuringSilent = true;
+    latest = value;
+  };
+  const root = createRoot(container);
+
+  // 1. Initial list succeeds (without gh_unfollowed) -> per-item fallback loads profile card once.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_unfollowed", onChange }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(listCalls, 1);
+  assert.equal(itemCalls, 1);
+  assert.equal(latest.selectedAccount?.id, "gh_unfollowed");
+  assert.equal(latest.accountsError, null);
+
+  // 2. Background silent refresh fails with 503 -> card stays, accountsLoading stays false, no second item request.
+  inSilentPhase = true;
+  listMode = "fail_503";
+  await act(async () => {
+    connection.emitEvent({ kind: "contact.updated", data: { contactId: "gh_other", source: "remote_sync" } });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(listCalls, 2);
+  assert.equal(sawLoadingDuringSilent, false);
+  assert.ok(latest.accountsError);
+  assert.equal(latest.selectedAccount?.id, "gh_unfollowed");
+  assert.equal(itemCalls, 1);
+
+  // 3. Background silent refresh recovers -> error clears, card stays, still no second item request.
+  listMode = "ok";
+  await act(async () => {
+    connection.emitEvent({ kind: "contact.updated", data: { contactId: "gh_other", source: "remote_sync" } });
+    await new Promise((r) => setTimeout(r, 20));
+  });
+  assert.equal(listCalls, 3);
+  assert.equal(sawLoadingDuringSilent, false);
+  assert.equal(latest.accountsError, null);
+  assert.equal(latest.selectedAccount?.id, "gh_unfollowed");
+  assert.equal(itemCalls, 1);
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts rechecks once on reconnect while routeUnsupported is set, without looping against an older hub", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let upgraded = false;
+  let listCalls = 0;
+  let feedCalls = 0;
+  const client = {
+    async officialAccounts() {
+      listCalls += 1;
+      if (!upgraded) throw new NativeApiError(404, "request_failed");
+      return { items: [makeAccount("gh_alpha", "Alpha OA")], total: 1 };
+    },
+    async officialAccount(_account, id) {
+      return makeAccount(id, "Alpha OA");
+    },
+    async officialAccountsFeed() {
+      feedCalls += 1;
+      if (!upgraded) throw new NativeApiError(404, "request_failed");
+      return { items: [makeFeedItem("m_1", "gh_alpha", "Upgraded Post")], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    latest = value;
+  };
+  const root = createRoot(container);
+
+  // Initial load on older hub -> unsupported, exactly 1 list + 1 feed call.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: true, onChange }));
+  });
+  assert.equal(latest.routeUnsupported, true);
+  assert.equal(listCalls, 1);
+  assert.equal(feedCalls, 1);
+
+  // Disconnect -> no requests.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: false, onChange }));
+  });
+  assert.equal(listCalls, 1);
+  assert.equal(feedCalls, 1);
+
+  // Reconnect while hub is still old -> rechecks once, stays unsupported, no request loop.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: true, onChange }));
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  assert.equal(latest.routeUnsupported, true);
+  assert.equal(listCalls, 2);
+  assert.equal(feedCalls, 2);
+
+  // Disconnect, upgrade hub, reconnect -> rechecks once and clears notice with loaded data.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: false, onChange }));
+  });
+  upgraded = true;
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: null, connected: true, onChange }));
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(listCalls, 3);
+  assert.equal(feedCalls, 3);
+  assert.deepEqual(
+    latest.accounts.map((a) => a.id),
+    ["gh_alpha"],
+  );
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_1"],
+  );
 
   await act(async () => {
     root.unmount();

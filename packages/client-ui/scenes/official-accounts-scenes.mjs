@@ -129,4 +129,31 @@ export const officialAccountsScenes = [
       await expect(dialog.getByRole("button", { name: "Follow", exact: true })).toBeVisible();
     },
   },
+  {
+    name: "official-accounts-older-hub",
+    route: "official-accounts",
+    description:
+      "Official Accounts screen connected to an older hub without Official Accounts routes, showing one update notice without error cards or an empty list.",
+    viewports: ["desktop", "narrow"],
+    setup: standardWorld,
+    prepare: async ({ page }) => {
+      await page.route(/\/v1\/accounts\/[^/]+\/official-accounts(?:\/feed)?(?:\?.*)?$/, (route) =>
+        route.fulfill({ status: 404, contentType: "text/plain", body: "" }),
+      );
+    },
+    target: () => ({ account: ACCOUNT.id }),
+    ready: async ({ page, expect }) => {
+      await expect(page.getByRole("heading", { name: "Official Accounts", exact: true })).toBeVisible();
+      const notice = page.locator(".notice:visible");
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toContainText("Official Accounts need a newer agent-wechat hub");
+      await expect(notice).toContainText("Update the hub to 4.17.0 or later.");
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await expect(page.locator(".oa-sidebar .search-trigger")).toHaveCount(0);
+      await expect(page.locator(".oa-sidebar .filter-chip")).toHaveCount(0);
+      await expect(page.getByText("0 accounts")).toHaveCount(0);
+      await expect(page.getByText("No followed Official Accounts saved yet.")).toHaveCount(0);
+    },
+  },
 ];

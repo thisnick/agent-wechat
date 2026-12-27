@@ -232,6 +232,7 @@ export function OfficialAccountsWorkspace({
     selectedId != null && officialAccounts.mutatingAction?.accountId === selectedId && officialAccounts.mutatingAction.kind === "unfollow";
   const activeConfirmUnfollow =
     confirmUnfollow && confirmUnfollow.account === here.account && confirmUnfollow.target.id === selectedId ? confirmUnfollow.target : null;
+  const sameLoadError = Boolean(officialAccounts.accountsError && officialAccounts.feedError && officialAccounts.accountsError === officialAccounts.feedError);
 
   return (
     <main className="workspace oa-workspace">
@@ -262,116 +263,125 @@ export function OfficialAccountsWorkspace({
 
       <div className="oa-scroll">
         <div className="oa-canvas">
-          {officialAccounts.accountsError && (
-            <Notice tone="error">
-              <NoticeTitle>{t("officialAccounts.couldntLoadList")}</NoticeTitle>
-              <NoticeDescription>{officialAccounts.accountsError}</NoticeDescription>
-              <NoticeAction>
-                <button type="button" onClick={officialAccounts.reloadAll}>
-                  {t("officialAccounts.retry")}
-                </button>
-              </NoticeAction>
-            </Notice>
-          )}
-
-          {selectedId && selected && (
-            <OfficialAccountProfileCard
-              connection={connection}
-              accountId={here.account}
-              officialAccount={selected}
-              refreshing={refreshingSelected}
-              starring={starringSelected}
-              unfollowing={unfollowingSelected}
-              onRefresh={() => void officialAccounts.refreshAccount(selected.id)}
-              onToggleStar={() => void officialAccounts.toggleStarAccount(selected.id, !selected.starred)}
-              onRequestUnfollow={() => setConfirmUnfollow({ account: here.account, target: selected })}
-              onOpenChat={() => onOpenChat(selected.id)}
-            />
-          )}
-
-          {selectedId && !selected && !officialAccounts.selectedAccountLoading && !officialAccounts.accountsError && (
-            <Notice tone="error">
-              <NoticeTitle>{t("officialAccounts.accountNotFound")}</NoticeTitle>
-            </Notice>
-          )}
-
-          {officialAccounts.mutationError && (
-            <Notice tone="error">
-              <NoticeTitle>
-                {officialAccounts.mutationError.kind === "unfollow" ? t("officialAccounts.couldntUnfollow") : t("officialAccounts.couldntUpdateStar")}
-              </NoticeTitle>
-              <NoticeDescription>{officialAccounts.mutationError.message}</NoticeDescription>
-              <NoticeAction>
-                <button type="button" onClick={officialAccounts.clearMutationError}>
-                  {t("main.dismiss")}
-                </button>
-              </NoticeAction>
-            </Notice>
-          )}
-
-          {officialAccounts.refreshError && (
-            <Notice tone="error">
-              <NoticeTitle>{t("officialAccounts.couldntRefresh")}</NoticeTitle>
-              <NoticeDescription>{officialAccounts.refreshError}</NoticeDescription>
-              <NoticeAction>
-                <button type="button" onClick={officialAccounts.clearRefreshFeedback}>
-                  {t("main.dismiss")}
-                </button>
-              </NoticeAction>
-            </Notice>
-          )}
-
-          {officialAccounts.refreshNotice && (
+          {officialAccounts.routeUnsupported ? (
             <Notice>
-              <NoticeDescription>{t("officialAccounts.refreshedNotice")}</NoticeDescription>
+              <NoticeTitle>{t("officialAccounts.hubUpdateTitle")}</NoticeTitle>
+              <NoticeDescription>{t("officialAccounts.hubUpdateDescription")}</NoticeDescription>
             </Notice>
-          )}
-
-          {officialAccounts.feedError ? (
-            <Notice tone="error">
-              <NoticeTitle>{t("officialAccounts.couldntLoadFeed")}</NoticeTitle>
-              <NoticeDescription>{officialAccounts.feedError}</NoticeDescription>
-              <NoticeAction>
-                <button type="button" onClick={officialAccounts.reloadAll}>
-                  {t("officialAccounts.retry")}
-                </button>
-              </NoticeAction>
-            </Notice>
-          ) : officialAccounts.feedLoading && officialAccounts.feedItems.length === 0 ? (
-            <div className="oa-loading-state" role="status">
-              <Spinner size="md" />
-              <span>{t("officialAccounts.loadingFeed")}</span>
-            </div>
-          ) : officialAccounts.feedItems.length === 0 && !officialAccounts.feedNextCursor ? (
-            <div className="oa-empty-state">
-              <span className="oa-empty-icon" aria-hidden="true">
-                <Newspaper size={22} strokeWidth={1.6} />
-              </span>
-              <p>{selectedId ? t("officialAccounts.noArticlesForAccount") : t("officialAccounts.noArticlesYet")}</p>
-            </div>
           ) : (
-            <div className="oa-feed-list">
-              {officialAccounts.feedItems.map((push) => (
-                <FeedPushCard
-                  key={push.messageId}
+            <>
+              {officialAccounts.accountsError && (
+                <Notice tone="error">
+                  <NoticeTitle>{t("officialAccounts.couldntLoadList")}</NoticeTitle>
+                  <NoticeDescription>{officialAccounts.accountsError}</NoticeDescription>
+                  <NoticeAction>
+                    <button type="button" onClick={officialAccounts.reloadAll}>
+                      {t("officialAccounts.retry")}
+                    </button>
+                  </NoticeAction>
+                </Notice>
+              )}
+
+              {selectedId && selected && (
+                <OfficialAccountProfileCard
                   connection={connection}
                   accountId={here.account}
-                  here={here}
-                  push={push}
-                  showAccountLink={selectedId === null}
-                  onReadArticle={setActiveArticle}
+                  officialAccount={selected}
+                  refreshing={refreshingSelected}
+                  starring={starringSelected}
+                  unfollowing={unfollowingSelected}
+                  onRefresh={() => void officialAccounts.refreshAccount(selected.id)}
+                  onToggleStar={() => void officialAccounts.toggleStarAccount(selected.id, !selected.starred)}
+                  onRequestUnfollow={() => setConfirmUnfollow({ account: here.account, target: selected })}
+                  onOpenChat={() => onOpenChat(selected.id)}
                 />
-              ))}
-              <InfiniteScrollSentinel
-                hasMore={Boolean(officialAccounts.feedNextCursor)}
-                cursor={officialAccounts.feedNextCursor}
-                loading={officialAccounts.feedLoadingMore}
-                error={officialAccounts.feedLoadMoreError}
-                onLoadMore={officialAccounts.loadMoreFeed}
-                loadingLabel={t("officialAccounts.loadingMore")}
-                retryLabel={t("officialAccounts.retry")}
-              />
-            </div>
+              )}
+
+              {selectedId && !selected && !officialAccounts.selectedAccountLoading && !officialAccounts.accountsError && (
+                <Notice tone="error">
+                  <NoticeTitle>{t("officialAccounts.accountNotFound")}</NoticeTitle>
+                </Notice>
+              )}
+
+              {officialAccounts.mutationError && (
+                <Notice tone="error">
+                  <NoticeTitle>
+                    {officialAccounts.mutationError.kind === "unfollow" ? t("officialAccounts.couldntUnfollow") : t("officialAccounts.couldntUpdateStar")}
+                  </NoticeTitle>
+                  <NoticeDescription>{officialAccounts.mutationError.message}</NoticeDescription>
+                  <NoticeAction>
+                    <button type="button" onClick={officialAccounts.clearMutationError}>
+                      {t("main.dismiss")}
+                    </button>
+                  </NoticeAction>
+                </Notice>
+              )}
+
+              {officialAccounts.refreshError && (
+                <Notice tone="error">
+                  <NoticeTitle>{t("officialAccounts.couldntRefresh")}</NoticeTitle>
+                  <NoticeDescription>{officialAccounts.refreshError}</NoticeDescription>
+                  <NoticeAction>
+                    <button type="button" onClick={officialAccounts.clearRefreshFeedback}>
+                      {t("main.dismiss")}
+                    </button>
+                  </NoticeAction>
+                </Notice>
+              )}
+
+              {officialAccounts.refreshNotice && (
+                <Notice>
+                  <NoticeDescription>{t("officialAccounts.refreshedNotice")}</NoticeDescription>
+                </Notice>
+              )}
+
+              {sameLoadError ? null : officialAccounts.feedError ? (
+                <Notice tone="error">
+                  <NoticeTitle>{t("officialAccounts.couldntLoadFeed")}</NoticeTitle>
+                  <NoticeDescription>{officialAccounts.feedError}</NoticeDescription>
+                  <NoticeAction>
+                    <button type="button" onClick={officialAccounts.reloadAll}>
+                      {t("officialAccounts.retry")}
+                    </button>
+                  </NoticeAction>
+                </Notice>
+              ) : officialAccounts.feedLoading && officialAccounts.feedItems.length === 0 ? (
+                <div className="oa-loading-state" role="status">
+                  <Spinner size="md" />
+                  <span>{t("officialAccounts.loadingFeed")}</span>
+                </div>
+              ) : officialAccounts.feedItems.length === 0 && !officialAccounts.feedNextCursor ? (
+                <div className="oa-empty-state">
+                  <span className="oa-empty-icon" aria-hidden="true">
+                    <Newspaper size={22} strokeWidth={1.6} />
+                  </span>
+                  <p>{selectedId ? t("officialAccounts.noArticlesForAccount") : t("officialAccounts.noArticlesYet")}</p>
+                </div>
+              ) : (
+                <div className="oa-feed-list">
+                  {officialAccounts.feedItems.map((push) => (
+                    <FeedPushCard
+                      key={push.messageId}
+                      connection={connection}
+                      accountId={here.account}
+                      here={here}
+                      push={push}
+                      showAccountLink={selectedId === null}
+                      onReadArticle={setActiveArticle}
+                    />
+                  ))}
+                  <InfiniteScrollSentinel
+                    hasMore={Boolean(officialAccounts.feedNextCursor)}
+                    cursor={officialAccounts.feedNextCursor}
+                    loading={officialAccounts.feedLoadingMore}
+                    error={officialAccounts.feedLoadMoreError}
+                    onLoadMore={officialAccounts.loadMoreFeed}
+                    loadingLabel={t("officialAccounts.loadingMore")}
+                    retryLabel={t("officialAccounts.retry")}
+                  />
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

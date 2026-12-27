@@ -10,6 +10,7 @@ import type { OmniScope } from "../omni-search/omni-search-types.ts";
 import { SearchTrigger } from "../primitives/search-trigger.tsx";
 import { router } from "../router.ts";
 import type { Account, SessionState } from "../session.ts";
+import { Notice, NoticeDescription, NoticeTitle } from "../ui.tsx";
 import type { OfficialAccountFilterId, OfficialAccountsState } from "./use-official-accounts.ts";
 import "../primitives/spinner.css";
 import "./official-accounts.css";
@@ -79,6 +80,7 @@ export function OfficialAccountsSidebar({
     () => officialAccounts.accounts.filter((item) => matchesFilter(item, officialAccounts.filter)),
     [officialAccounts.accounts, officialAccounts.filter],
   );
+  const refreshing = officialAccounts.accountsLoading || officialAccounts.feedLoading;
 
   return (
     <aside className="sidebar oa-sidebar">
@@ -87,112 +89,129 @@ export function OfficialAccountsSidebar({
         <div className="title-row oa-title-row">
           <h1>{t("officialAccounts.heading")}</h1>
           <div className="oa-title-actions">
+            {!officialAccounts.routeUnsupported && (
+              <button
+                type="button"
+                className="oa-icon-btn"
+                aria-label={t("officialAccounts.followButton")}
+                title={t("officialAccounts.followButton")}
+                onClick={() => officialAccounts.setFollowDialogOpen(true)}
+              >
+                <Plus size={15} strokeWidth={2} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
-              className="oa-icon-btn"
-              aria-label={t("officialAccounts.followButton")}
-              title={t("officialAccounts.followButton")}
-              onClick={() => officialAccounts.setFollowDialogOpen(true)}
-            >
-              <Plus size={15} strokeWidth={2} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`oa-icon-btn${officialAccounts.accountsLoading ? " is-spinning" : ""}`}
+              className={`oa-icon-btn${refreshing ? " is-spinning" : ""}`}
               aria-label={t("main.refresh")}
               title={t("main.refresh")}
-              disabled={officialAccounts.accountsLoading}
+              disabled={refreshing}
               onClick={officialAccounts.reloadAll}
             >
               <RefreshCw size={14} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
         </div>
-        <SearchTrigger title={t("officialAccounts.searchAccounts")} onOpen={() => setOmniScope("officialAccounts")} />
-        <div className="oa-filters" role="toolbar" aria-label={t("officialAccounts.filterByKind")}>
-          {FILTER_OPTIONS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className="filter-chip"
-              aria-pressed={officialAccounts.filter === option}
-              onClick={() => officialAccounts.setFilter(option)}
-            >
-              {filterChipLabel(option)}
-            </button>
-          ))}
-        </div>
+        {!officialAccounts.routeUnsupported && (
+          <>
+            <SearchTrigger title={t("officialAccounts.searchAccounts")} onOpen={() => setOmniScope("officialAccounts")} />
+            <div className="oa-filters" role="toolbar" aria-label={t("officialAccounts.filterByKind")}>
+              {FILTER_OPTIONS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  className="filter-chip"
+                  aria-pressed={officialAccounts.filter === option}
+                  onClick={() => officialAccounts.setFilter(option)}
+                >
+                  {filterChipLabel(option)}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="oa-sidebar-scroll">
-        <button
-          type="button"
-          className={`oa-all-row${selectedId === null ? " selected" : ""}`}
-          aria-current={selectedId === null ? "page" : undefined}
-          onClick={onOpenFeed}
-        >
-          <span className="oa-all-icon" aria-hidden="true">
-            <Newspaper size={16} strokeWidth={1.75} />
-          </span>
-          <span className="oa-row-copy">
-            <strong className="oa-row-name">{t("officialAccounts.allAccounts")}</strong>
-            <span className="oa-row-preview">{t("officialAccounts.allAccountsHint")}</span>
-          </span>
-        </button>
-
-        <section className="oa-accounts-section" aria-label={t("officialAccounts.accountsHeading")}>
-          <div className="oa-section-head">
-            <span>{t("officialAccounts.accountsCount", { count: visibleAccounts.length })}</span>
+        {officialAccounts.routeUnsupported ? (
+          <div className="oa-sidebar-unsupported">
+            <Notice>
+              <NoticeTitle>{t("officialAccounts.hubUpdateTitle")}</NoticeTitle>
+              <NoticeDescription>{t("officialAccounts.hubUpdateDescription")}</NoticeDescription>
+            </Notice>
           </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={`oa-all-row${selectedId === null ? " selected" : ""}`}
+              aria-current={selectedId === null ? "page" : undefined}
+              onClick={onOpenFeed}
+            >
+              <span className="oa-all-icon" aria-hidden="true">
+                <Newspaper size={16} strokeWidth={1.75} />
+              </span>
+              <span className="oa-row-copy">
+                <strong className="oa-row-name">{t("officialAccounts.allAccounts")}</strong>
+                <span className="oa-row-preview">{t("officialAccounts.allAccountsHint")}</span>
+              </span>
+            </button>
 
-          {officialAccounts.accountsLoading && officialAccounts.accounts.length === 0 ? (
-            <div className="oa-list-skeleton" role="status" aria-label={t("officialAccounts.loadingList")}>
-              <div className="oa-shimmer-row" />
-              <div className="oa-shimmer-row" />
-              <div className="oa-shimmer-row" />
-            </div>
-          ) : visibleAccounts.length === 0 ? (
-            <p className="no-results oa-no-results">
-              {officialAccounts.filter !== "all" ? t("officialAccounts.noMatchingAccounts") : t("officialAccounts.noFollowedAccounts")}
-            </p>
-          ) : (
-            <div className="oa-list">
-              {visibleAccounts.map((item) => {
-                const selected = selectedId === item.id;
-                const preview = item.signature?.trim() || item.alias?.trim() || officialAccountKindLabel(item.kind);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`oa-row${selected ? " selected" : ""}`}
-                    aria-current={selected ? "page" : undefined}
-                    onClick={() => router.push({ name: "official-account", ...here, officialAccount: item.id })}
-                  >
-                    <span className="oa-row-avatar" aria-hidden="true">
-                      <HubAvatar connection={connection} account={here.account} username={item.id} name={item.displayName} />
-                    </span>
-                    <span className="oa-row-copy">
-                      <span className="oa-row-top">
-                        <strong className="oa-row-name">{emojiText(item.displayName)}</strong>
-                        {item.verified && (
-                          <span className="oa-verified-icon" title={t("officialAccounts.verified")} aria-hidden="true">
-                            <BadgeCheck size={13} />
+            <section className="oa-accounts-section" aria-label={t("officialAccounts.accountsHeading")}>
+              <div className="oa-section-head">
+                <span>{t("officialAccounts.accountsCount", { count: visibleAccounts.length })}</span>
+              </div>
+
+              {officialAccounts.accountsLoading && officialAccounts.accounts.length === 0 ? (
+                <div className="oa-list-skeleton" role="status" aria-label={t("officialAccounts.loadingList")}>
+                  <div className="oa-shimmer-row" />
+                  <div className="oa-shimmer-row" />
+                  <div className="oa-shimmer-row" />
+                </div>
+              ) : visibleAccounts.length === 0 ? (
+                <p className="no-results oa-no-results">
+                  {officialAccounts.filter !== "all" ? t("officialAccounts.noMatchingAccounts") : t("officialAccounts.noFollowedAccounts")}
+                </p>
+              ) : (
+                <div className="oa-list">
+                  {visibleAccounts.map((item) => {
+                    const selected = selectedId === item.id;
+                    const preview = item.signature?.trim() || item.alias?.trim() || officialAccountKindLabel(item.kind);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className={`oa-row${selected ? " selected" : ""}`}
+                        aria-current={selected ? "page" : undefined}
+                        onClick={() => router.push({ name: "official-account", ...here, officialAccount: item.id })}
+                      >
+                        <span className="oa-row-avatar" aria-hidden="true">
+                          <HubAvatar connection={connection} account={here.account} username={item.id} name={item.displayName} />
+                        </span>
+                        <span className="oa-row-copy">
+                          <span className="oa-row-top">
+                            <strong className="oa-row-name">{emojiText(item.displayName)}</strong>
+                            {item.verified && (
+                              <span className="oa-verified-icon" title={t("officialAccounts.verified")} aria-hidden="true">
+                                <BadgeCheck size={13} />
+                              </span>
+                            )}
+                            {item.starred && (
+                              <span className="oa-starred-icon" title={t("officialAccounts.starred")} aria-hidden="true">
+                                <Star size={12} />
+                              </span>
+                            )}
                           </span>
-                        )}
-                        {item.starred && (
-                          <span className="oa-starred-icon" title={t("officialAccounts.starred")} aria-hidden="true">
-                            <Star size={12} />
-                          </span>
-                        )}
-                      </span>
-                      <span className="oa-row-preview">{emojiText(preview)}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                          <span className="oa-row-preview">{emojiText(preview)}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
+        )}
       </div>
 
       <div className="side-footer">

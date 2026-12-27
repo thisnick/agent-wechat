@@ -1,6 +1,6 @@
 import { isRemindableMessage, NativeApiError, type MessageReminder, type NativeMessage, type NativeWeChatClient } from "@agent-wechat/shared";
 import { formatLocale, t } from "./i18n.ts";
-import { readableError } from "./readable-error.ts";
+import { isUnsupportedHubRoute, readableError } from "./readable-error.ts";
 import { MAX_REVEAL_PAGES, type MessageRevealOutcome } from "./session-reveal.ts";
 
 /** WeChat requires reminders to be strictly more than five minutes ahead. */
@@ -188,6 +188,7 @@ export type MessageRemindersState = {
   loaded: boolean;
   error: string;
   permissionDenied: boolean;
+  routeUnsupported: boolean;
   removingIds: string[];
   removeError: string;
 };
@@ -198,6 +199,7 @@ export const EMPTY_REMINDERS_STATE: MessageRemindersState = Object.freeze({
   loaded: false,
   error: "",
   permissionDenied: false,
+  routeUnsupported: false,
   removingIds: [],
   removeError: "",
 });
@@ -310,15 +312,29 @@ export class MessageRemindersStore {
         loaded: true,
         error: "",
         permissionDenied: false,
+        routeUnsupported: false,
       });
       this.scheduleDueCheck(accountId, sorted);
     } catch (error) {
       if (this.closed || this.gen(accountId) !== gen || this.refreshControllers.get(accountId)?.seq !== seq || isAbortError(error)) return;
+      if (isUnsupportedHubRoute(error)) {
+        this.clearDueTimer(accountId);
+        this.update(accountId, {
+          items: [],
+          loading: false,
+          loaded: false,
+          error: "",
+          permissionDenied: false,
+          routeUnsupported: true,
+        });
+        return;
+      }
       const denied = error instanceof NativeApiError && error.status === 403;
       this.update(accountId, {
         loading: false,
         error: denied ? t("messageReminders.permissionDeniedRead") : readableError(error),
         permissionDenied: denied,
+        routeUnsupported: false,
       });
     } finally {
       if (this.refreshControllers.get(accountId)?.seq === seq) this.refreshControllers.delete(accountId);
@@ -332,7 +348,7 @@ export class MessageRemindersStore {
     if (!this.closed && this.gen(accountId) === gen) {
       const current = this.state(accountId);
       const nextItems = sortReminders([...current.items.filter((item) => item.id !== created.id), created]);
-      this.update(accountId, { items: nextItems, loaded: true, error: "", removeError: "" });
+      this.update(accountId, { items: nextItems, loaded: true, error: "", removeError: "", routeUnsupported: false });
       this.scheduleDueCheck(accountId, nextItems);
     }
     return created;

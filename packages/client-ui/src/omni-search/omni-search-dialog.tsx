@@ -16,6 +16,7 @@ import { OmniLocalSections } from "./omni-local-sections.tsx";
 import {
   ALL_SCOPE_SECTION_CAP,
   classifyWechatLookupTargets,
+  LOCAL_SCOPE_MIN_HUB_VERSION,
   LOCAL_SECTION_ORDER,
   normalizeOmniScope,
   type OmniWechatCache,
@@ -95,6 +96,7 @@ export function OmniSearchDialog({
   account,
   here,
   initialScope,
+  connected = true,
   requests,
   contacts = [],
   suspended,
@@ -110,6 +112,7 @@ export function OmniSearchDialog({
   account: string;
   here: { server: string; account: string };
   initialScope: string;
+  connected?: boolean;
   requests: NativeContactRequest[];
   contacts?: NativeContact[];
   suspended: boolean;
@@ -136,8 +139,8 @@ export function OmniSearchDialog({
   const queryKey = `${account}\0${scope}\0${trimmed}`;
   const lookupKey = `${account}\0${trimmed}`;
 
-  const local = useOmniLocalSearch({ connection, account, query, scope, composing });
-  const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache });
+  const local = useOmniLocalSearch({ connection, account, query, scope, composing, connected });
+  const wechat = useOmniWechatLookup({ connection, account, query, cache: wechatCache, connected });
   const { invalidateTarget, refreshFound } = wechat;
   const personEntry = wechat.entries.person;
   const foundPerson = personEntry.status === "found" && personEntry.payload.target === "person" ? personEntry.payload.result : null;
@@ -397,10 +400,20 @@ export function OmniSearchDialog({
   };
 
   const hasAnyError = Object.values(local.pages).some((page) => Boolean(page?.error));
+  const scopeUnsupported =
+    scope !== "all" && Boolean(LOCAL_SCOPE_MIN_HUB_VERSION[scope]) && SECTION_SOURCES[scope].some((source) => Boolean(local.pages[source]?.unsupported));
   const needsQueryForScope = !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments" || scope === "otherPeople");
   const showLocalEmptyAboveWechat =
-    visibleSections.length === 0 && !merged.length && !local.anyLoading && !local.pending && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
-  const showFullEmpty = visibleSections.length === 0 && !merged.length && !local.anyLoading && !local.pending && !hasAnyError && wechatTargets.length === 0;
+    visibleSections.length === 0 &&
+    !merged.length &&
+    !local.anyLoading &&
+    !local.pending &&
+    !hasAnyError &&
+    !scopeUnsupported &&
+    !needsQueryForScope &&
+    wechatTargets.length > 0;
+  const showFullEmpty =
+    visibleSections.length === 0 && !merged.length && !local.anyLoading && !local.pending && !hasAnyError && !scopeUnsupported && wechatTargets.length === 0;
 
   return (
     <Command.Dialog

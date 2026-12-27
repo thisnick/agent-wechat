@@ -672,11 +672,14 @@ function Chats({
       setMobileOfficialFeedOpen(false);
     }
   }, [section, view.name]);
+  const activeAccount = state.accounts.find((a) => a.id === state.account);
+  const hubConnected = activeAccount?.authenticated !== false && state.connected && !state.reconnecting && !state.signInRequired;
   const officialAccounts = useOfficialAccounts({
     connection,
     account: state.account,
     active: section === "official-accounts",
     selectedId: selectedOfficialAccountId,
+    connected: hubConnected,
   });
   const momentNotices = useMomentNotices(connection, state.account);
   const momentFeedStatus = useMomentFeedStatus(connection, state.account);
@@ -923,7 +926,7 @@ function Chats({
     session,
     accountId: state.account,
     selectedThreadId: state.selected,
-    connected: account?.authenticated !== false && state.connected && !state.reconnecting && !state.signInRequired,
+    connected: hubConnected,
     route,
     here,
     select: (id) => select(id, "push", false),
@@ -1307,6 +1310,7 @@ function Chats({
           account={state.account}
           here={here}
           scope={omniScope}
+          connected={hubConnected}
           suspended={requestSelection !== null}
           contactSendEvent={contactSendEvent}
           requests={requests.items}

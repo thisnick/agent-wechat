@@ -3,6 +3,7 @@ import { NativeApiError } from "@agent-wechat/shared";
 import type { Connection } from "../connection.ts";
 import { contactDiscoveryError } from "../contact-privacy.ts";
 import { t } from "../i18n.ts";
+import { isUnsupportedHubRoute } from "../readable-error.ts";
 import { readableError } from "../session.ts";
 import {
   isWechatNotFoundError,
@@ -52,12 +53,14 @@ export function useOmniWechatLookup({
   query,
   cache,
   now = Date.now,
+  connected = true,
 }: {
   connection: Connection;
   account: string;
   query: string;
   cache: OmniWechatCache;
   now?: () => number;
+  connected?: boolean;
 }): OmniWechatLookupState {
   const trimmed = query.trim();
   const lookupKey = `${account}\0${trimmed}`;
@@ -106,6 +109,25 @@ export function useOmniWechatLookup({
     setEntriesState({ key: lookupKey, entries: readCachedEntries() });
     return abortAll;
   }, [lookupKey, readCachedEntries, abortAll]);
+
+  const wasConnectedRef = useRef(connected);
+  useEffect(() => {
+    const wasConnected = wasConnectedRef.current;
+    wasConnectedRef.current = connected;
+    if (wasConnected || !connected) return;
+    setEntriesState((current) => {
+      if (current.key !== lookupKey) return current;
+      let changed = false;
+      const next = { ...current.entries };
+      for (const target of ["person", "official_account"] as const) {
+        if (next[target].status === "unsupported") {
+          next[target] = { status: "idle" };
+          changed = true;
+        }
+      }
+      return changed ? { key: current.key, entries: next } : current;
+    });
+  }, [connected, lookupKey]);
 
   // Re-enable Try again automatically when any active cooldown expires.
   useEffect(() => {
@@ -201,6 +223,10 @@ export function useOmniWechatLookup({
         .catch((error) => {
           if (controller.signal.aborted || controllersRef.current[target] !== controller) return;
           delete controllersRef.current[target];
+          if (target === "official_account" && isUnsupportedHubRoute(error)) {
+            setEntry(target, { status: "unsupported" });
+            return;
+          }
           if (isWechatNotFoundError(error)) {
             cache.setNotFound(account, target, trimmed, now());
             setEntry(target, { status: "not_found" });
