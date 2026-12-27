@@ -487,16 +487,185 @@ test("splitMessageText ends an address before an emoji code unless the code is p
 });
 
 test("splitMessageText never links the text before an @ as a host", () => {
-  for (const after of ["!密码", ":密码", ":123密码", "，密码", ",pass", ")pass", "密码", "😀", ":80"]) {
+  for (const after of ["!密码", ":密码", ":123密码", ",pass", ")pass", "密码", "Ａ", "々", "😀", ":80"]) {
     for (const input of [`https://user${after}@example.com`, `见 https://user.example${after}@example.com/a?b=www.example.org 好`]) {
       assert.deepEqual(linkParts(input), [], input);
     }
   }
   assert.deepEqual(linkParts("(https://example.com)@Alice"), []);
+  // Chinese or other sentence punctuation ends what could be credentials.
+  for (const input of [
+    "官网https://example.com，有问题请联系help@example.org",
+    "https://example.com。@小明",
+    "https://example.com，找@小明",
+    "https://example.com（联系help@example.org）",
+    "https://example.com……@小明",
+    "https://example.com——找@小明",
+    "https://example.com这个网站，找@小明",
+  ]) {
+    assert.deepEqual(linkParts(input), [{ text: "https://example.com", href: "https://example.com/" }], input);
+  }
+  assert.deepEqual(linkParts("http://10.0.0.1:8080，找@小明"), [{ text: "http://10.0.0.1:8080", href: "http://10.0.0.1:8080/" }]);
   // An @ after a path, a query, a fragment or a space is not about the host.
   for (const input of ["https://example.com/a，@Alice", "https://example.com，找 @Alice", "https://example.com?a@b"]) {
     assert.equal(linkParts(input).length, 1, input);
   }
+});
+
+test("splitMessageText links an explicit address after a label or number but not inside another address", () => {
+  const link = (address) => ({ text: address, href: new URL(address).href });
+  for (const before of [
+    "Link:",
+    "url:",
+    "链接1:",
+    "1.",
+    "2)",
+    "3、",
+    "-",
+    "•",
+    "Details...",
+    "Docs-",
+    "a+b: ",
+    "+",
+    "_",
+    "x,",
+    "#",
+    "=",
+    "|",
+    "iOS/Android:",
+    "12/27:",
+    "v1.2/3:",
+  ]) {
+    for (const address of ["https://example.com/a", "http://example.com/a"]) {
+      assert.deepEqual(linkParts(`${before}${address} ok`), [link(address)], before);
+    }
+  }
+  assert.deepEqual(linkParts("1.https://example.com/a\n2.https://example.com/b"), [link("https://example.com/a"), link("https://example.com/b")]);
+
+  for (const input of [
+    "foo+https://example.com/a",
+    "view-source:https://example.com/a",
+    "(View-Source:https://example.com/a)",
+    "blob:https://example.com/a",
+    "foohttps://example.com/a",
+    "foo_https://example.com/a",
+    "foo__https://example.com/a",
+    "example.com/https://example.org/a",
+    "@https://example.com/a",
+    "见 https://bücher.example/?u=https://example.com/a 好",
+    "见 https://bücher.example/a.https://example.com/a 好",
+    "见 https://bücher.example:8080/?u=https://example.com/a 好",
+    "foo+https://example.com/x-https://example.org/a",
+    "view-source:https://example.com/?u=https://example.org/a",
+    "example.com/a-https://example.org/a",
+    "weixin://dl/x:https://example.org/a",
+    "example.com:8080/a/b-https://example.org/a",
+    "Link:www.example.com/a",
+    "1.www.example.com/a",
+    "-www.example.com/a",
+    "_www.example.com/a",
+  ]) {
+    assert.deepEqual(linkParts(input), [], input);
+  }
+  // An address glued on after a refused host is one of its own.
+  for (const before of ["https://例子.中国和", "https://bücher.example看"]) {
+    assert.deepEqual(linkParts(`${before}https://example.com/a`), [link("https://example.com/a")], before);
+  }
+  assert.deepEqual(linkParts("Link:www.example.com(https://example.org/a)"), [link("https://example.org/a")]);
+  for (const address of ["https://example.com/?u=https://example.org/a", "https://example.com/web/https://example.org/a"]) {
+    assert.deepEqual(linkParts(`见 ${address} 好`), [link(address)]);
+  }
+});
+
+test("splitMessageText leaves emphasis markers around an address out of the link", () => {
+  for (const address of ["https://example.com/a", "https://example.com/foo_bar", "https://example.com/*/b", "https://example.com/?a=*"]) {
+    for (const marker of ["*", "**", "***", "_", "__", "~~", "**_"]) {
+      const closing = marker.split("").reverse().join("");
+      for (const after of ["", " ok", ".", "，好", ")", ", ok", ...(closing.endsWith("_") ? [] : ["很好"])]) {
+        const input = `${marker}${address}${closing}${after}`;
+        assert.deepEqual(linkParts(input), [{ text: address, href: address }], input);
+      }
+    }
+  }
+  for (const input of ["**https://example.com**", "_https://example.com_ ok", "~~https://example.com~~，好", "**https://example.com.**"]) {
+    assert.deepEqual(linkParts(input), [{ text: "https://example.com", href: "https://example.com/" }], input);
+  }
+  // Without the same markers directly before the address, they are characters of it.
+  for (const address of ["https://example.com/a_", "https://example.com/a**", "https://example.com/a~"]) {
+    assert.deepEqual(linkParts(`see ${address} ok`), [{ text: address, href: address }]);
+  }
+  assert.deepEqual(linkParts("_https://my_host.example_ ok"), []);
+  // Markers around a label and its address, or around joined addresses.
+  for (const label of ["Link:", "1.", "官网：", "【官网】"]) {
+    for (const marker of ["**", "_", "~~"]) {
+      for (const address of ["https://example.com/a", "https://example.com/foo_bar"]) {
+        const input = `${marker}${label}${address}${marker} ok`;
+        assert.deepEqual(linkParts(input), [{ text: address, href: address }], input);
+      }
+    }
+  }
+  assert.deepEqual(linkParts("**Link:https://example.com** ok"), [{ text: "https://example.com", href: "https://example.com/" }]);
+  for (const input of ["**https://example.com/a,https://example.com/b**", "**https://example.com/a**,**https://example.com/b**"]) {
+    assert.deepEqual(
+      linkParts(input).map((part) => part.text),
+      ["https://example.com/a", "https://example.com/b"],
+      input,
+    );
+  }
+});
+
+test("splitMessageText does not end an address at a marker inside it", () => {
+  for (const address of [
+    "https://example.org/wiki/Foo_(bar)",
+    "https://example.org/wiki/WeChat_(应用)",
+    "https://example.org/WeChat_应用",
+    "https://example.org/a_@b",
+  ]) {
+    assert.deepEqual(
+      linkParts(`_${address}_ ok`).map((part) => part.text),
+      [address],
+    );
+    // One `_` that could be the address's or the closing one: no link rather than a shortened one.
+    assert.deepEqual(linkParts(`_${address} ok`), [], address);
+  }
+  assert.deepEqual(
+    linkParts("看~https://example.org/~(x) ok").map((part) => part.text),
+    ["https://example.org/~(x)"],
+  );
+  assert.deepEqual(
+    linkParts("**https://example.org/a**(note)").map((part) => part.text),
+    ["https://example.org/a"],
+  );
+});
+
+test("splitMessageText links two addresses joined by punctuation and never ends a host with a hyphen", () => {
+  const link = (address) => ({ text: address, href: new URL(address).href });
+  for (const separator of [",", ";", "|"]) {
+    for (const [first, second] of [
+      ["https://a.example/x", "https://b.example/y"],
+      ["https://a.example/?id=1", "http://b.example/?id=2"],
+      ["https://a.example", "https://b.example"],
+    ]) {
+      assert.deepEqual(linkParts(`${first}${separator}${second}`), [link(first), link(second)], `${first}${separator}`);
+      assert.deepEqual(linkParts(`见 ${first}${separator}${second} 好`), [link(first), link(second)]);
+    }
+  }
+  // An address in a query value, and what follows it in that value, is part of the first one.
+  for (const address of [
+    "https://a.example/?u=https://b.example/y",
+    "https://a.example/?u=https://b.example,https://c.example",
+    "https://a.example/?u=https://b.example&x=1,https://c.example",
+    "https://a.example/?https://b.example,https://c.example",
+  ]) {
+    assert.deepEqual(linkParts(`见 ${address} 好`), [link(address)]);
+  }
+
+  for (const after of ["-", "- text", "-- text", "-, text", "-. text"]) {
+    assert.deepEqual(linkParts(`https://example.com${after}`), [{ text: "https://example.com", href: "https://example.com/" }], after);
+    assert.deepEqual(linkParts(`www.example.com${after}`), [{ text: "www.example.com", href: "https://www.example.com/" }], after);
+  }
+  assert.deepEqual(linkParts("https://example.com-/a"), []);
+  assert.deepEqual(linkParts("https://example.com/a- text"), [link("https://example.com/a-")]);
 });
 
 test("splitMessageText handles very long URLs and very long hostile messages in linear time", () => {
@@ -526,6 +695,16 @@ test("splitMessageText handles very long URLs and very long hostile messages in 
     `${"https://a.com中".repeat(12_000)}`,
     `https://a.com${"中".repeat(100_000)}.com`,
     `${"www.a.com,".repeat(12_000)}@`,
+    `${"https://a.example/b,".repeat(6_000)}`,
+    `_https://a.example/${"a_".repeat(60_000)} `,
+    `${"_https://a.example/b_c".repeat(5_000)} `,
+    `${"_".repeat(100_000)}https://a.example/a`,
+    `https://a.example${"-".repeat(100_000)} `,
+    `**https://a.example/${"*".repeat(100_000)}a `,
+    `${"https://a中/b/".repeat(10_000)} `,
+    `${"**https://a.example/b**,".repeat(5_000)} `,
+    `_https://a.example/${"a_(".repeat(40_000)} `,
+    `${"x+https://a.example/b-".repeat(5_000)} `,
     `https://example.com/a${"[OK]=1".repeat(15_000)}`,
     `https://example.com/a${"[".repeat(80_000)} `,
     `${"https://a.example/微信".repeat(6_000)} 好`,
@@ -618,6 +797,8 @@ test("MessageText preserves exact visible text, emoji aliases outside links, and
     "https://bücher.example/[Smile] [Lol]",
     "见 https://user:pass@example.com/a[OK]?q=[OK]",
     "看https://example.com/docs[OK] 好",
+    "**https://example.com/a**[OK] 1.https://example.com/[OK]",
+    "https://example.com，找@小明[OK] https://example.com/a,https://example.com/b[OK]",
     "https://example.com/[Smile]",
     "https://example.com/s?a[666]=1&q=[OK] [OK]",
     "https://example.com/trail地图[微笑]",
