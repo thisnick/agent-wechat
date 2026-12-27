@@ -454,8 +454,10 @@ async fn already_blocked_recall_batch_recovers_automatically_on_restart() {
     // `retry_blocked_projection` once per account at startup.
     core.spawn_media_storage_maintenance().unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    // The saved position is published after the last batch finishes.
     while store.blocked_sync_count("one").unwrap() > 0
         || store.pending_sync_count("one").unwrap() > 0
+        || store.pending_cursor_projection("one").unwrap()
     {
         assert!(
             std::time::Instant::now() < deadline,
