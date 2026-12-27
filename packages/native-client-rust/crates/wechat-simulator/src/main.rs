@@ -73,6 +73,14 @@ enum Commands {
         #[arg(long)]
         data_dir: PathBuf,
     },
+    /// Report, as JSON, the runtime notes and sync replies each account of a
+    /// running hub still has queued, such as a group refresh waiting to be
+    /// retried. It reads the stores from a second process and writes nothing.
+    Queued {
+        /// Data folder given to `hub`
+        #[arg(long)]
+        data_dir: PathBuf,
+    },
     /// Run bounded retention passes across simulated future day offsets on a
     /// stopped hub store and print the resulting per-pass storage audits as JSON.
     Retain {
@@ -147,6 +155,7 @@ async fn main() -> Result<()> {
             .await
         }
         Commands::Audit { data_dir } => audit::audit(&data_dir),
+        Commands::Queued { data_dir } => audit::queued(&data_dir),
         Commands::Retain {
             data_dir,
             advance_days,

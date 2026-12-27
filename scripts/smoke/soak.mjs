@@ -11,7 +11,8 @@
 // - no `.sqlite-admission-*` copy is left after a start;
 // - graceful shutdown checkpoints and removes `-wal`/`-shm` for both registry and control stores;
 // - no staged sync reply, of messages or Moments, is left unapplied.
-// Before each checkpoint the hub must also stay quiet: while idle (with an active
+// Before each checkpoint the hub must finish its queued work, failed group
+// refreshes waiting for a retry included, and then stay quiet: while idle (with an active
 // SSE `/events/stream` consumer) it sends the simulator nothing but its notification
 // polls and heartbeats, keeps `control.sqlite-shm` mapped without inode churn, and
 // avoids physical disk write churn.
@@ -71,6 +72,8 @@ const account = "personal";
 const peers = ["sim_mei", "sim_daniel"];
 // Requests a hub makes while idle: notification polls and heartbeats.
 const IDLE_REQUESTS = new Set(["poll", "heartbeat"]);
+// The kind of note that queues a group refresh (runtime_keys.rs).
+const GROUP_REFRESH = "incoming-group-pending:<sha256>";
 const nativeRoot = join(repository, "packages/native-client-rust");
 // The hub's work limits, measured on this branch. Each checkpoint prints the
 // measured numbers ("idle work: ..."); lower these as the hub does less.
@@ -298,6 +301,14 @@ async function audit() {
   const { stdout } = await execute(binary, ["audit", "--data-dir", data], { timeout: 60000, maxBuffer: 16 << 20 });
   return JSON.parse(stdout);
 }
+// The work the running hub still has queued, by kind of note, such as a failed
+// group refresh waiting for its retry time.
+async function queuedWork() {
+  const { stdout } = await execute(binary, ["queued", "--data-dir", data], { timeout: 60000 });
+  const work = JSON.parse(stdout)[account];
+  assert.ok(work, "queued work of the account");
+  return work;
+}
 async function retain(advanceDays = RETENTION_ADVANCE_DAYS) {
   const { stdout } = await execute(binary, ["retain", "--data-dir", data, "--advance-days", advanceDays.join(",")], {
     timeout: 60000,
@@ -340,7 +351,21 @@ async function announcement(text) {
 }
 // Fails the refresh's roster lookup after it has fetched the group, then changes
 // the group again before the retry: the #722 sequence that used to loop.
+//
+// The injected failure belongs to this change's own refresh. A refresh from an
+// earlier race may still be waiting to retry, and would use the failure up:
+// then this change isn't raced, and the older refresh backs off for 10 seconds
+// and runs again long after the round.
 async function racedGroupChange(index) {
+  let queued;
+  try {
+    await waitFor("earlier group refreshes to finish", async () => {
+      queued = await queuedWork();
+      return !(GROUP_REFRESH in queued);
+    });
+  } catch (error) {
+    throw new Error(`an earlier group refresh was still queued before race ${index}: ${JSON.stringify(queued) ?? "not read"}`, { cause: error });
+  }
   await control({ op: "metadata_fault", account, kind: "room", count: 1 });
   await control({ op: "group_change", account, room, announcement: `Soak race ${index} first` });
   await waitFor("failed roster lookup", async () => (await state()).accounts.find((item) => item.id === account)?.metadataFaults?.room === 0, 60000);
@@ -511,6 +536,7 @@ async function idle() {
   const start = await requests();
   let previous = active(start);
   let stableSince = Date.now();
+  let queued;
   try {
     await waitFor(
       "hub activity to settle",
@@ -520,12 +546,19 @@ async function idle() {
           previous = current;
           stableSince = Date.now();
         }
-        return Date.now() - stableSince >= 6000;
+        if (Date.now() - stableSince < 6000) return false;
+        // No requests doesn't mean no work: a retry can be due later than this.
+        // The pass that runs it goes on after its note is gone, so wait for
+        // quiet again once the queue is empty.
+        queued = await queuedWork();
+        if (Object.keys(queued).length > 0) stableSince = Date.now();
+        return Object.keys(queued).length === 0 && active(await requests()) === previous;
       },
       120000,
     );
   } catch (error) {
-    throw new Error(`hub kept sending requests for 120s after activity stopped: ${busy(start, await requests()).join(", ")}`, { cause: error });
+    const sent = busy(start, await requests()).join(", ") || "none";
+    throw new Error(`hub still had work 120s after activity stopped: requests ${sent}; queued ${JSON.stringify(queued) ?? "not read"}`, { cause: error });
   }
   // Activity has stopped; what it did counts toward this checkpoint.
   ledger.end(await hubCounts());
@@ -554,7 +587,7 @@ async function idle() {
     const after = await requests();
     const idleHeartbeats = (after.heartbeat ?? 0) - (before.heartbeat ?? 0);
     const work = counted.since(countsAfter, countsBefore);
-    checkIdleWork(countsBefore, countsAfter);
+    checkIdleWork(countsBefore, countsAfter, busy(before, after));
     assert.equal(shmProblem, undefined, shmProblem);
     const idleWriteBytes = writeBytesBefore !== null && writeBytesAfter !== null ? Math.max(0, writeBytesAfter - writeBytesBefore) : null;
     // When no push heartbeat fired during the idle window (avoiding a 30s
@@ -567,7 +600,6 @@ async function idle() {
         `hub wrote ${idleWriteBytes} physical bytes while idle for ${idleSeconds}s with SSE stream open and 0 heartbeats (budget ${budget})`,
       );
     }
-    assert.deepEqual(busy(before, after), [], `hub sent requests while idle for ${idleSeconds}s`);
     return { idleWriteBytes, idleHeartbeats, idleSamples: samples, work };
   } finally {
     await closeStream();
@@ -579,7 +611,8 @@ function traffic(families) {
     .reduce((sum, f) => ({ rows: sum.rows + f.rows, bytes: sum.bytes + f.bytes }), { rows: 0, bytes: 0 });
 }
 // Prints the hub's work counts while idle and checks them against LIMITS.
-function checkIdleWork(before, after) {
+// `sent` lists the requests other than polls and heartbeats sent meanwhile.
+function checkIdleWork(before, after, sent) {
   const work = counted.since(after, before);
   const statements = counted.total(work.store.statements);
   const budget = counted.idleBudget(before, after, LIMITS.idle.perPass);
@@ -592,6 +625,8 @@ function checkIdleWork(before, after) {
   console.error(`  idle statements: ${counted.describe(counted.named(work.store.statements, nativeRoot), 6)}`);
   console.error(`  idle account locks: ${counted.describe(counted.named(work.accountLocks, nativeRoot), 6)}`);
   const findings = counted.idleFindings(before, after, LIMITS.idle, nativeRoot);
+  // The requests sent name the job that ran, which the store calls may not.
+  if (sent.length > 0) findings.push(`sent requests: ${sent.join(", ")}`);
   assert.deepEqual(findings, [], `hub work while idle for ${idleSeconds}s`);
 }
 // Checks connections the hub opened for itself and write transactions per
