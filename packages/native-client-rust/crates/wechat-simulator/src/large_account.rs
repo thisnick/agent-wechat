@@ -303,7 +303,8 @@ fn extra_buffer(number: u32) -> Vec<u8> {
     out
 }
 
-fn open_encrypted(path: &Path, password: &[u8; 32]) -> Result<Connection> {
+/// Open a database of an encrypted profile for [`LargeAccount::fill`].
+pub fn open_encrypted(path: &Path, password: &[u8; 32]) -> Result<Connection> {
     let db = Connection::open(path)?;
     // SAFETY: the connection is open, and the key outlives the call.
     let code = unsafe { rusqlite::ffi::sqlite3_key(db.handle(), password.as_ptr().cast(), 32) };

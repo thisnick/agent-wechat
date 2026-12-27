@@ -7,6 +7,7 @@
 //! observed controls, and startup/recovery diagnostics). Only the development
 //! executable serves this route; the daemon's HTTP API (`wechat-api`) has no
 //! such route. The counts live in memory, and reading them writes nothing.
+use crate::profile_counts::{self, ProfileCounts, StatementReads};
 use axum::{
     extract::{Request, State},
     http::StatusCode,
@@ -121,6 +122,42 @@ impl PositionReport {
     }
 }
 
+/// What the hub's statements read in official-format profile databases, by
+/// `<database file>: <SQL>` ([`profile_counts`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileReport {
+    /// Connections opened, by database file.
+    pub opens: Vec<Count>,
+    /// Times each statement ran.
+    pub runs: Vec<Count>,
+    /// Rows it returned.
+    pub rows: Vec<Count>,
+    /// Rows its full table scans stepped over.
+    pub fullscan_steps: Vec<Count>,
+    /// SQLite virtual machine operations it took.
+    pub vm_steps: Vec<Count>,
+}
+
+impl ProfileReport {
+    fn new(profile: &ProfileCounts) -> Self {
+        let by = |count: fn(&StatementReads) -> u64| {
+            let counted = profile.statements.iter().map(|(label, reads)| Count {
+                label: label.clone(),
+                count: count(reads),
+            });
+            counted.filter(|entry| entry.count > 0).collect()
+        };
+        Self {
+            opens: counts(&profile.opens),
+            runs: by(|reads| reads.runs),
+            rows: by(|reads| reads.rows),
+            fullscan_steps: by(|reads| reads.fullscan_steps),
+            vm_steps: by(|reads| reads.vm_steps),
+        }
+    }
+}
+
 /// Everything the hub has counted since it started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +179,9 @@ pub struct CountsReport {
     pub sync: Vec<Count>,
     /// Saves of sync positions to the official profile.
     pub position_saves: PositionReport,
+    /// Reads and writes of official-format profile databases. Empty unless the
+    /// process counts them, as `wx-dev hub` does.
+    pub profile: ProfileReport,
     /// The background loops, read after the store counts: a pass that began
     /// before the store counts were read is in `started`, so these bound what
     /// a window ending at this report may contain.
@@ -206,6 +246,7 @@ impl CountsReport {
             account_locks: counts(account_locks),
             sync: Vec::new(),
             position_saves: PositionReport::default(),
+            profile: ProfileReport::default(),
             loops: LoopReport::new(loops),
         }
     }
@@ -227,6 +268,7 @@ impl CountsReport {
         report.store.queries.executed_sql = executed_sql;
         report.sync = sync;
         report.position_saves = PositionReport::new(&core.position_save_counts());
+        report.profile = ProfileReport::new(&profile_counts::snapshot());
         report
     }
 }

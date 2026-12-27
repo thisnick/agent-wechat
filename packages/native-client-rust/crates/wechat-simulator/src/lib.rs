@@ -16,6 +16,7 @@ mod message_reminders_fixture;
 mod miniprogram_fixture;
 #[cfg(test)]
 mod official_accounts_search_tests;
+pub mod profile_counts;
 pub mod service;
 #[cfg(test)]
 pub(crate) mod test_hub;

@@ -200,6 +200,16 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         label: "login_configv2 from crates/a.rs:1:2".into(),
         count: 3,
     }];
+    let reads = StatementReads {
+        runs: 2,
+        rows: 3,
+        fullscan_steps: 0,
+        vm_steps: 40,
+    };
+    report.profile = ProfileReport::new(&ProfileCounts {
+        opens: BTreeMap::from([("contact.db".into(), 1)]),
+        statements: BTreeMap::from([("contact.db: SELECT 1".into(), reads)]),
+    });
     let report = serde_json::to_value(report).unwrap();
     let entry = json!([{"label": "registry.sqlite outside a store call", "count": 1}]);
     let transaction = json!([{
@@ -234,6 +244,13 @@ fn the_report_keeps_the_field_names_the_soak_reads() {
         "positionSaves": {
             "saves": [{"label": "login_configv2 from crates/a.rs:1:2", "count": 3}],
             "writtenBytes": [], "fileBytes": [], "journalBytes": [],
+        },
+        "profile": {
+            "opens": [{"label": "contact.db", "count": 1}],
+            "runs": [{"label": "contact.db: SELECT 1", "count": 2}],
+            "rows": [{"label": "contact.db: SELECT 1", "count": 3}],
+            "fullscanSteps": [],
+            "vmSteps": [{"label": "contact.db: SELECT 1", "count": 40}],
         },
     });
     assert_eq!(report, expected);

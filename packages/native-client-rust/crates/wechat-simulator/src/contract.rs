@@ -663,6 +663,33 @@ pub enum Control {
         account: String,
         count: u32,
     },
+    /// Queue `messages` of mixed kinds, `spacing` seconds apart, as if they had
+    /// arrived while the hub was away, with one notice at the end. The reply
+    /// lists each chat's server IDs in order.
+    Backlog {
+        account: String,
+        /// Joined groups that also get messages.
+        #[serde(default)]
+        rooms: Vec<String>,
+        messages: u32,
+        #[serde(default = "one")]
+        spacing: u32,
+    },
+    /// Add the account to a group of `members` other people, named
+    /// `sim_member_0001` and up. The reply names the `room`.
+    LargeGroup {
+        account: String,
+        members: u32,
+    },
+    /// Other people, named `sim_member_…`, join or leave a joined group.
+    GroupMembers {
+        account: String,
+        room: String,
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
+    },
     /// Seed a synthetic WeCom (`@openim`) friend (`sim_wecom@openim`) with
     /// company wording and custom profile fields via OpenIM sync (CGI 810).
     SeedWecom {

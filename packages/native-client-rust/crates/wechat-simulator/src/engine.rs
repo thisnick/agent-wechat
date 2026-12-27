@@ -14,6 +14,8 @@ const INITIAL_TIME: u32 = 1_700_000_000;
 const PAGE_SIZE: usize = 32;
 const SERVER_ID_BASE: u64 = 9_007_199_254_740_993;
 
+#[path = "bulk_engine.rs"]
+mod bulk;
 #[path = "contact_engine.rs"]
 mod contacts;
 #[path = "favorites_engine.rs"]
@@ -968,6 +970,9 @@ impl Engine {
             Control::SeedGroups { account, count } => {
                 return groups::seed_groups(&mut db, &account, count);
             }
+            Control::Backlog { .. }
+            | Control::LargeGroup { .. }
+            | Control::GroupMembers { .. } => return bulk::handle(&mut db, control),
             Control::SeedWecom { .. }
             | Control::SeedOfficialAccounts { .. }
             | Control::SeedClawbot { .. } => {

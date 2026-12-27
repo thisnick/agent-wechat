@@ -1,3 +1,4 @@
+mod account_seed;
 mod audit;
 mod position_seed;
 
@@ -16,7 +17,7 @@ use tokio::{
     process::{Child, Command},
 };
 use wechat_core::Core;
-use wechat_simulator::{adapter::SimulatorUpstream, counts, engine::Engine, service, workspace};
+use wechat_simulator::{adapter::SimulatorUpstream, counts, engine::Engine, profile_counts, service, workspace};
 
 #[derive(Parser)]
 #[command(
@@ -115,6 +116,33 @@ enum Commands {
         #[arg(long, default_value_t = 20_000)]
         media_rows: usize,
     },
+    /// Fill a stopped hub's signed-in profile with the people, groups, chats
+    /// and messages of a very large account.
+    SeedAccount {
+        /// Data folder given to `hub`
+        #[arg(long)]
+        data_dir: PathBuf,
+        /// Account ID to fill
+        #[arg(long)]
+        account: String,
+        /// Saved people, friends included
+        #[arg(long, default_value_t = 150_000)]
+        people: u32,
+        /// How many of the people are friends
+        #[arg(long, default_value_t = 3_300)]
+        friends: u32,
+        /// Groups of 200 people, each with a chat
+        #[arg(long, default_value_t = 180)]
+        groups: u32,
+        /// Friends with a chat
+        #[arg(long, default_value_t = 1_820)]
+        friend_chats: u32,
+        /// A chat with a saved text message, which gets the older `--messages`
+        #[arg(long)]
+        peer: String,
+        #[arg(long, default_value_t = 100_000)]
+        messages: u32,
+    },
     /// Probe a live WAL-mode SQLite database from a second process: verify its
     /// POSIX WAL locks (UNIX_SHM_DMS + main SHARED_LOCK) are held by `pid`,
     /// join with a normal non-immutable SQLite connection, read, and close
@@ -168,6 +196,26 @@ async fn main() -> Result<()> {
             runtime_rows,
             media_rows,
         } => audit::seed_large(&data_dir, &account, &own_username, runtime_rows, media_rows),
+        Commands::SeedAccount {
+            data_dir,
+            account,
+            people,
+            friends,
+            groups,
+            friend_chats,
+            peer,
+            messages,
+        } => {
+            let size = account_seed::Size {
+                people,
+                friends,
+                groups,
+                friend_chats,
+                peer,
+                messages,
+            };
+            account_seed::fill(&data_dir.join("hub"), &account, &size)
+        }
         Commands::WalProbe { database, pid } => wal_probe(&database, pid),
     }
 }
@@ -213,6 +261,8 @@ async fn hub(
     let _lease = workspace::lease(&root, "hub")?;
     let hub = workspace::hub_directory(&root)?;
     let token = workspace::token(&root, "hub-token")?;
+    // Before the first connection, so that none goes uncounted.
+    profile_counts::install()?;
     let upstream = Arc::new(SimulatorUpstream::new(
         upstream,
         workspace::token(&root, "simulator-token")?,

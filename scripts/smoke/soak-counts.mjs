@@ -10,7 +10,8 @@
 // controls and failed worker passes), of which the soak checks the failures;
 // and its saves of sync positions to the official profile (`positionSaves`):
 // how many, and the bytes written, the store file's size and the journal's size
-// summed over them, each by store and the code that saved. They count from the
+// summed over them, each by store and the code that saved; and what its
+// statements read in the profile's databases (`profile`), by SQL. They count from the
 // hub's start and live in memory, so a restart sets them back to zero.
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -23,6 +24,8 @@ const QUERY_COUNTERS = ["fullscanSteps", "autoindexRows"];
 const ADMISSION_COUNTERS = ["rawFdOpens", "rawFdClosesWhileOpen", "validationCopies", "controlEvictions"];
 /** What `positionSaves` counts: the saves, and sums of bytes over them. */
 export const POSITION_COUNTERS = ["saves", "writtenBytes", "fileBytes", "journalBytes"];
+/** What `profile` counts of each statement on an official-format database. */
+export const PROFILE_COUNTERS = ["opens", "runs", "rows", "fullscanSteps", "vmSteps"];
 const LOOP_GAUGES = ["busy", "running"];
 
 function emptyQueries() {
@@ -44,6 +47,7 @@ export function empty() {
     accountLocks: [],
     sync: [],
     positionSaves: Object.fromEntries(POSITION_COUNTERS.map((name) => [name, []])),
+    profile: Object.fromEntries(PROFILE_COUNTERS.map((name) => [name, []])),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: [], busy: [], running: [] },
   };
@@ -97,6 +101,7 @@ function combineReports(left, right, sign) {
     accountLocks: combine(left.accountLocks, right.accountLocks, sign),
     sync: combine(left.sync, right.sync, sign),
     positionSaves: Object.fromEntries(POSITION_COUNTERS.map((name) => [name, combine(left.positionSaves[name], right.positionSaves[name], sign)])),
+    profile: Object.fromEntries(PROFILE_COUNTERS.map((name) => [name, combine(left.profile[name], right.profile[name], sign)])),
     loopsBefore: { started: [], busy: [], running: [] },
     loops: { started: combine(left.loops.started, right.loops.started, sign), busy: [], running: [] },
   };
@@ -115,6 +120,7 @@ export function since(after, before) {
     ...delta.accountLocks,
     ...delta.sync,
     ...POSITION_COUNTERS.flatMap((name) => delta.positionSaves[name]),
+    ...PROFILE_COUNTERS.flatMap((name) => delta.profile[name]),
     ...delta.loops.started,
   ].filter((entry) => entry.count < 0);
   if (fell.length > 0) throw new Error(`hub counts went down, so the hub restarted in between: ${describe(fell)}`);
@@ -196,6 +202,8 @@ export function validate(report) {
   entries("sync", report.sync);
   if (!report.positionSaves) throw problem("positionSaves", report.positionSaves);
   for (const name of POSITION_COUNTERS) entries(`positionSaves.${name}`, report.positionSaves[name]);
+  if (!report.profile) throw problem("profile", report.profile);
+  for (const name of PROFILE_COUNTERS) entries(`profile.${name}`, report.profile[name]);
   for (const loops of ["loopsBefore", "loops"]) for (const name of ["started", ...LOOP_GAUGES]) entries(`${loops}.${name}`, report[loops]?.[name]);
   return report;
 }
