@@ -254,13 +254,6 @@ test("splitMessageText handles English/Chinese punctuation, balanced parens, Chi
     { text: "https://example.com", href: "https://example.com/" },
     { text: "https://example.com", href: "https://example.com/" },
   ]);
-  assert.deepEqual(linkParts("(https://example.com)@Alice"), [{ text: "https://example.com", href: "https://example.com/" }]);
-  assert.deepEqual(linkParts("[https://example.com](mailto:alice@example.org)"), [{ text: "https://example.com", href: "https://example.com/" }]);
-  assert.deepEqual(linkParts("(https://a.example);(mailto:alice@example.org)"), [{ text: "https://a.example", href: "https://a.example/" }]);
-  assert.deepEqual(linkParts("(https://a.example);(www.b.example)@Alice"), [
-    { text: "https://a.example", href: "https://a.example/" },
-    { text: "www.b.example", href: "https://www.b.example/" },
-  ]);
   assert.deepEqual(linkParts("(https://user:pass@a.example);(https://b.example)"), [{ text: "https://b.example", href: "https://b.example/" }]);
   assert.deepEqual(linkParts("[bad](https://bad_host.example)[good](https://good.example/a)"), [
     { text: "https://good.example/a", href: "https://good.example/a" },
@@ -301,20 +294,24 @@ test("splitMessageText links all of a message that is one address with non-ASCII
 
   assert.deepEqual(linkParts("https://example.com/[微笑]"), [link("https://example.com/")]);
 
-  // Text glued to a host is not part of it.
+  // Text glued to a host is not part of it, and the whole host is linked or nothing is.
   for (const glued of [
-    "https://example.com看看",
-    "https://example.com看看.",
     "https://example看看",
     "https://example.com_看看",
     "https://m.58同城.com",
     "http://192.168.1.1看看",
     "https://example.com和www.example.org",
     "https://example.com或example.org",
+    "https://abc.cn中文.com/",
     "www.a.com和www.b.com",
   ]) {
     assert.deepEqual(linkParts(glued), [], glued);
   }
+  for (const glued of ["https://example.com看看", "https://example.com看看.", "https://example.com这个网站"]) {
+    assert.deepEqual(linkParts(glued), [{ text: "https://example.com", href: "https://example.com/" }], glued);
+  }
+  assert.deepEqual(linkParts("www.example.org地图"), [{ text: "www.example.org", href: "https://www.example.org/" }]);
+  assert.deepEqual(linkParts("https://www.café.com"), [{ text: "https://www.café.com", href: "https://www.xn--caf-dma.com/" }]);
   assert.deepEqual(linkParts("https://example.com😀"), [{ text: "https://example.com", href: "https://example.com/" }]);
   assert.deepEqual(linkParts("www.example.com👍"), [{ text: "www.example.com", href: "https://www.example.com/" }]);
   assert.deepEqual(linkParts("http://192.168.1.1:8080看看"), [{ text: "http://192.168.1.1:8080", href: "http://192.168.1.1:8080/" }]);
@@ -374,7 +371,6 @@ test("splitMessageText follows an embedded address into non-ASCII text only wher
     "见 https://例子.中国/ 好",
     "见 https://www.bücher.example/ 好",
     "见 www.bücher.example 好",
-    "看https://example.com这个网站 好",
     "见 https://büwww.example.com 好",
     "见 https://例子www.example.com 好",
     "见 https://i❤.ws 好",
@@ -388,12 +384,10 @@ test("splitMessageText follows an embedded address into non-ASCII text only wher
     assert.deepEqual(linkParts(input), [], input);
   }
   assert.deepEqual(linkParts("https://bücher.example/ 和 https://example.org/b"), [link("https://example.org/b")]);
-  assert.deepEqual(linkParts("看https://a.example和https://b.example/x 好"), [link("https://b.example/x")]);
   assert.deepEqual(linkParts("看https://example.com😀 好"), [{ text: "https://example.com", href: "https://example.com/" }]);
-  for (const after of ["，有问题找@小明", "。@小明", "（内网）联系a@b.example", "看看，找@小明", "😀@小明"]) {
+  for (const after of ["，有问题找小明", "。小明", "（内网）联系", "看看，找小明", "😀小明"]) {
     assert.deepEqual(linkParts(`地址http://10.0.0.1:8080${after} 好`), [{ text: "http://10.0.0.1:8080", href: "http://10.0.0.1:8080/" }], after);
   }
-  assert.deepEqual(linkParts("https://example.com,请联系a@example.org 好"), [{ text: "https://example.com", href: "https://example.com/" }]);
 });
 
 /** Characters read one at a time or matched by a pattern while `split` runs, to catch repeated rescanning. */
@@ -418,6 +412,93 @@ function countWork(split) {
   }
 }
 
+test("splitMessageText links a complete ASCII host before Chinese, Japanese or Korean text only when the host ends there", () => {
+  const host = (text, href) => ({ text, href });
+  for (const [text, address] of [
+    ["看https://example.com这个网站", "https://example.com"],
+    ["https://example.com看看", "https://example.com"],
+    ["https://example.com看看，很好", "https://example.com"],
+    ["https://example.com看看...", "https://example.com"],
+    ["https://example.com看看😀", "https://example.com"],
+    ["https://example.comです。", "https://example.com"],
+    ["https://example.comサイト", "https://example.com"],
+    ["https://example.com에서", "https://example.com"],
+    ["https://shop.xn--fiqs8s看看", "https://shop.xn--fiqs8s"],
+  ]) {
+    for (const input of [text, `${text} 好`, `见 ${text}\n好`]) {
+      assert.deepEqual(linkParts(input), [host(address, `${address}/`)], input);
+    }
+  }
+  for (const input of ["www.example.org地图", "见 www.example.org地图 好"]) {
+    assert.deepEqual(linkParts(input), [host("www.example.org", "https://www.example.org/")]);
+  }
+  assert.deepEqual(linkParts("看https://a.example｜www.b.example 好"), [
+    host("https://a.example", "https://a.example/"),
+    host("www.b.example", "https://www.b.example/"),
+  ]);
+  // A second address with its own scheme ends the text after the first one.
+  assert.deepEqual(linkParts("看https://a.example和https://b.example/x"), [
+    host("https://a.example", "https://a.example/"),
+    host("https://b.example/x", "https://b.example/x"),
+  ]);
+
+  // Not a complete host, not one of these scripts, or the address goes on.
+  for (const address of [
+    "https://m.58同城.com",
+    "https://bücher.example/",
+    "https://www.café.com",
+    "https://abc.cn中文.com/",
+    "https://例子.中国/",
+    "https://localhost看看",
+    "https://a.b看看",
+    "https://example.com.看看",
+    "https://example..com看看",
+    "http://192.168.1.1看看",
+    "https://[::1]看看",
+    "https://example.comпривет",
+    "https://example.com看看.org",
+    "https://example.com看看/a",
+    "https://example.com看看:80",
+    "https://example.com看看?a",
+    "https://example.com看看#a",
+    "https://example.com看看@b",
+    "https://example.com看-看x.org",
+    "https://example.com看❤.ws",
+    "https://example.com和www.example.org",
+  ]) {
+    assert.deepEqual(linkParts(`见 ${address} 好`), [], address);
+  }
+});
+
+test("splitMessageText ends an address before an emoji code unless the code is part of it", () => {
+  for (const code of ["[OK]", "[Smile]", "[666]", "[微笑]"]) {
+    for (const address of ["https://example.com/docs", "https://example.com/", "https://example.com/微信", "https://example.com/s?q=a"]) {
+      for (const input of [address + code, `看${address}${code} 好`, `看${address}${code}${code}，好`, `(${address}${code})`]) {
+        assert.deepEqual(linkParts(input), [{ text: address, href: new URL(address).href }], input);
+      }
+    }
+    for (const address of [`https://example.com/s?q=${code}`, `https://example.com/s?a${code}=1`, `https://example.com/${code}/a`]) {
+      for (const input of [address, `看 ${address} 好`]) {
+        assert.deepEqual(linkParts(input), [{ text: address, href: new URL(address).href }], input);
+      }
+    }
+  }
+  assert.deepEqual(linkParts("看 https://example.com/a[0] 好"), [{ text: "https://example.com/a[0]", href: "https://example.com/a[0]" }]);
+});
+
+test("splitMessageText never links the text before an @ as a host", () => {
+  for (const after of ["!密码", ":密码", ":123密码", "，密码", ",pass", ")pass", "密码", "😀", ":80"]) {
+    for (const input of [`https://user${after}@example.com`, `见 https://user.example${after}@example.com/a?b=www.example.org 好`]) {
+      assert.deepEqual(linkParts(input), [], input);
+    }
+  }
+  assert.deepEqual(linkParts("(https://example.com)@Alice"), []);
+  // An @ after a path, a query, a fragment or a space is not about the host.
+  for (const input of ["https://example.com/a，@Alice", "https://example.com，找 @Alice", "https://example.com?a@b"]) {
+    assert.equal(linkParts(input).length, 1, input);
+  }
+});
+
 test("splitMessageText handles very long URLs and very long hostile messages in linear time", () => {
   const longUrl = `https://example.com/${"segment/".repeat(60)}file?token=${"a".repeat(200)}`;
   assert.deepEqual(linkParts(`See ${longUrl} now`), [{ text: longUrl, href: longUrl }]);
@@ -441,6 +522,12 @@ test("splitMessageText handles very long URLs and very long hostile messages in 
     `${"https://例子".repeat(12_000)} 好`,
     `${"www.a例".repeat(20_000)} 好`,
     `${"www.a.com:中".repeat(12_000)} 好`,
+    `${"www.a.com中".repeat(12_000)}@`,
+    `${"https://a.com中".repeat(12_000)}`,
+    `https://a.com${"中".repeat(100_000)}.com`,
+    `${"www.a.com,".repeat(12_000)}@`,
+    `https://example.com/a${"[OK]=1".repeat(15_000)}`,
+    `https://example.com/a${"[".repeat(80_000)} `,
     `${"https://a.example/微信".repeat(6_000)} 好`,
     `${"https://a.example/微_[信".repeat(5_000)}。`,
   ];
@@ -461,7 +548,7 @@ test("MessageText preserves exact visible text, emoji aliases outside links, and
     },
     {
       source: "Check https://example.com/path[Smile] and [Lol]!",
-      expectedRendered: "Check https://example.com/path[Smile] and 😂!",
+      expectedRendered: "Check https://example.com/path🙂 and 😂!",
       tailRendered: "😂!",
       tailSource: "[Lol]!",
     },
@@ -529,6 +616,10 @@ test("MessageText preserves exact visible text, emoji aliases outside links, and
     "见https://example.com/微信[微笑]。[Smile]好",
     "见 https://example.com/s?q=[微笑]&a=中文 [Smile]",
     "https://bücher.example/[Smile] [Lol]",
+    "见 https://user:pass@example.com/a[OK]?q=[OK]",
+    "看https://example.com/docs[OK] 好",
+    "https://example.com/[Smile]",
+    "https://example.com/s?a[666]=1&q=[OK] [OK]",
     "https://example.com/trail地图[微笑]",
     "https://example.com看看[微笑]",
   ]) {

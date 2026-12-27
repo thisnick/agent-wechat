@@ -27,14 +27,21 @@
   ],
   [
     "http://example.test/::) www.example.test/[Smile]\n[微笑]",
-    "http://example.test/::) www.example.test/[Smile]\n🙂"
+    "http://example.test/::) www.example.test/🙂\n🙂"
   ],
-  ["<https://example.test/[Smile]>[Smile]", "<https://example.test/[Smile]>🙂"],
+  ["<https://example.test/[Smile]>[Smile]", "<https://example.test/🙂>🙂"],
   ["[<script>alert(1)</script>] [微笑]", "[<script>alert(1)</script>] 🙂"],
   ["-)-) :) /missing", "-)-) :) /missing"],
   ["[流泪][Sob] [大哭][Cry]", "😢😢 😭😭"],
   [
-    "HTTPS://example.test/[Smile] WWW.example.test/?q=[微笑] [Smile]",
-    "HTTPS://example.test/[Smile] WWW.example.test/?q=[微笑] 🙂"
-  ]
+    "HTTPS://example.test/[Smile] WWW.example.test/[微笑] [Smile]",
+    "HTTPS://example.test/🙂 WWW.example.test/🙂 🙂"
+  ],
+  ["看https://example.com/docs[OK]好", "看https://example.com/docs👌好"],
+  ["https://example.com/docs[OK][666], ok", "https://example.com/docs👌🆒, ok"],
+  ["https://example.com/s?a[OK]=1&q=[Smile] [OK]", "https://example.com/s?a[OK]=1&q=[Smile] 👌"],
+  ["https://example.com/a，谢谢/::) https://example.com/b。[OK]", "https://example.com/a，谢谢🙂 https://example.com/b。👌"],
+  ["https://example.com/s?a[微笑]=1 [微笑]", "https://example.com/s?a[微笑]=1 🙂"],
+  ["https://example.com/[Smile]/a https://example.com/a[0]", "https://example.com/[Smile]/a https://example.com/a[0]"],
+  ["https://bücher.example/a[OK] https://bücher.example/?q=[OK]", "https://bücher.example/a👌 https://bücher.example/?q=[OK]"]
 ]

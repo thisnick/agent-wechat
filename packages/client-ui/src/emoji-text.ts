@@ -6,8 +6,12 @@ import { splitMessageText } from "./message-text-links.ts";
 const escaped = Object.keys(aliases)
   .sort((a, b) => b.length - a.length)
   .map((alias) => alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-// The address alternative keeps codes inside an address that is not linked, such as one with credentials.
-const tokens = new RegExp(`(?:[hH][tT][tT][pP][sS]?:\\/\\/|[wW][wW][wW]\\.)[^\\s<>\\u3000-\\u303f\\uff00-\\uffef\\u2018-\\u2027]+|${escaped.join("|")}`, "g");
+// An address that is not linked, such as one with credentials, keeps the codes that are part of it and
+// ends before any other code, by the rule `splitMessageText` uses for links.
+const codeAfterAddress = `(?:${escaped.filter((alias) => alias.startsWith("\\[")).join("|")})(?![/?=&#_-][\\p{L}\\p{N}])`;
+const addressCharacter = "[^\\s<>\\u3000-\\u303f\\uff00-\\uffef\\u2018-\\u2027]";
+const unlinkedAddress = `(?:[hH][tT][tT][pP][sS]?://|[wW][wW][wW]\\.)(?:[=#_&-]\\[|(?!${codeAfterAddress})${addressCharacter})+`;
+const tokens = new RegExp(`${unlinkedAddress}|${escaped.join("|")}`, "gu");
 const catalog: Readonly<Record<string, string>> = aliases;
 
 const mayHaveAddress = /https?:\/\/|www\./i;
@@ -34,7 +38,7 @@ export function mapRenderedSelectionToSource(source: string, renderedStart: numb
   if (!source || renderedStart < 0 || renderedEnd <= renderedStart) return null;
   type Segment = { dispStart: number; dispEnd: number; srcStart: number; srcEnd: number; atomic: boolean };
   const segments: Segment[] = [];
-  const matcher = new RegExp(tokens.source, "g");
+  const matcher = new RegExp(tokens.source, tokens.flags);
   let dispCursor = 0;
 
   for (const part of splitMessageText(source)) {

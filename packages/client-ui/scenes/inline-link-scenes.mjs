@@ -188,11 +188,12 @@ export const inlineLinkScenes = [
 
       // Enter message-selection mode and verify clicking an inline link reaches document
       // (as `installDesktopLinks` requires) without toggling selection on that message.
-      const mixedArticle = page.locator(`article[data-message-id="${world.mixedId}"]`);
-      const more = mixedArticle.locator('summary[aria-label="More message actions"]');
+      // The newest message: the menu closes when its message is out of view.
+      const replyArticle = page.locator(`article[data-message-id="${world.replyId}"]`);
+      const more = replyArticle.locator('summary[aria-label="More message actions"]');
       await more.focus();
       await more.click();
-      await mixedArticle.getByRole("menuitem", { name: "Select messages" }).click();
+      await replyArticle.getByRole("menuitem", { name: "Select messages" }).click();
 
       const bar = page.getByRole("region", { name: "Message selection actions" });
       await expect(bar.getByText("1 message selected")).toBeVisible();
