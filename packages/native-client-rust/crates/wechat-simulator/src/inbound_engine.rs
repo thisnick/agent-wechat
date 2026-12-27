@@ -155,7 +155,8 @@ fn build_quoted_xml(tx: &Connection, params: &InboundParams<'_>, reply_to: &str)
     Ok(format!("<msg>{inner}</msg>"))
 }
 
-pub(super) fn receive(db: &mut Connection, params: InboundParams<'_>) -> Result<()> {
+/// Delivers a text message and gives its server ID.
+pub(super) fn receive(db: &mut Connection, params: InboundParams<'_>) -> Result<String> {
     let envelope = if params.self_sent {
         validate_destination(db, params.account, params.peer)?;
         ensure!(params.sender.is_none(), "sender_requires_group");
@@ -191,7 +192,7 @@ pub(super) fn receive(db: &mut Connection, params: InboundParams<'_>) -> Result<
     } else {
         (params.peer.to_owned(), own(params.account))
     };
-    let (_, command) = store_message(
+    let (server_id, command) = store_message(
         &tx,
         params.account,
         kind,
@@ -205,7 +206,7 @@ pub(super) fn receive(db: &mut Connection, params: InboundParams<'_>) -> Result<
         notify(&tx, params.account, 1)?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(server_id)
 }
 
 #[cfg(test)]

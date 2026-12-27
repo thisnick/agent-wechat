@@ -106,10 +106,11 @@ jobs:
             wait "${running[$script]}" || failed+=("$script")
             echo "--- $script.mjs"
             cat "$RUNNER_TEMP/$script.log"
+            du -d 6 -h "$RUNNER_TEMP/$script-data" | sort -h | tail -12
           done
           for script in "${failed[@]}"; do echo "::error::$script.mjs failed"; done
           [ "${#failed[@]}" -eq 0 ]
-      # Synthetic accounts and data only.
+      # Synthetic accounts and data only. The large account's is too big to keep.
       - name: Keep the measurements and data folder
         if: failure()
         uses: actions/upload-artifact@v7
@@ -118,7 +119,6 @@ jobs:
           path: |
             ${{ runner.temp }}/soak-report.json
             ${{ runner.temp }}/soak-data
-            ${{ runner.temp }}/soak-extremes-data
             ${{ runner.temp }}/soak-faults-data
           retention-days: 7
           if-no-files-found: ignore

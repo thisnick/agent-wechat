@@ -1089,19 +1089,22 @@ impl Engine {
                 sender,
                 reply_to,
                 partial,
-            } => inbound::receive(
-                &mut db,
-                inbound::InboundParams {
-                    account: &account,
-                    peer: &peer,
-                    body: &body,
-                    self_sent,
-                    notify,
-                    sender: sender.as_deref(),
-                    reply_to: reply_to.as_deref(),
-                    partial: partial.as_ref(),
-                },
-            )?,
+            } => {
+                let server_id = inbound::receive(
+                    &mut db,
+                    inbound::InboundParams {
+                        account: &account,
+                        peer: &peer,
+                        body: &body,
+                        self_sent,
+                        notify,
+                        sender: sender.as_deref(),
+                        reply_to: reply_to.as_deref(),
+                        partial: partial.as_ref(),
+                    },
+                )?;
+                return Ok(json!({"ok":true,"clock":clock(&db)?,"serverId":server_id}));
+            }
             Control::SavedLoginFault { account, code } => {
                 seed(&mut db, &account)?;
                 match code {

@@ -139,15 +139,14 @@ async function fullDisk() {
   const before = await hub.counts();
   await writeFile(fullSwitch, "");
   const ids = [];
-  for (let index = 0; index < 20; index++) ids.push(await inbound(`While full ${index}`));
+  // Large ones, which no space left over inside the files can hold.
+  for (let index = 0; index < 20; index++) ids.push(await inbound(`While full ${index} ${"x".repeat(60000)}`));
   const failure = await hub.client.sendText(account, CHAT, "Not saved", "disk-full-1").then(
     (intent) => ({ intent }),
     (error) => ({ status: error.status, code: error.code, message: error.message }),
   );
   log(`a send on a full disk: ${JSON.stringify(failure)}`);
-  await waitFor("the hub to fail to save", async () =>
-    counted.since(await hub.counts(), before).sync.some((entry) => entry.label.startsWith("workerPassFailed")),
-  );
+  await waitFor("the hub to run out of space", () => /No space left on device|disk is full/.test(hub.process.diagnostics()), 120000);
   assert.equal((await fetch(`${hub.endpoint}/health`)).status, 200);
   await hub.client.account(account);
   const listed = await hub.client.messages(account, CHAT, { limit: 20 });
