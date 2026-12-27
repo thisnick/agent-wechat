@@ -209,6 +209,20 @@ test("coming back to a chat marked unread by hand keeps the mark", async (t) => 
   await hook.unmount();
 });
 
+test("a chat whose newest message hasn't loaded yet isn't read on coming back", async (t) => {
+  const { hub, state } = hubWithUnread(t);
+  const { hook, view, listeners } = await mountPage(t, hub, true);
+  view.focused = false;
+  await hub.activate("a");
+  state.latest = "unseen";
+  await hub.refreshConversations("a");
+  view.focused = true;
+  listeners.get("focus")();
+  await settled();
+  assert.equal(state.marks, 0);
+  await hook.unmount();
+});
+
 test("catching up retries an outdated version, unless a message that isn't shown came with it", async (t) => {
   for (const arrived of [false, true]) {
     const { hub, state, client } = hubWithUnread(t);
