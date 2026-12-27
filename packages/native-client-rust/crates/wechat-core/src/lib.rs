@@ -31,6 +31,8 @@ mod due_reminders;
 pub use due_reminders::DueMessageReminder;
 mod chat_history;
 #[cfg(test)]
+mod deep_xml_tests;
+#[cfg(test)]
 mod due_reminders_tests;
 pub use chat_history::{ChatHistory, ChatHistoryItem, ChatHistoryItemKind, ChatHistoryUnavailable};
 mod event_payloads;
