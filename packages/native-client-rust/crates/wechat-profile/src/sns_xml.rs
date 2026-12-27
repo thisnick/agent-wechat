@@ -383,43 +383,90 @@ impl<'a, 'i> Src<'a, 'i> {
     }
 }
 
+/// What [`copy_subtree`] still has to write.
+enum Copy<'a, 'i> {
+    Node(roxmltree::Node<'a, 'i>),
+    Close(&'i str),
+}
+
 /// Write a subtree as received, for parts whose official serializer is not
 /// known: element names, attributes in source order, text and child elements,
-/// with pugixml's escaping.
+/// with pugixml's escaping. The nesting comes from received data and has no
+/// limit, so this keeps its own list of what is left instead of calling itself.
 pub(crate) fn copy_subtree(x: &mut Xml, node: roxmltree::Node<'_, '_>) {
-    let tag = node.tag_name().name();
-    let _ = write!(x.out, "<{tag}");
-    for attribute in node.attributes() {
-        let _ = write!(x.out, " {}=\"", attribute.name());
-        escape_attribute(&mut x.out, attribute.value(), x.controls);
-        x.out.push('"');
-    }
-    let children: Vec<_> = node
-        .children()
-        .filter(|c| {
-            c.is_element()
-                || c.text()
-                    .is_some_and(|t| !t.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')))
-        })
-        .collect();
-    if children.is_empty() {
-        x.out.push_str("/>");
-        return;
-    }
-    x.out.push('>');
-    for child in children {
-        if child.is_element() {
-            copy_subtree(x, child);
-        } else if let Some(text) = child.text() {
-            escape_text(&mut x.out, text, x.controls);
+    let mut left = vec![Copy::Node(node)];
+    while let Some(next) = left.pop() {
+        let node = match next {
+            Copy::Close(tag) => {
+                x.close(tag);
+                continue;
+            }
+            Copy::Node(node) => node,
+        };
+        if !node.is_element() {
+            escape_text(&mut x.out, node.text().unwrap_or(""), x.controls);
+            continue;
+        }
+        let tag = node.tag_name().name();
+        let _ = write!(x.out, "<{tag}");
+        for attribute in node.attributes() {
+            let _ = write!(x.out, " {}=\"", attribute.name());
+            escape_attribute(&mut x.out, attribute.value(), x.controls);
+            x.out.push('"');
+        }
+        let end = left.len();
+        left.push(Copy::Close(tag));
+        left.extend(
+            node.children()
+                .rev()
+                .filter(|c| {
+                    c.is_element()
+                        || c.text().is_some_and(|t| {
+                            !t.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+                        })
+                })
+                .map(Copy::Node),
+        );
+        if left.len() == end + 1 {
+            left.pop();
+            x.out.push_str("/>");
+        } else {
+            x.out.push('>');
         }
     }
-    x.close(tag);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn copied(xml: &str) -> String {
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let mut out = Xml::default();
+        copy_subtree(&mut out, doc.root_element());
+        out.out
+    }
+
+    #[test]
+    fn a_copied_subtree_keeps_its_order_and_drops_only_blank_text() {
+        assert_eq!(
+            copied(
+                "<item b=\"1\" a=\"x &amp; y\">\n <one>first<two/> then <three> </three></one>\
+                 last<![CDATA[ <4>]]> </item>"
+            ),
+            "<item b=\"1\" a=\"x &amp; y\"><one>first<two/> then <three/></one>\
+             last &lt;4&gt; </item>"
+        );
+    }
+
+    /// A post's sender decides how deeply its parts are nested. Reading and copying one level
+    /// inside another must not use the stack for each level: running out of it stops the daemon.
+    #[test]
+    fn a_very_deeply_nested_subtree_is_copied() {
+        const LEVELS: usize = 50_000;
+        let xml = format!("{}x{}", "<a>".repeat(LEVELS), "</a>".repeat(LEVELS));
+        assert!(copied(&xml) == xml, "the copy differs from the original");
+    }
 
     #[test]
     fn floats_follow_printf_g9() {
