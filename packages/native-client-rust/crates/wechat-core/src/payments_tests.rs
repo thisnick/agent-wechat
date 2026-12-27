@@ -513,3 +513,35 @@ fn a_notice_never_replaces_another_kind_of_message() {
     }
     assert_eq!(by_server(&core, "peer", 11)["summary"]["status"], "expired");
 }
+
+#[test]
+fn transfer_notice_with_xml_1_0_controls_in_display_name_is_stored_and_preserved() {
+    let (_temporary, _store, core) = fixture();
+    apply(&core, &transfer("peer", ME, 1, LATER, 11, 100), "t");
+    for (index, ch) in ['\u{007f}', '\u{0085}', '\u{009f}'].into_iter().enumerate() {
+        let notice = format!("\"{ch}Ann\" received your transfer");
+        let inner = format!(
+            "<PayMsgType>45</PayMsgType><fromusername>peer</fromusername>\
+             <tousername>{ME}</tousername><content><![CDATA[{notice}]]></content>\
+             <transferid><![CDATA[tr1]]></transferid><transfer_msg_type>1</transfer_msg_type>"
+        );
+        let server = 30 + index as u64;
+        let receipt = format!("pay-ctrl-{index}");
+        let command = sequenced(control("peer", ME, &inner, server), 60 + index as u64);
+        apply(&core, &command, &receipt);
+        assert!(core
+            .store
+            .runtime("one", &format!("skipped-control:{receipt}"))
+            .unwrap()
+            .is_none());
+        assert_eq!(by_server(&core, "peer", server)["body"], notice);
+    }
+    for bad in [
+        '\u{0000}', '\u{0001}', '\u{000b}', '\u{001f}', '\u{fffe}', '\u{ffff}',
+    ] {
+        assert_eq!(
+            notice_row(&format!("\"{bad}Ann\" received your transfer")),
+            None
+        );
+    }
+}

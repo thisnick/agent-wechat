@@ -412,6 +412,79 @@ fn plain_system_notice_updates_preview_without_raising_unread() {
     );
 }
 
+#[test]
+fn template_and_plain_notices_accept_xml_1_0_controls_in_names_and_reject_disallowed_chars() {
+    let (_temp, core) = joined_fixture();
+    for (index, ch) in ['\u{007f}', '\u{0085}', '\u{009f}'].into_iter().enumerate() {
+        let server_id = 990 + index as u64;
+        let xml = RENAME_XML
+            .replace("Ada", &format!("{ch}Ada"))
+            .replace("Weekend Hike", &format!("{ch}Team"));
+        let content = format!("{ROOM}:\n{xml}");
+        let receipt = format!("projected:tmpl:xml-ctrl:{index}");
+        core.apply_sync_command(
+            "one",
+            &add(
+                10002,
+                ROOM,
+                OWN,
+                content.as_bytes(),
+                server_id,
+                460 + index as u32,
+            ),
+            &receipt,
+            "live",
+        )
+        .unwrap();
+        assert!(core
+            .store
+            .runtime("one", &format!("skipped-control:{receipt}"))
+            .unwrap()
+            .is_none());
+        let reader = core.profile_reader("one").unwrap();
+        let rows = reader
+            .messages_by_server_id(ROOM, &server_id.to_string(), Some(OWN))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let id = crate::message_id(&rows[0].id).unwrap();
+        let expected = format!("\"{ch}Ada\" changed the group name to \"{ch}Team\"");
+        assert_eq!(core.message("one", &id).unwrap()["body"], expected);
+
+        let plain_server_id = 1000 + index as u64;
+        let plain = format!("\"{ch}Ada\" joined the group chat");
+        core.apply_sync_command(
+            "one",
+            &add(
+                10000,
+                ROOM,
+                OWN,
+                plain.as_bytes(),
+                plain_server_id,
+                470 + index as u32,
+            ),
+            &format!("projected:plain:xml-ctrl:{index}"),
+            "live",
+        )
+        .unwrap();
+        let plain_rows = core
+            .profile_reader("one")
+            .unwrap()
+            .messages_by_server_id(ROOM, &plain_server_id.to_string(), Some(OWN))
+            .unwrap();
+        let plain_id = crate::message_id(&plain_rows[0].id).unwrap();
+        assert_eq!(core.message("one", &plain_id).unwrap()["body"], plain);
+    }
+
+    for bad in [
+        '\u{0000}', '\u{0001}', '\u{000b}', '\u{001f}', '\u{fffe}', '\u{ffff}',
+    ] {
+        let plain = format!("\"{bad}Ada\" joined the group chat");
+        assert!(crate::profile::plain_system_notice(&plain).is_none());
+        let xml = RENAME_XML.replace("Ada", &format!("{bad}Ada"));
+        assert!(crate::template_notices::stored_notice(&xml).is_none());
+    }
+}
+
 /// A notice with a web link keeps its original content in the message row, and
 /// the body, the stored chat-list summary and the preview are its sentence.
 #[test]

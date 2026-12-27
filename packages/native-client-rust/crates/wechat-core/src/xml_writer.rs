@@ -1,8 +1,14 @@
 //! Structured XML serializer backed by `quick-xml::Writer`.
 //!
 //! Mirrors the private `wechat-protocol/src/xml.rs` helper (which stays `pub(crate)` to avoid
-//! expanding a published crate's API) and relates to `wechat-profile/src/recalls.rs`; keep
-//! control-character and attribute escaping rules in sync across all three.
+//! expanding a published crate's API): outgoing methods (`text_element`, attributes) keep the
+//! strict control-character filter so outgoing requests like quote sends stay consistent with
+//! `wechat-protocol`.
+//!
+//! `is_xml_1_0_char` and `cdata_element_xml_1_0` implement XML 1.0 production `[2] Char` for
+//! incoming local notices; `wechat-profile/src/recalls.rs` and
+//! `wechat-protocol/src/contact_requests.rs` keep private copies so those published crates do
+//! not expand their public APIs.
 use quick_xml::{
     events::{
         attributes::Attribute, BytesCData, BytesDecl, BytesEnd, BytesStart, BytesText, Event,
@@ -13,6 +19,23 @@ use std::borrow::Cow;
 
 pub(crate) struct XmlWriter {
     writer: Writer<Vec<u8>>,
+}
+
+/// Whether `ch` is allowed by XML 1.0 production `[2] Char`:
+/// `#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]`.
+///
+/// This accepts `U+007F..=U+009F` (which `char::is_control()` treats as
+/// controls) and refuses other C0 controls (`U+0000..=U+0008`, `U+000B`,
+/// `U+000C`, `U+000E..=U+001F`) plus `U+FFFE` and `U+FFFF`.
+pub(crate) fn is_xml_1_0_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t' | '\n'
+            | '\r'
+            | '\u{20}'..='\u{d7ff}'
+            | '\u{e000}'..='\u{fffd}'
+            | '\u{10000}'..='\u{10ffff}'
+    )
 }
 
 fn is_invalid_xml_char(ch: char) -> bool {
@@ -29,6 +52,13 @@ fn sanitize_xml_text(value: &str) -> Cow<'_, str> {
             .filter(|&ch| !is_invalid_xml_char(ch))
             .collect(),
     )
+}
+
+fn sanitize_xml_1_0_text(value: &str) -> Cow<'_, str> {
+    if value.chars().all(is_xml_1_0_char) {
+        return Cow::Borrowed(value);
+    }
+    Cow::Owned(value.chars().filter(|&ch| is_xml_1_0_char(ch)).collect())
 }
 
 fn escape_attr_value(value: &str) -> Cow<'_, str> {
@@ -94,9 +124,11 @@ impl XmlWriter {
         self.write_event(Event::End(BytesEnd::new(name)));
     }
 
-    pub(crate) fn cdata_element(&mut self, name: &str, value: &str) {
+    /// Write a CDATA element preserving all XML 1.0 `Char` values (including
+    /// `U+007F..=U+009F`), for local storage of incoming server notices.
+    pub(crate) fn cdata_element_xml_1_0(&mut self, name: &str, value: &str) {
         self.write_event(Event::Start(BytesStart::new(name)));
-        let sanitized = sanitize_xml_text(value);
+        let sanitized = sanitize_xml_1_0_text(value);
         for chunk in BytesCData::escaped(sanitized.as_ref()) {
             self.write_event(Event::CData(chunk));
         }
@@ -140,7 +172,7 @@ mod tests {
         w.decl_1_0();
         w.raw("\n");
         w.element("sysmsg", &[("type", "paymsg")], |w| {
-            w.cdata_element("content", "before ]]> after");
+            w.cdata_element_xml_1_0("content", "before ]]> after");
             w.text_element("plain", "a & b < c > \"d\" 'e'");
             w.empty_element("item", &[("k", "v\n2")]);
         });
@@ -154,6 +186,73 @@ mod tests {
         assert_eq!(plain.text(), Some("a & b < c > \"d\" 'e'"));
         let item = root.children().find(|n| n.has_tag_name("item")).unwrap();
         assert_eq!(item.attribute("k"), Some("v\n2"));
+    }
+
+    #[test]
+    fn xml_1_0_char_boundaries_match_specification_and_writer_preserves_them() {
+        for ch in [
+            '\t',
+            '\n',
+            '\r',
+            ' ',
+            '\u{7e}',
+            '\u{7f}',
+            '\u{80}',
+            '\u{85}',
+            '\u{9f}',
+            '\u{a0}',
+            '\u{d7ff}',
+            '\u{e000}',
+            '\u{fffd}',
+            '\u{10000}',
+            '\u{10ffff}',
+        ] {
+            assert!(
+                is_xml_1_0_char(ch),
+                "expected XML 1.0 char U+{:04X}",
+                ch as u32
+            );
+            let doc = format!("<r>{ch}</r>");
+            assert!(
+                roxmltree::Document::parse(&doc).is_ok(),
+                "roxmltree should accept U+{:04X}",
+                ch as u32
+            );
+        }
+        for ch in [
+            '\u{0000}', '\u{0001}', '\u{0008}', '\u{000b}', '\u{000c}', '\u{000e}', '\u{001f}',
+            '\u{fffe}', '\u{ffff}',
+        ] {
+            assert!(
+                !is_xml_1_0_char(ch),
+                "expected non-XML 1.0 char U+{:04X}",
+                ch as u32
+            );
+            let doc = format!("<r>{ch}</r>");
+            assert!(
+                roxmltree::Document::parse(&doc).is_err(),
+                "roxmltree should refuse U+{:04X}",
+                ch as u32
+            );
+        }
+
+        let input = "a\u{7f}b\u{85}c\u{9f}d\x00\x01\x0b\x0c\x1f\u{fffe}\u{ffff}";
+        let mut w = XmlWriter::new();
+        w.element("sysmsg", &[], |w| {
+            w.text_element("outgoing_plain", input);
+            w.cdata_element_xml_1_0("incoming_notice", input);
+        });
+        let xml = w.into_string();
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let root = doc.root_element();
+        for (tag, expected) in [
+            ("outgoing_plain", "abcd"),
+            ("incoming_notice", "a\u{7f}b\u{85}c\u{9f}d"),
+        ] {
+            let node = root.children().find(|n| n.has_tag_name(tag)).unwrap();
+            let text: String = node.children().filter_map(|n| n.text()).collect();
+            assert_eq!(text, expected, "{tag}");
+        }
     }
 
     #[test]

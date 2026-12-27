@@ -63,6 +63,22 @@ pub struct ContactRpc {
     /// Serialized request bytes containing private account material.
     pub body: Vec<u8>,
 }
+/// Whether `ch` is allowed by XML 1.0 production `[2] Char`:
+/// `#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]`.
+///
+/// Mirrors `wechat_core::xml_writer::is_xml_1_0_char`; kept crate-private so
+/// this published crate does not add a public helper.
+fn is_xml_1_0_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t' | '\n'
+            | '\r'
+            | '\u{20}'..='\u{d7ff}'
+            | '\u{e000}'..='\u{fffd}'
+            | '\u{10000}'..='\u{10ffff}'
+    )
+}
+
 fn bounded(value: &str, max: usize, empty: bool) -> Result<()> {
     ensure!(
         (empty || !value.trim().is_empty())
@@ -341,7 +357,10 @@ pub fn decode_friend_message(
     };
     bounded(&row_username, 512, false)?;
     let content = attr("content")?.to_owned();
-    bounded(&content, 4096, true)?;
+    ensure!(
+        content.len() <= 4096 && content.chars().all(is_xml_1_0_char),
+        "invalid_contact_input"
+    );
     let sender = username == own;
     Ok(Some(FriendMessage {
         row_username,
@@ -480,6 +499,67 @@ mod tests {
         altered.content =
             br#"<!DOCTYPE msg [<!ENTITY x SYSTEM "file:///etc/passwd">]><msg/>"#.to_vec();
         assert!(decode_friend_message(&altered, "self").is_err());
+    }
+
+    #[test]
+    fn incoming_friend_greeting_accepts_xml_1_0_controls_while_ids_and_tickets_stay_strict() {
+        let make_msg = |from: &str, ticket: &str, content: &str| {
+            let xml = format!(
+                r#"<msg fromusername="{from}" encryptusername="opaque@stranger" opcode="2" scene="3" ticket="{ticket}" content="{content}"/>"#
+            );
+            let raw = p::message(&[
+                p::int32(1, 1),
+                p::bytes(2, &p::bytes(1, b"fmessage")),
+                p::bytes(3, &p::bytes(1, b"self")),
+                p::uint(4, 37),
+                p::bytes(5, &p::bytes(1, xml.as_bytes())),
+                p::uint(6, 0),
+                p::uint(7, 0),
+                p::bytes(8, &p::buffer(&[])),
+                p::uint(9, 100),
+                p::uint(12, 9001),
+            ])
+            .unwrap();
+            wire::decode_add_message(&raw, "self").unwrap()
+        };
+
+        for ch in ['\u{007f}', '\u{0085}', '\u{009f}'] {
+            let greeting = format!("I'm {ch}Ann");
+            let friend = decode_friend_message(&make_msg("peer", "ticket", &greeting), "self")
+                .unwrap()
+                .unwrap();
+            assert_eq!(friend.content, greeting);
+
+            // Sender usernames and tickets keep strict control-character rejection.
+            assert!(
+                decode_friend_message(&make_msg(&format!("peer{ch}"), "ticket", "hi"), "self")
+                    .is_err()
+            );
+            assert!(
+                decode_friend_message(&make_msg("peer", &format!("ticket{ch}"), "hi"), "self")
+                    .is_err()
+            );
+        }
+        // Outgoing friend request greetings remain strict.
+        assert!(send_contact_request_rpc(
+            &state(),
+            &SendContactRequest {
+                target: ContactRequestTarget {
+                    username: "opaque@stranger".into(),
+                    ticket: "ticket".into(),
+                    scene: 3,
+                },
+                message: "I'm \u{7f}Ann".into(),
+                privacy: None,
+            },
+        )
+        .is_err());
+        for bad in [
+            '\u{0000}', '\u{0001}', '\u{0008}', '\u{000b}', '\u{000c}', '\u{000e}', '\u{001f}',
+            '\u{fffe}', '\u{ffff}',
+        ] {
+            assert!(!is_xml_1_0_char(bad));
+        }
     }
 }
 

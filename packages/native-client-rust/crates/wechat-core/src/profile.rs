@@ -648,9 +648,7 @@ pub(crate) fn plain_system_notice(text: &str) -> Option<&str> {
     (!text.trim().is_empty()
         && text.len() <= 16 * 1024
         && !crate::system_notices::is_raw_markup(text)
-        && !text
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')))
+        && text.chars().all(crate::xml_writer::is_xml_1_0_char))
     .then_some(text)
 }
 

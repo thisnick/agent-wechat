@@ -74,6 +74,22 @@ pub fn apply_recall_projection(
     apply_recall_projection_with_notice(location, keys, peer, server_id, recalled_at, None, options)
 }
 
+/// Whether `ch` is allowed by XML 1.0 production `[2] Char`:
+/// `#x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]`.
+///
+/// Mirrors `wechat_core::xml_writer::is_xml_1_0_char`; kept crate-private so
+/// this published crate does not add a public helper.
+fn is_xml_1_0_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\t' | '\n'
+            | '\r'
+            | '\u{20}'..='\u{d7ff}'
+            | '\u{e000}'..='\u{fffd}'
+            | '\u{10000}'..='\u{10ffff}'
+    )
+}
+
 /// Preserve the server's replacement text as XML text, never as markup.
 pub fn apply_recall_projection_with_notice(
     location: &ProfileLocation,
@@ -86,13 +102,7 @@ pub fn apply_recall_projection_with_notice(
 ) -> Result<Option<SourceMessageId>> {
     ownership(location, keys, options)?;
     let notice = replacement_text.unwrap_or("[Message recalled]");
-    if notice.is_empty()
-        || notice.len() > 16 * 1024
-        || notice.chars().any(|c| {
-            (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
-                || matches!(c, '\u{fffe}' | '\u{ffff}')
-        })
-    {
+    if notice.is_empty() || notice.len() > 16 * 1024 || !notice.chars().all(is_xml_1_0_char) {
         return Err(ProfileError::InvalidMetadata);
     }
     let sources = crate::projection::shards::find_projected_messages(
@@ -213,8 +223,12 @@ fn recall_single_row(
 
 #[cfg(test)]
 mod tests {
-    use super::build_recall_xml;
-    use crate::MediaGroup;
+    use super::{apply_recall_projection_with_notice, build_recall_xml, is_xml_1_0_char};
+    use crate::{
+        apply_message_projection, apply_message_session_projection, initialize_profile, ListQuery,
+        MediaGroup, MessageProjection, MessageSessionProjection, ProfileError, ProfileReader,
+        RawFields, ReadOptions, SqlValue, WriteOptions,
+    };
 
     #[test]
     fn a_recalled_group_member_keeps_its_group() {
@@ -237,5 +251,230 @@ mod tests {
             xml,
             "<sysmsg type=\"revokemsg\"><revokemsg><content>Line 1&#13;\n&lt;notice&gt; &amp; &quot;quote&quot; &apos;s&apos;</content><revoketime>1700000000</revoketime></revokemsg></sysmsg>"
         );
+    }
+
+    #[test]
+    fn xml_1_0_char_matches_xml_parser_and_preserves_del_and_c1_controls() {
+        for ch in [
+            '\t',
+            '\n',
+            '\r',
+            ' ',
+            '\u{7f}',
+            '\u{80}',
+            '\u{85}',
+            '\u{9f}',
+            '\u{d7ff}',
+            '\u{e000}',
+            '\u{fffd}',
+            '\u{10000}',
+            '\u{10ffff}',
+        ] {
+            assert!(is_xml_1_0_char(ch), "expected allowed U+{:04X}", ch as u32);
+            let notice = format!("\"{ch}Ann\" recalled a message");
+            let xml = build_recall_xml(&notice, 1_700_000_000, None);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            let content = doc
+                .descendants()
+                .find(|n| n.has_tag_name("content"))
+                .unwrap();
+            let expected = if ch == '\r' {
+                "\"\rAnn\" recalled a message".to_owned()
+            } else {
+                notice
+            };
+            assert_eq!(content.text(), Some(expected.as_str()));
+        }
+        for ch in [
+            '\u{0000}', '\u{0001}', '\u{0008}', '\u{000b}', '\u{000c}', '\u{000e}', '\u{001f}',
+            '\u{fffe}', '\u{ffff}',
+        ] {
+            assert!(!is_xml_1_0_char(ch), "expected refused U+{:04X}", ch as u32);
+            assert!(roxmltree::Document::parse(&format!("<r>{ch}</r>")).is_err());
+        }
+    }
+
+    fn seed_text_row(
+        location: &crate::ProfileLocation,
+        keys: &crate::KeyFile,
+        peer: &str,
+        server_id: &str,
+        create_time: i64,
+        body: &str,
+        options: &WriteOptions,
+    ) -> crate::SourceMessageId {
+        let mut fields = RawFields::new();
+        for (k, v) in [
+            ("local_type", 1i64),
+            ("sort_seq", create_time * 1000),
+            ("create_time", create_time),
+            ("status", 3),
+            ("upload_status", 0),
+            ("download_status", 0),
+            ("server_seq", create_time),
+            ("origin_source", 2),
+            ("WCDB_CT_message_content", 0),
+            ("WCDB_CT_source", 0),
+        ] {
+            fields.insert(k.into(), SqlValue::Integer(v.to_string()));
+        }
+        fields.insert("message_content".into(), SqlValue::Text(body.into()));
+        fields.insert("source".into(), SqlValue::Text(String::new()));
+        fields.insert("compress_content".into(), SqlValue::Text(String::new()));
+        let applied = apply_message_projection(
+            location,
+            keys,
+            &MessageProjection {
+                peer: peer.into(),
+                sender: peer.into(),
+                from: peer.into(),
+                to: "synthetic_self".into(),
+                server_message_id: server_id.into(),
+                fields,
+                packed_other_fields: vec![],
+            },
+            options,
+        )
+        .unwrap();
+        apply_message_session_projection(
+            location,
+            keys,
+            &MessageSessionProjection {
+                source: applied.source_id.clone(),
+                peer: peer.into(),
+                summary: body.into(),
+                outgoing: false,
+                unread: true,
+                sender: Some(peer.into()),
+                sender_display: None,
+                created_by_this_intent: true,
+            },
+            options,
+        )
+        .unwrap();
+        applied.source_id
+    }
+
+    #[test]
+    fn apply_recall_projection_with_notice_accepts_xml_1_0_controls_and_rejects_disallowed_chars() {
+        let temp = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let (location, keys, _) =
+            initialize_profile(temp.path().join("account"), &[42u8; 32]).unwrap();
+        let options = WriteOptions {
+            exclusive_ownership_confirmed: true,
+            durable_intent_id: "recall-xml-1-0-test".into(),
+            allow_plaintext: false,
+        };
+        let guarded = seed_text_row(
+            &location,
+            &keys,
+            "peer",
+            "100",
+            1_700_000_100,
+            "Protected original text",
+            &options,
+        );
+        for bad in [
+            '\u{0000}', '\u{0001}', '\u{0008}', '\u{000b}', '\u{000c}', '\u{000e}', '\u{001f}',
+            '\u{fffe}', '\u{ffff}',
+        ] {
+            let notice = format!("\"{bad}Ann\" recalled a message");
+            let err = apply_recall_projection_with_notice(
+                &location,
+                &keys,
+                "peer",
+                "100",
+                Some(1_700_000_101),
+                Some(&notice),
+                &options,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, ProfileError::InvalidMetadata),
+                "expected InvalidMetadata for U+{:04X}, got {err:?}",
+                bad as u32
+            );
+        }
+        let reader = ProfileReader::open(
+            location.clone(),
+            keys.clone(),
+            ReadOptions {
+                stopped_or_consistent_snapshot: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            reader
+                .message(&guarded, None)
+                .unwrap()
+                .content
+                .text
+                .as_deref(),
+            Some("Protected original text")
+        );
+        drop(reader);
+
+        for (index, ch) in ['\u{007f}', '\u{0085}', '\u{009f}'].into_iter().enumerate() {
+            let server_id = format!("{}", 200 + index);
+            let create_time = 1_700_000_200 + index as i64;
+            let original = format!("Secret body {index}");
+            let source = seed_text_row(
+                &location,
+                &keys,
+                "peer",
+                &server_id,
+                create_time,
+                &original,
+                &options,
+            );
+            let notice = format!("\"{ch}Ann\" recalled a message");
+            let projected = apply_recall_projection_with_notice(
+                &location,
+                &keys,
+                "peer",
+                &server_id,
+                Some(create_time + 1),
+                Some(&notice),
+                &options,
+            )
+            .unwrap();
+            assert_eq!(projected, Some(source.clone()));
+            let reader = ProfileReader::open(
+                location.clone(),
+                keys.clone(),
+                ReadOptions {
+                    stopped_or_consistent_snapshot: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let row = reader.message(&source, None).unwrap();
+            assert_eq!(row.local_type, "10000");
+            let xml = row.content.text.as_deref().unwrap();
+            assert!(!xml.contains(&original));
+            let doc = roxmltree::Document::parse(xml).unwrap();
+            let content = doc
+                .descendants()
+                .find(|n| n.has_tag_name("content"))
+                .unwrap();
+            assert_eq!(content.text(), Some(notice.as_str()));
+            let thread = reader
+                .threads(&ListQuery::default())
+                .unwrap()
+                .items
+                .into_iter()
+                .find(|t| t.username == "peer")
+                .unwrap();
+            assert_eq!(
+                thread.raw_fields.get("summary"),
+                Some(&SqlValue::Text(notice))
+            );
+        }
     }
 }
