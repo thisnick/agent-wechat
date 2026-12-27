@@ -96,6 +96,7 @@ pub(crate) fn declarations() -> Vec<String> {
         wechat_store::ThreadReadEffect::decl(),
         wechat_store::ProfileProjection::decl(),
         wechat_core::ConnectionState::decl(),
+        wechat_core::LocalFault::decl(),
         wechat_core::RenewalOutcome::decl(),
         wechat_core::RenewalReport::decl(),
         wechat_core::FavoritesReport::decl(),

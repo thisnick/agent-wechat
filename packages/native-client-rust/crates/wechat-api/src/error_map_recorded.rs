@@ -743,6 +743,7 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_ZIP_ARCHIVE, 400, "invalid_request"),
     (codes::INVALID_ZIP_ENTRY_NAME, 400, "invalid_request"),
     (codes::LINK_THUMBNAIL_SIZE_LIMIT, 500, "operation_failed"),
+    (codes::LOCAL_STORAGE_FAILED, 503, "local_storage_failed"),
     (
         codes::LOGIN_CHALLENGE_UNAVAILABLE,
         404,

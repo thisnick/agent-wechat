@@ -110,6 +110,8 @@ mod official_profile;
 #[path = "test_profile_template.rs"]
 mod test_profile_template;
 pub use official_profile::{OfficialProfileRequest, OfficialProfileSelection};
+#[path = "login_failure.rs"]
+mod login_failure;
 #[path = "native_account.rs"]
 mod native_account;
 #[path = "profile_network.rs"]
@@ -1026,7 +1028,7 @@ impl Core {
     ) -> Result<Operation> {
         self.login_keyed(account, request, None).await
     }
-    pub async fn login_keyed(
+    async fn start_login(
         self: &Arc<Self>,
         account: &str,
         mut request: LoginRequest,
@@ -1106,7 +1108,11 @@ impl Core {
                 .login_worker(worker_op.clone(), request, cancel, logout_epoch)
                 .await;
             if let Err(error) = outcome {
-                let _ = core.progress(&worker_op, "failed", login_failure_result(&error));
+                let _ = core.progress(
+                    &worker_op,
+                    "failed",
+                    login_failure::login_failure_result(&error),
+                );
             }
             let _ = core
                 .store
@@ -2708,73 +2714,6 @@ impl Core {
         }
     }
 }
-fn login_failure_result(error: &anyhow::Error) -> Value {
-    let message = error.to_string();
-    let code = [
-        "account_identity_mismatch",
-        "account_database_password_mismatch",
-        "account_device_mismatch",
-        "profile_identity_unavailable",
-        "profile_database_password_required",
-        "profile_saved_key_info_unavailable",
-        "profile_network_routing_unavailable",
-        "profile_keys_unavailable",
-        "profile_database_unavailable",
-        "profile_changed_during_login",
-        "profile_resource_limit",
-        "profile_cipher_unavailable",
-        "profile_io_failed",
-        "profile_unavailable",
-    ]
-    .into_iter()
-    .find(|code| message == *code)
-    .unwrap_or_else(|| {
-        if auth_rejected(error) {
-            "auth_required"
-        } else {
-            "login_failed"
-        }
-    });
-    let mut result = json!({"code":code,"retryable":false});
-    // Name the step and code WeChat refused, so a report of a failed sign-in
-    // shows which rejection ended it. Codes only; never the response body.
-    if let Some(failure) = wechat_protocol::ServiceRejected::find(error) {
-        result["service"] = json!(login_service_name(failure.service));
-        result["serviceCode"] = json!(failure.code);
-    }
-    if let Some(
-        wechat_profile::ProfileError::KeyMismatch(relative)
-        | wechat_profile::ProfileError::KeyUnavailable(relative)
-        | wechat_profile::ProfileError::DatabaseOpen(relative),
-    ) = error.downcast_ref::<wechat_profile::ProfileError>()
-    {
-        // Relative profile inventory names are useful for repair. Never include
-        // source HOME paths, SQL, parameters or credential material.
-        if relative.len() <= 4096
-            && std::path::Path::new(relative)
-                .components()
-                .all(|c| matches!(c, std::path::Component::Normal(_)))
-            && !relative.contains(['\\', '\0'])
-        {
-            result["database"] = json!(relative);
-        }
-    }
-    result
-}
-/// Stable name for the sign-in step that returned a service code.
-fn login_service_name(service: wechat_protocol::Service) -> &'static str {
-    use wechat_protocol::Service;
-    match service {
-        Service::Heartbeat => "heartbeat",
-        Service::AutomaticAuthentication => "automatic_authentication",
-        Service::SavedDeviceLogin => "saved_device_login",
-        Service::QrLogin => "qr_login",
-        Service::LoginPoll => "login_poll",
-        Service::AccountAuthentication => "account_authentication",
-        Service::NativeEnvelope => "native_envelope",
-        _ => "other",
-    }
-}
 fn white_png(bytes: &[u8]) -> Result<Vec<u8>> {
     use image::{ImageFormat, ImageReader, Rgba, RgbaImage};
     let mut reader = ImageReader::with_format(std::io::Cursor::new(bytes), ImageFormat::Png);
@@ -2972,52 +2911,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn login_admission_preserves_the_failure_kind_without_disclosing_credential_material() {
-        use wechat_profile::ProfileError;
-        for (error, code, database) in [
-            (
-                ProfileError::KeyMismatch("contact/contact.db".into()),
-                "account_database_password_mismatch",
-                Some("contact/contact.db"),
-            ),
-            (
-                ProfileError::DatabaseOpen("contact/contact.db".into()),
-                "profile_database_unavailable",
-                Some("contact/contact.db"),
-            ),
-            (
-                ProfileError::SourceChanged,
-                "profile_changed_during_login",
-                None,
-            ),
-            (ProfileError::ResourceLimit, "profile_resource_limit", None),
-            (
-                ProfileError::SqlcipherUnavailable,
-                "profile_cipher_unavailable",
-                None,
-            ),
-            (
-                ProfileError::Io(std::io::Error::other("private path and secret parameters")),
-                "profile_io_failed",
-                None,
-            ),
-        ] {
-            let error = super::identity::password_admission_error(error);
-            let result = login_failure_result(&error);
-            assert_eq!(result["code"], code);
-            assert_eq!(result["database"].as_str(), database);
-            assert_eq!(result["retryable"], false);
-            assert!(!result.to_string().contains("secret"));
-            assert!(!result.to_string().contains("private path"));
-        }
-        for relative in ["/private/home/contact.db", "../other.db", "bad\\path.db"] {
-            let error = super::identity::password_admission_error(ProfileError::KeyMismatch(
-                relative.into(),
-            ));
-            assert!(login_failure_result(&error).get("database").is_none());
-        }
-    }
     pub(crate) fn state() -> AccountState {
         AccountState {
             schema: 1,
@@ -3206,34 +3099,6 @@ pub(crate) mod tests {
             assert!(!saved_trust_rejected(&anyhow::anyhow!("{message}")));
         }
         assert!(!auth_rejected(&rejected(Service::SavedDeviceLogin, -2017)));
-    }
-    #[test]
-    fn login_failures_report_the_refusing_step_and_code() {
-        use wechat_protocol::{Service, ServiceRejected};
-        // A saved-login refusal that does not permit QR fallback still names
-        // its step and code, so a failed sign-in report shows the cause.
-        let error = anyhow::Error::new(ServiceRejected::new(Service::SavedDeviceLogin, -100))
-            .context("saved login failed");
-        let result = login_failure_result(&error);
-        assert_eq!(result["code"], "login_failed");
-        assert_eq!(result["service"], "saved_device_login");
-        assert_eq!(result["serviceCode"], -100);
-        assert_eq!(result["retryable"], false);
-        let error = anyhow::Error::new(ServiceRejected::new(
-            Service::Heartbeat,
-            ServiceRejected::SESSION_REJECTED,
-        ));
-        let result = login_failure_result(&error);
-        assert_eq!(result["code"], "auth_required");
-        assert_eq!(result["service"], "heartbeat");
-        assert_eq!(result["serviceCode"], -13);
-        let error = anyhow::Error::new(ServiceRejected::new(Service::CdnDownload, 7));
-        assert_eq!(login_failure_result(&error)["service"], "other");
-        // Text that only looks like a rejection carries no code.
-        let result = login_failure_result(&anyhow::anyhow!("Saved-device login returned -100"));
-        assert_eq!(result["code"], "login_failed");
-        assert!(result.get("service").is_none());
-        assert!(result.get("serviceCode").is_none());
     }
     #[tokio::test]
     async fn share_intents_are_encrypted_idempotent_and_never_requeued_after_uncertain_restart() {

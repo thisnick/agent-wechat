@@ -51,6 +51,8 @@ mod group_pin_summary;
 mod group_pin_types;
 pub use group_handle::{group_change_is_repeatable, GroupAccount};
 pub use group_pin_types::{GroupPin, GroupPinLimit, GroupPinList, GroupPinRequest};
+mod local_fault;
+pub use local_fault::LocalFault;
 mod loop_counts;
 mod qr_image;
 pub use loop_counts::{

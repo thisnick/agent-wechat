@@ -1,4 +1,5 @@
 use super::*;
+use wechat_protocol::wire::Heartbeat;
 
 #[test]
 fn worker_tick_schedule_covers_push_heartbeat_and_early_wake_branches() {
@@ -138,4 +139,54 @@ fn worker_tick_schedule_covers_push_heartbeat_and_early_wake_branches() {
     );
     assert_eq!(delay, 5);
     assert_eq!(cleared, None);
+}
+
+/// Fails every heartbeat with the error the test gives it.
+struct FailingHeartbeat(fn() -> anyhow::Error);
+
+impl crate::upstream::Upstream for FailingHeartbeat {
+    fn kind(&self) -> crate::upstream::UpstreamKind {
+        crate::upstream::UpstreamKind::Native
+    }
+    fn heartbeat(&self, _: &mut AccountState, _: &[u8]) -> Result<Heartbeat> {
+        Err((self.0)())
+    }
+}
+
+/// The `account.connection` events that one failed worker pass leaves.
+async fn connection_events_after(error: fn() -> anyhow::Error) -> Vec<Value> {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&directory.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let core = Core::with_upstream(store, None, Arc::new(FailingHeartbeat(error))).unwrap();
+    let state = super::super::sync_projection::encrypted_roundtrip::state();
+    core.test_managed_profile("one", &state).unwrap();
+    core.store
+        .put_runtime("one", "desired", b"connected")
+        .unwrap();
+    let mut schedule = WorkerSchedule::new(&core, "one");
+    assert!(core.worker_pass("one", &mut schedule, &Instant::now).await);
+    let events = core.store.events("one", 0, 200).unwrap();
+    events
+        .into_iter()
+        .filter(|event| event.kind == "account.connection")
+        .map(|event| event.data)
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_pass_tells_a_local_fault_from_a_network_fault() {
+    let local = || {
+        let code = if cfg!(windows) { 10024 } else { libc::EMFILE };
+        std::io::Error::from_raw_os_error(code).into()
+    };
+    assert_eq!(
+        connection_events_after(local).await,
+        [json!({"state": "local_error", "code": "too_many_open_files"})]
+    );
+    let network = || std::io::Error::from(std::io::ErrorKind::ConnectionRefused).into();
+    assert_eq!(
+        connection_events_after(network).await,
+        [json!({"state": "connection_unavailable"})]
+    );
 }

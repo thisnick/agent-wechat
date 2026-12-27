@@ -2,6 +2,7 @@
 //! the account still wants a connection, runs the tick and schedules the next
 //! one.
 use super::*;
+use crate::local_fault::ConnectionFailure;
 
 /// What a tick reports for scheduling the next one.
 pub(super) struct TickOutcome {
@@ -144,25 +145,12 @@ impl Core {
                     code: wechat_error::ErrorCode::of(&error).map(|code| code.as_str()),
                 });
                 self.log_failure(account, "worker pass stopped", &error);
-                let (code, state) = if authentication_required(&error) {
-                    ("auth_required", crate::ConnectionState::AuthRequired)
-                } else {
-                    (
-                        "connection_unavailable",
-                        crate::ConnectionState::ConnectionUnavailable,
-                    )
-                };
-                let event = crate::AccountConnectionEvent {
-                    authentication: None,
-                    renewal: None,
-                    service_code: None,
-                    source: None,
-                    state,
-                };
+                let failure = ConnectionFailure::of(&error);
+                let minute = wechat_store::unix_seconds() / 60;
                 let _ = self.store.append_event_once(
                     account,
-                    &format!("worker:{code}:{}", wechat_store::unix_seconds() / 60),
-                    &event,
+                    &format!("worker:{}:{minute}", failure.reason()),
+                    &failure.event(),
                 );
                 schedule.next_poll_heartbeat = None;
                 schedule.delay = (schedule.delay * 2).clamp(5, 60);
