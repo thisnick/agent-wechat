@@ -1,0 +1,22 @@
+[
+  {
+    "name": "sidebar-search-consistency",
+    "description": "The sidebar search bar opens OmniSearch with the matching scope on Messages, Contacts, Favorites, and Official Accounts.",
+    "viewport": "desktop",
+    "seconds": 20.6,
+    "chapters": [
+      {
+        "title": "Unified sidebar search",
+        "at": 0.711
+      }
+    ],
+    "width": 720,
+    "files": {
+      "preview": "sidebar-search-consistency.gif",
+      "mp4": "sidebar-search-consistency.mp4",
+      "frames": "sidebar-search-consistency-frames.png"
+    },
+    "commit": "e1e16e09abf84a56f714854911c94470c3cbfa83",
+    "run": "https://github.com/thisnick/agent-wechat/actions/runs/52060808972"
+  }
+]
