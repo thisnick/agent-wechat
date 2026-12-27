@@ -220,6 +220,36 @@ async fn automatic_voice_waits_for_queue_capacity_and_keeps_the_pending_receipt(
     );
     assert_eq!(store.queued_media_jobs("one").unwrap().len(), 100);
 }
+#[tokio::test]
+async fn automatic_downloads_leave_half_the_queue_to_others() {
+    let (_temporary, store, core) = fixture();
+    core.apply_received_sync_command("one", &voice(200), "voice-first", "live")
+        .unwrap();
+    store.put_runtime("one", "desired", b"connected").unwrap();
+    let generation = core.ownership_generation.as_bytes();
+    store
+        .put_runtime("one", "validated-generation", generation)
+        .unwrap();
+    let queue = |index: usize| {
+        let (id, hash) = (format!("waiting-{index}"), "0".repeat(64));
+        let created = store.create_media_job("one", &id, &id, &hash, "download", &Value::Null, b"");
+        created.unwrap().0
+    };
+    let mut waiting: Vec<_> = (0..50).map(queue).collect();
+    assert_eq!(core.admit_received_media("one").unwrap(), 0);
+    let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
+    assert_eq!(pending.len(), 1);
+    // A request still joins, and the voice follows once fewer wait.
+    waiting.push(queue(50));
+    assert_eq!(core.admit_received_media("one").unwrap(), 0);
+    for mut done in waiting.drain(..2) {
+        done.state = "available".into();
+        store.save_media_job("one", &done).unwrap();
+    }
+    assert_eq!(core.admit_received_media("one").unwrap(), 1);
+    let pending = store.runtime_prefix("one", "received-voice:", 100).unwrap();
+    assert!(pending.is_empty());
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_received_media_worker_takes_the_account_lock_only_when_media_is_queued() {
     let (_temporary, store, core) = fixture();
