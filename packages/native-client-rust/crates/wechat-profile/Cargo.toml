@@ -36,6 +36,8 @@ aes = "0.8"
 cipher = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 quick-xml.workspace = true
+# 0.21.1 and older can overflow the stack on deeply nested XML. Keep Cargo.lock on 0.21.2:
+# 0.21.3 refuses messages that refer to half a surrogate pair (wechat-core's xml_parser_tests).
 roxmltree = "0.21.2"
 libc.workspace = true
 
