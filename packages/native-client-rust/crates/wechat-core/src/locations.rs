@@ -48,13 +48,15 @@ pub struct LocationCard {
 }
 impl LocationCard {
     pub(crate) fn body(&self) -> String {
+        // Each field is one line, so a line break in a name can't look like another field.
+        let line = |text: &String| text.replace(char::is_control, " ");
         let mut lines = vec!["[Location]".to_owned()];
-        lines.extend(self.name.iter().cloned());
+        lines.extend(self.name.iter().map(line));
         lines.extend(
             self.address
                 .iter()
                 .filter(|s| Some(*s) != self.name.as_ref())
-                .cloned(),
+                .map(line),
         );
         lines.push(format!(
             "Latitude: {}\nLongitude: {}",
@@ -192,6 +194,10 @@ pub(crate) fn message_location(msg: &wechat_profile::Message) -> Option<Location
 }
 
 #[cfg(test)]
+#[path = "location_sync_tests.rs"]
+mod sync_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     const PIN: &str = "<msg><location x=\"12.5\" y=\"-45.25\" scale=\"-2\" label=\"Example &amp; address\" poiname=\"Example park\" maptype=\"supplied-map\" poiid=\"example-poi\"/></msg>";
@@ -209,6 +215,14 @@ mod tests {
         assert!(pin
             .body()
             .contains("Example park\nExample & address\nLatitude: 12.5"));
+        let multiline = PIN.replace("Example park", "Example&#10;Latitude: 1");
+        let multiline = parse(&multiline).unwrap();
+        assert_eq!(multiline.name.as_deref(), Some("Example\nLatitude: 1"));
+        assert!(multiline.body().contains("\nExample Latitude: 1\nExample"));
+        assert_eq!(
+            crate::forwards::location_session_summary(&multiline),
+            "[Location] Example Latitude: 1"
+        );
         let no_address = parse(&PIN.replace("Example &amp; address", "")).unwrap();
         assert_eq!(no_address.address, None);
         assert_eq!(no_address.name.as_deref(), Some("Example park"));

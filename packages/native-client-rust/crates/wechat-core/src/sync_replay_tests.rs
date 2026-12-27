@@ -846,8 +846,8 @@ async fn completing_sticker_controls_yields_between_pending_message_chunks() {
 #[test]
 fn each_replay_reports_the_batch_it_left_held() {
     let (_directory, core) = fixture();
-    let location = b"<msg><location x='NaN' y='1'/></msg>";
-    let commands = vec![add(48, "peer", "synthetic_self", location, 47, 105)];
+    let untyped = b"<msg><appmsg/></msg>";
+    let commands = vec![add(49, "peer", "synthetic_self", untyped, 47, 105)];
     stage(&core, "held", &batch(1, commands));
     for _ in 0..2 {
         let result = core.recover_projection("one").unwrap();

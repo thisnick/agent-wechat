@@ -333,10 +333,10 @@ async fn a_held_command_adds_no_store_work_to_later_worker_passes() {
             b"1",
         )
         .unwrap();
-    // A location the projection can't parse holds its batch (see
+    // An app message without its type holds its batch (see
     // `each_replay_reports_the_batch_it_left_held`).
-    let location = b"<msg><location x='NaN' y='1'/></msg>";
-    let command = add(48, "peer", "synthetic_self", location, 47, 105);
+    let untyped = b"<msg><appmsg/></msg>";
+    let command = add(49, "peer", "synthetic_self", untyped, 47, 105);
     let _ = held.commit_sync_batch("one", batch(1, vec![command]));
     assert_eq!(held.store.pending_sync_count("one").unwrap(), 1);
     let passes = worker_passes(&held, 30).await;

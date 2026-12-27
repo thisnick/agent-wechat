@@ -541,8 +541,8 @@ fn recovery_without_a_connection_finishes_a_stopped_save_of_the_wecom_position()
     assert!(left.unwrap().is_none());
 }
 
-/// A location (type 48) that can't be applied: its position isn't a number.
-const UNREADABLE: &[u8] = b"<msg><location x='NaN' y='1'/></msg>";
+/// An app message (type 49) that can't be applied: its row needs the app type it doesn't give.
+const UNREADABLE: &[u8] = b"<msg><appmsg/></msg>";
 
 /// Receive one message, with sync position 3, that is still to be applied.
 fn stage_message(core: &Core, kind: u32, body: &[u8]) {
@@ -612,7 +612,7 @@ fn recovery_while_signed_out_leaves_held_batches_as_they_are() {
     let (_directory, core) = connected();
     receive_small(&core, 1);
     core.publish_profile_checkpoint("one").unwrap();
-    stage_message(&core, 48, UNREADABLE);
+    stage_message(&core, 49, UNREADABLE);
     core.recover_projection("one").unwrap();
     assert_eq!(core.store.blocked_sync_count("one").unwrap(), 1);
     let contacts = wechat_profile::AccountPosition::Contacts;
@@ -662,7 +662,7 @@ fn a_stopped_rewrite_is_finished_while_a_later_batch_is_held() {
     core.publish_profile_checkpoint("one").unwrap();
     let messages = wechat_profile::AccountPosition::Messages;
     let (path, metadata) = stop_rewrite(&core, messages, "", &small_position(2));
-    stage_message(&core, 48, UNREADABLE);
+    stage_message(&core, 49, UNREADABLE);
     let recovered = core.recover_projection("one").unwrap();
     assert_eq!(recovered["pendingBatches"], 1, "{recovered}");
     let current = std::fs::read(path.with_extension("crc")).unwrap();

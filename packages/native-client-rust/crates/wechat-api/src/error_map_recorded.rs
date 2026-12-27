@@ -586,7 +586,6 @@ pub(super) const RECORDED: &[(ErrorCode, u16, &str)] = &[
     (codes::INVALID_IMAGE_QUALITY, 400, "invalid_request"),
     (codes::INVALID_LANGUAGE, 400, "invalid_language"),
     (codes::INVALID_LIMIT, 400, "invalid_request"),
-    (codes::INVALID_LOCATION_METADATA, 400, "invalid_request"),
     (
         codes::INVALID_LOCATION_REQUEST,
         400,

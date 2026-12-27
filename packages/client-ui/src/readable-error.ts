@@ -146,7 +146,6 @@ export function readableError(error: unknown): string {
           invalid_recall_server_id: t("session.invalidRecallServerId"),
           recall_batch_mixed_chats: t("session.recallBatchMixedChats"),
           invalid_location_request: t("session.invalidLocationRequest"),
-          invalid_location_metadata: t("session.invalidLocationRequest"),
           invalid_mini_program_app: t("session.invalidMiniProgramApp"),
           mini_program_download_failed: t("session.miniProgramDownloadFailed"),
           mini_program_package_changed: t("session.miniProgramPackageChanged"),

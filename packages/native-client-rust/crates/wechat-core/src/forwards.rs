@@ -530,10 +530,10 @@ pub(crate) fn location_session_summary(card: &crate::LocationCard) -> String {
         .name
         .as_deref()
         .or(card.address.as_deref())
-        .map(str::trim)
+        .map(|place| sanitize_single_line(place, 200))
         .filter(|s| !s.is_empty())
     {
-        Some(place) => format!("[Location] {}", utf8_prefix(place, 200)),
+        Some(place) => format!("[Location] {place}"),
         None => "[Location]".to_owned(),
     }
 }
