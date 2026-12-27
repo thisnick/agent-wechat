@@ -39,9 +39,17 @@ impl ForwardAccount {
         allow_media: bool,
     ) -> Result<Operation> {
         self.core
-            .forward_messages_with_scope(&self.account, key, request, allow_media)
+            .forward_messages_with_scope(&self.account, key, request.into(), allow_media)
             .await
     }
+    /// Send a complete Favorites note through the same durable queue as card forwards.
+    pub async fn send_note(&self, key: &str, id: u32, destination: String) -> Result<Operation> {
+        let input = crate::forwards::ForwardInput::Favorite { id, destination };
+        self.core
+            .forward_messages_with_scope(&self.account, key, input, true)
+            .await
+    }
+
     /// The forward submitted with this idempotency key, read on a blocking
     /// thread without the account guard. Fails with `forward_not_found` when no
     /// forward used the key.

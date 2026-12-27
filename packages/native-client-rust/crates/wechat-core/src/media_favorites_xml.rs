@@ -609,7 +609,8 @@ impl NoteBodyPrefixChecker {
                     }
                     return Ok(());
                 }
-            } else if self.prefix[..XML_PI.len()].eq_ignore_ascii_case(XML_PI) {
+            } else if self.prefix.as_bytes()[..XML_PI.len()].eq_ignore_ascii_case(XML_PI.as_bytes())
+            {
                 let after_pi = self.prefix.as_bytes().get(XML_PI.len()).copied();
                 if after_pi.is_none()
                     || matches!(after_pi, Some(b' ' | b'\t' | b'\r' | b'\n' | b'?'))
@@ -632,7 +633,7 @@ impl NoteBodyPrefixChecker {
                 self.prefix.clear();
                 return Ok(());
             }
-            if self.prefix[..FAVITEM.len()].eq_ignore_ascii_case(FAVITEM) {
+            if self.prefix.as_bytes()[..FAVITEM.len()].eq_ignore_ascii_case(FAVITEM.as_bytes()) {
                 bail!(codes::MEDIA_INTEGRITY_FAILED);
             }
             self.decided_ok = true;

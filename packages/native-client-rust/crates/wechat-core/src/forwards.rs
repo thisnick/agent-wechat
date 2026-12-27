@@ -21,6 +21,12 @@ use wechat_protocol::forward::{
 mod clawbot;
 #[path = "forward_combine.rs"]
 mod combine;
+#[path = "forward_favorite.rs"]
+mod favorite;
+
+#[path = "forward_admission.rs"]
+mod admission;
+pub(crate) use admission::ForwardInput;
 use combine::plan_combined_record;
 #[path = "forward_media.rs"]
 mod media;
@@ -196,6 +202,8 @@ enum ForwardStepPayload {
         /// A combined record with WeCom items, whose `wire_xml` is made before submission.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pending: Option<PendingRecord>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        favorite: Option<favorite::NoteCard>,
     },
     Media {
         source_message_id: String,
@@ -745,117 +753,6 @@ fn contact_display_name(reader: &wechat_profile::ProfileReader, username: &str) 
 }
 
 impl Core {
-    /// Look up an existing `message_forward` operation by its original `Idempotency-Key`.
-    pub(crate) fn forward_by_key(&self, account: &str, key: &str) -> Result<Operation> {
-        let Some(record) = self.store.message_forward_by_key(account, key, None)? else {
-            bail!(codes::FORWARD_NOT_FOUND);
-        };
-        Ok(record.operation)
-    }
-
-    /// Forward through `ForwardAccount` as a caller holding `media` scope.
-    #[cfg(test)]
-    pub(crate) async fn forward_messages(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: MessageForwardRequest,
-    ) -> Result<Operation> {
-        self.forwards(account).forward(key, request, true).await
-    }
-
-    /// Admit and execute a unified message-forward operation while enforcing whether the
-    /// caller holds `media` scope for downloading and forwarding attachments or stickers.
-    pub(crate) async fn forward_messages_with_scope(
-        self: &Arc<Self>,
-        account: &str,
-        key: &str,
-        request: MessageForwardRequest,
-        allow_media: bool,
-    ) -> Result<Operation> {
-        ensure!(
-            !self.stopping.load(Ordering::Acquire),
-            codes::SERVICE_STOPPING
-        );
-        request.validate()?;
-        ensure!(
-            !key.is_empty() && key.len() <= 200 && !key.chars().any(char::is_control),
-            codes::INVALID_IDEMPOTENCY_KEY
-        );
-        let guard = self.lock_account(account).await?;
-        let core = self.clone();
-        let account_owned = account.to_owned();
-        let key_owned = key.to_owned();
-        let (op, created) = blocking(move || {
-            let _guard = guard;
-            core.admit_forward(&account_owned, &key_owned, request, allow_media)
-        })
-        .await?;
-        if created {
-            let cancel = Arc::new(AtomicBool::new(false));
-            self.cancels
-                .lock()
-                .map_err(|_| anyhow::anyhow!("operation manager unavailable"))?
-                .insert(op.id.clone(), cancel.clone());
-            let core = self.clone();
-            let account_id = op.account_id.clone();
-            let op_id = op.id.clone();
-            tokio::spawn(async move {
-                let result = core.execute_forward(&account_id, &op_id, cancel).await;
-                if let Ok(mut cancels) = core.cancels.lock() {
-                    cancels.remove(&op_id);
-                }
-                if let Err(error) = result {
-                    let code = error.to_string();
-                    if let Ok(guard) = core.lock_account(&account_id).await {
-                        let c = core.clone();
-                        let a = account_id.clone();
-                        let i = op_id.clone();
-                        let _ = blocking(move || {
-                            let _guard = guard;
-                            c.hold_forward(&a, &i, Some(&code))
-                        })
-                        .await;
-                    }
-                }
-            });
-        }
-        Ok(op)
-    }
-
-    /// Cancel an unsubmitted forward operation synchronously, or signal a running multi-item
-    /// forward to cancel remaining unstarted items.
-    pub(crate) fn cancel_message_forward(&self, account: &str, id: &str) -> Result<Operation> {
-        let record = self.store.message_forward(account, id)?;
-        if record.phase == "queued" && record.step == 0 {
-            if let Ok(cancels) = self.cancels.lock() {
-                if let Some(flag) = cancels.get(id) {
-                    flag.store(true, Ordering::SeqCst);
-                }
-            }
-            return self.store.cancel_message_forward(account, id);
-        }
-        if matches!(record.phase.as_str(), "queued" | "submitting" | "received") {
-            let (plan, _) = self.load_forward_plan(&record)?;
-            // In `queued`, `record.step` has not started submission yet; in `submitting`/`received`,
-            // `record.step` is already in flight so only steps after it can be cancelled.
-            let has_unstarted_step = if record.phase == "queued" {
-                record.step < plan.steps.len()
-            } else {
-                record.step + 1 < plan.steps.len()
-            };
-            if has_unstarted_step {
-                if let Ok(cancels) = self.cancels.lock() {
-                    if let Some(flag) = cancels.get(id) {
-                        flag.store(true, Ordering::SeqCst);
-                        return Ok(record.operation);
-                    }
-                }
-            }
-        }
-        bail!(codes::OPERATION_CANNOT_CANCEL)
-    }
-
     fn authorized_forward_admission(&self, account: &str) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
         let cipher = self
             .store
@@ -905,10 +802,10 @@ impl Core {
         &self,
         account: &str,
         key: &str,
-        request: MessageForwardRequest,
+        input: impl Into<ForwardInput>,
         allow_media: bool,
     ) -> Result<(Operation, bool)> {
-        let hash = digest(&serde_json::to_vec(&request)?);
+        let (request, favorite_id, hash) = input.into().prepare()?;
         // Replay check BEFORE auth/profile reads so an already admitted key stays idempotent
         // even if source messages later change or are removed.
         if let Some(old) = self
@@ -960,6 +857,15 @@ impl Core {
         let op_id = uuid::Uuid::new_v4().to_string();
         let base_time = wechat_protocol::wire::unix_time()?;
         let mut steps = Vec::new();
+        if let Some(id) = favorite_id {
+            steps.push(favorite::plan(
+                id,
+                &reader,
+                &state.own_username,
+                &op_id,
+                base_time,
+            )?);
+        }
 
         match request.mode {
             MessageForwardMode::Separate => {
@@ -1143,6 +1049,7 @@ impl Core {
                                             ),
                                             created_at,
                                             pending: None,
+                                            favorite: None,
                                         },
                                     )
                                 }
@@ -1379,7 +1286,7 @@ impl Core {
             if self.stopping.load(Ordering::Acquire) {
                 bail!(codes::FORWARD_OPERATION_INTERRUPTED);
             }
-            // Copy a combined record's WeCom media to the WeChat CDN and save its final XML.
+            // Seal the final recipient-specific media references before submission.
             match self
                 .prepare_combined_record(account, id, &mut plan, idx, &mut receipts, &cancel)
                 .await?

@@ -82,6 +82,7 @@ pub(super) fn plan_combined_record(
         source_message_ids: request.message_ids.clone(),
         client_id: format!("fwd_{}_0", op_id.replace('-', "")),
         payload: ForwardStepPayload::AppMsg {
+            favorite: None,
             subtype: 19,
             wire_xml,
             summary: app_session_summary(19, Some(&title)),

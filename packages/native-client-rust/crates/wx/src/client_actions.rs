@@ -526,7 +526,7 @@ pub(crate) async fn forward(
     result["receiptPath"] = json!(path);
     Ok(result)
 }
-fn validate_forward_operation(
+pub(crate) fn validate_forward_operation(
     r: &Remote,
     operation: &Value,
     destination: &str,

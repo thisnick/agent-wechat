@@ -19,6 +19,7 @@ mod moments;
 pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
     ROUTES
         .iter()
+        .chain(crate::favorites::SEND_ROUTES)
         .chain(groups::ROUTES)
         .chain(crate::groups::administration::ROUTES)
         .chain(crate::groups::pins::ROUTES)

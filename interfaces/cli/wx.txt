@@ -549,6 +549,10 @@ wx favorites media --wait | takes <WAIT>, default 20 | Seconds to wait for the d
 wx favorites media <FAVORITE_ID> | position 1, required | Favorite ID from wx favorites list
 wx favorites remove | - | Remove favorites on WeChat, one request each, stopping at the first that fails
 wx favorites remove <IDS> | position 1, required, repeatable | Favorite IDs from favorites list
+wx favorites send | - | Send a saved note as a native card. Cache the note body and attachments with favorites media first
+wx favorites send --idempotency-key | required, takes <IDEMPOTENCY_KEY> | Repeat this key for retries of the same delivery
+wx favorites send --to | required, takes <TO> | Destination chat ID
+wx favorites send <ID> | position 1, required | ID of a complete note you created in Favorites
 wx favorites set | - | Add tags to a favorite and remove tags from it on WeChat, in one request, or edit a note with --note, --keep, --image, --video, --file or --from-message (files up to 200 MiB; large files can make the request take minutes), or star it with --starred
 wx favorites set --add-tag | takes <NAME_OR_ID>, repeatable | Add this tag, by name or ID; a name no tag has creates the tag (at most 28 characters). Repeat for more
 wx favorites set --file | takes <PATH>, repeatable | Upload this local file and insert it into the note in argument order. Repeat for more. Not together with tags
