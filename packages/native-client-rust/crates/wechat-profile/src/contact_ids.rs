@@ -8,6 +8,15 @@ use rusqlite::{Connection, OptionalExtension};
 /// their row in `name2id`, whose username is indexed, so that finds the row
 /// without reading every contact. A name that isn't found there, such as a new
 /// person's, is looked for in `contact` itself.
+///
+/// This is for saves, which look up single names on a connection of their own.
+/// `ProfileReader::contact_lookup` finds whole lists through the same index
+/// after one pass has shown that it covers every contact, an answer a reader
+/// keeps until the file changes. Every save changes the file, so that pass
+/// would cost a save as much as the search it avoids. Checking the one row
+/// instead gives the same contact. When two rows have the same username, which
+/// no complete profile has, this decides which one counts for lists too: the
+/// numbered row, or without one the first.
 pub(crate) fn contact_id(c: &Connection, username: &str) -> Result<Option<i64>> {
     let id = |row: &rusqlite::Row<'_>| row.get(0);
     // A database without a usable name2id fails here and is searched below.
@@ -21,8 +30,12 @@ pub(crate) fn contact_id(c: &Connection, username: &str) -> Result<Option<i64>> 
         return Ok(Some(found));
     }
     Ok(
-        c.query_row("SELECT id FROM contact WHERE username=?1", [username], id)
-            .optional()?,
+        c.query_row(
+            "SELECT id FROM contact WHERE username=?1 ORDER BY id LIMIT 1",
+            [username],
+            id,
+        )
+        .optional()?,
     )
 }
 

@@ -275,13 +275,88 @@ fn contacts_by_usernames_reads_past_odd_names_and_refuses_oversized_batches() {
         .iter()
         .map(|(name, contact)| (name.as_str(), contact.label.as_str()))
         .collect();
-    assert_eq!(labels, [("wx_friend", "Dup"), ("wx_non", "Carl")]);
+    assert_eq!(labels, [("wx_friend", "Boss"), ("wx_non", "Carl")]);
     let too_many: Vec<String> = (0..201).map(|i| format!("u_{i}")).collect();
     assert!(matches!(
         reader.contacts_by_usernames(&too_many),
         Err(ProfileError::InvalidQuery)
     ));
     assert!(reader.contacts_by_usernames(&[]).unwrap().is_empty());
+}
+
+/// Lists read contacts after checking the whole of `name2id`, and saves look up
+/// one name at a time ([`contact_id`]). Both must mean the same row.
+#[test]
+fn lists_and_saves_find_the_same_contact() {
+    let duplicate = "INSERT INTO contact(id,username,local_type,flag,delete_flag,nick_name) \
+                     VALUES(99,'wx_friend',1,3,0,'Dup');";
+    let second_numbered = format!("{duplicate} UPDATE name2id SET rowid=99 WHERE rowid=1;");
+    let cases = [
+        ("complete", true, "", 1),
+        ("empty", false, "", 1),
+        ("one name missing", true, "DELETE FROM name2id WHERE rowid=1;", 1),
+        // Its number is a row that isn't there, or another contact's.
+        ("wrong", true, "UPDATE name2id SET rowid=70 WHERE rowid=1;", 1),
+        (
+            "swapped",
+            true,
+            "UPDATE name2id SET rowid=70 WHERE rowid=1;\
+             UPDATE name2id SET rowid=1 WHERE rowid=2;\
+             UPDATE name2id SET rowid=2 WHERE rowid=70;",
+            1,
+        ),
+        ("two rows, the first numbered", true, duplicate, 1),
+        (
+            "two rows, the second numbered",
+            true,
+            second_numbered.as_str(),
+            99,
+        ),
+        ("two rows, none numbered", false, duplicate, 1),
+    ];
+    for (case, with_name2id, change, friend) in cases {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("account");
+        let db = build_contact_db(&root, with_name2id);
+        db.execute_batch(change).unwrap();
+        let names: Vec<String> = db
+            .prepare("SELECT DISTINCT username FROM contact")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let saved: BTreeMap<String, String> = names
+            .iter()
+            .map(|name| {
+                let id = contact_id(&db, name).unwrap().unwrap();
+                (name.clone(), id.to_string())
+            })
+            .collect();
+        drop(db);
+        assert_eq!(saved["wx_friend"], friend.to_string(), "{case}");
+
+        let reader = open_plain(&root);
+        let listed: BTreeMap<String, String> = reader
+            .contacts_by_usernames(&names)
+            .unwrap()
+            .into_iter()
+            .map(|(name, contact)| (name, contact.local_id))
+            .collect();
+        assert_eq!(listed, saved, "{case}");
+        for name in &names {
+            // Reading one contact refuses to choose between two rows.
+            match reader.contact(name) {
+                Ok(contact) => assert_eq!(contact.local_id, saved[name], "{case}"),
+                Err(error) => assert!(
+                    matches!(error, ProfileError::InvalidMetadata)
+                        && name == "wx_friend"
+                        && case.starts_with("two rows"),
+                    "{case}: {name}: {error}"
+                ),
+            }
+        }
+    }
 }
 
 /// A pinned and muted friend and a muted group, each with a chat, and one

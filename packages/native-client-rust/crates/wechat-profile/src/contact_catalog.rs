@@ -8,6 +8,7 @@
 //! before any read relies on it, and falls back to a scan when it is missing or
 //! incomplete.
 use crate::{
+    contact_ids::contact_id,
     contact_labels::label_list_in,
     model::{Contact, RawFields},
     reader::{contact, raw, validate_name},
@@ -270,8 +271,8 @@ impl ProfileReader {
     /// Read up to 200 retained contact or group rows by exact username in one
     /// query, including deleted rows, as [`Self::contact`] reads one. Usernames
     /// with no row, or that no row can have, are left out of the result. Of two
-    /// rows with one username, which no complete profile has, the last counts,
-    /// so that one damaged contact does not hide the others.
+    /// rows with one username, which no complete profile has, the one that saves
+    /// change counts, so that one damaged contact does not hide the others.
     pub fn contacts_by_usernames(&self, usernames: &[String]) -> Result<BTreeMap<String, Contact>> {
         if usernames.len() > MAX_USERNAME_BATCH {
             return Err(ProfileError::InvalidQuery);
@@ -295,13 +296,18 @@ impl ProfileReader {
             .collect::<std::result::Result<Vec<RawFields>, _>>()?;
         #[cfg(test)]
         counters::record_statement(&statement);
-        records
-            .into_iter()
-            .map(|record| {
-                let item = contact(record)?;
-                Ok((item.username.clone(), item))
-            })
-            .collect()
+        let mut contacts: BTreeMap<String, Contact> = BTreeMap::new();
+        for record in records {
+            let item = contact(record)?;
+            if contacts.contains_key(&item.username) {
+                let saved = contact_id(&c, &item.username)?.map(|id| id.to_string());
+                if saved.as_ref() != Some(&item.local_id) {
+                    continue;
+                }
+            }
+            contacts.insert(item.username.clone(), item);
+        }
+        Ok(contacts)
     }
 
     pub(crate) fn contact_has_column(&self, database: &str, column: &str) -> bool {
