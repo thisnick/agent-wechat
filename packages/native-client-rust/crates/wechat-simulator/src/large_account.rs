@@ -85,6 +85,18 @@ impl LargeAccount {
         Ok(keys)
     }
 
+    /// Edit one person of a profile made by [`Self::create`], as a contact sync does.
+    pub fn edit_person(&self, path: &Path, password: &[u8; 32], number: u32) -> Result<()> {
+        let db = open_encrypted(&path.join("db_storage/contact/contact.db"), password)?;
+        let edited = db.execute(
+            "UPDATE contact SET description=coalesce(description,'')||'.' WHERE id=\
+             (SELECT max(id) FROM contact WHERE username=?1)",
+            [self.person(number)],
+        )?;
+        ensure!(edited == 1, "no person {number}");
+        Ok(())
+    }
+
     /// Add this account's rows beside the ones already saved.
     pub fn fill(&self, databases: Databases<'_>) -> Result<()> {
         ensure!(

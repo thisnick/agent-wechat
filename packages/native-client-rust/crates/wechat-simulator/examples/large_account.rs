@@ -13,6 +13,7 @@ use std::{
 };
 use wechat_simulator::large_account::LargeAccount;
 
+const PASSWORD: [u8; 32] = [42; 32];
 const TOKEN: &str = "synthetic-hub-token-01234567890123456789";
 
 #[derive(Parser)]
@@ -109,7 +110,7 @@ async fn main() -> Result<()> {
     };
     let temp = wechat_platform::private_tempdir("large-account")?;
     let profile = temp.path().join("account");
-    let keys = account.create(&profile, &[42; 32])?;
+    let keys = account.create(&profile, &PASSWORD)?;
     let store = Arc::new(wechat_store::Store::open(&temp.path().join("data"))?);
     store.attach("large", &profile, true)?;
     let key_path = temp.path().join("keys.json");
@@ -141,6 +142,11 @@ async fn main() -> Result<()> {
         "contacts?relation=all&search=zhang&limit=50".to_owned(),
     ] {
         hub.time(&path).await?;
+    }
+    println!("after a contact changed:");
+    for number in 1..=3 {
+        account.edit_person(&profile, &PASSWORD, number)?;
+        hub.time(&format!("contacts/{}", account.person(1))).await?;
     }
     hub.walk("friend", options.max_pages).await?;
     hub.walk("all", options.max_pages).await?;

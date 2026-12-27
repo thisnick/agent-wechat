@@ -349,9 +349,9 @@ impl ProfileReader {
 
     /// Whether `name2id.rowid = contact.id` holds with the same username for
     /// every contact, so that a name missing from `name2id` has no contact row
-    /// and no name has two. The answer is one pass over the table, kept until
-    /// `contact.db` changes. A pass that fails, such as one that ran out of
-    /// time, is not kept.
+    /// and no name has two. The answer is one pass over the table, which each
+    /// cached reader keeps until `contact.db` changes. A pass that fails, such
+    /// as one that ran out of time, is not kept.
     pub(crate) fn contact_names_indexed(&self, database: &str, connection: &Connection) -> bool {
         let generation = self
             .snapshot
