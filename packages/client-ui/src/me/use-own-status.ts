@@ -1,6 +1,7 @@
 import { NativeApiError, type OwnTextStatus, type SetOwnTextStatusInput } from "@agent-wechat/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
+import { isUnsupportedHubRoute } from "../readable-error.ts";
 import { readableProfileError } from "./profile-helpers.ts";
 
 /** Whether a failed status publish may have been accepted by WeChat before the reply was lost. */
@@ -21,6 +22,7 @@ export type OwnStatusHandle = {
   saving: boolean;
   clearing: boolean;
   error: string;
+  routeUnsupported: boolean;
   refresh: () => Promise<OwnStatusRefreshResult>;
   setStatus: (input: SetOwnTextStatusInput, idempotencyKey: string) => Promise<OwnTextStatus>;
   clearStatus: () => Promise<void>;
@@ -37,6 +39,7 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
   const [saving, setSaving] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState("");
+  const [routeUnsupported, setRouteUnsupported] = useState(false);
   const mountedRef = useRef(true);
   const activeAccountRef = useRef<string | null>(accountId);
   activeAccountRef.current = accountId;
@@ -64,12 +67,20 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
         if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== target || reqId !== requestIdRef.current) {
           return { ok: false, error: "" };
         }
+        setRouteUnsupported(false);
         setStatusState(view.status);
         return { ok: true, status: view.status };
       } catch (cause) {
         if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== target || reqId !== requestIdRef.current) {
           return { ok: false, error: "" };
         }
+        if (isUnsupportedHubRoute(cause)) {
+          setRouteUnsupported(true);
+          setStatusState(null);
+          setError("");
+          return { ok: false, error: "" };
+        }
+        setRouteUnsupported(false);
         const message = readableProfileError(cause);
         setError(message);
         return { ok: false, error: message };
@@ -91,6 +102,7 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
     setSaving(false);
     setClearing(false);
     setError("");
+    setRouteUnsupported(false);
     if (!accountId) {
       setLoading(false);
       setRefreshing(false);
@@ -175,6 +187,7 @@ export function useOwnStatus(connection: Connection, accountId: string | null): 
     saving,
     clearing,
     error,
+    routeUnsupported,
     refresh,
     setStatus,
     clearStatus,

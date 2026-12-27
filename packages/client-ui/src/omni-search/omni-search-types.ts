@@ -8,6 +8,7 @@ import {
   type OfficialAccountArticleItem,
   type OfficialAccountSearchResult,
 } from "@agent-wechat/shared";
+import { isUnsupportedHubRoute } from "../readable-error.ts";
 
 /** Scope pills shown in the OmniSearch bar (`all` pinned + 8 scrollable local scopes). */
 export type OmniScope = "all" | "contacts" | "groups" | "messages" | "favorites" | "moments" | "officialAccounts" | "articles" | "otherPeople";
@@ -61,10 +62,19 @@ export const SECTION_SOURCES: Record<LocalSectionKind, readonly LocalSearchSourc
   articles: ["articles"],
 };
 
+/** Earliest hub version that supports local search for each 4.x scope. */
+export const LOCAL_SCOPE_MIN_HUB_VERSION: Partial<Record<LocalSectionKind, string>> = {
+  officialAccounts: "4.17.0",
+  articles: "4.17.0",
+  favorites: "4.17.0",
+  moments: "4.17.0",
+};
+
 export type SourcePageState = {
   nextCursor: string | null;
   loading: boolean;
   error: string;
+  unsupported?: boolean;
   scanComplete?: boolean;
 };
 
@@ -164,6 +174,7 @@ export type WechatLookupEntryState =
   | { status: "loading" }
   | { status: "found"; payload: WechatLookupPayload }
   | { status: "not_found" }
+  | { status: "unsupported" }
   | { status: "error"; message: string; cooldownUntilMs?: number };
 
 export const WECHAT_HIT_CACHE_MAX_MS = 5 * 60_000;
@@ -241,7 +252,7 @@ export class OmniWechatCache {
 
 /** True when an error from a WeChat lookup indicates no matching person or Official Account. */
 export function isWechatNotFoundError(error: unknown): boolean {
-  if (!(error instanceof NativeApiError)) return false;
+  if (!(error instanceof NativeApiError) || isUnsupportedHubRoute(error)) return false;
   return error.status === 404 || error.code === "official_account_not_found" || error.code === "contact_not_found" || error.code === "not_found";
 }
 

@@ -11,10 +11,10 @@ import {
   hasAdminTokenScope,
   isGroupAdministrator,
   isGroupOwner,
-  isGroupPinsRouteUnsupported,
   isOrdinaryGroupId,
 } from "../src/group-admin-helpers.ts";
 import { findPinnedMessage, mergePinnedMessage, pinBannerSignature, removePinnedMessage, sortGroupPins } from "../src/group-pins-state.ts";
+import { isUnsupportedHubRoute } from "../src/readable-error.ts";
 
 const groupBase = {
   id: "room_1@chatroom",
@@ -162,11 +162,13 @@ test("describeGroupPinError classifies limit-reached (with earliest pin), refusa
   const recalled = describeGroupPinError(new NativeApiError(409, "message_recalled"));
   assert.equal(recalled.rejected, true);
 
-  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(404, "request_failed")), true);
-  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(404, "group_not_found")), false);
-  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(502, "group_pins_unavailable")), false);
-  assert.equal(isGroupPinsRouteUnsupported(new NativeApiError(500, "request_failed")), false);
-  assert.equal(isGroupPinsRouteUnsupported(new Error("offline")), false);
+  assert.equal(isUnsupportedHubRoute(new NativeApiError(404, "request_failed")), true);
+  assert.equal(isUnsupportedHubRoute(new NativeApiError(404, "group_not_found")), false);
+  assert.equal(isUnsupportedHubRoute(new NativeApiError(404, "official_account_not_found")), false);
+  assert.equal(isUnsupportedHubRoute(new NativeApiError(404, "account_not_found")), false);
+  assert.equal(isUnsupportedHubRoute(new NativeApiError(502, "group_pins_unavailable")), false);
+  assert.equal(isUnsupportedHubRoute(new NativeApiError(500, "request_failed")), false);
+  assert.equal(isUnsupportedHubRoute(new Error("offline")), false);
 });
 
 test("describeGroupAdminError distinguishes join approval refusal, admin refusal, uncertain, and missing member", () => {

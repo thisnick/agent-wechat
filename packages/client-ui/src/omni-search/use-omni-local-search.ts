@@ -1,9 +1,12 @@
+import { NativeApiError } from "@agent-wechat/shared";
 import { useEffect, useRef, useState } from "react";
 import type { Connection } from "../connection.ts";
 import { isStaleCursorError } from "../history-search.ts";
+import { isUnsupportedHubRoute } from "../readable-error.ts";
 import { readableError } from "../session.ts";
 import { fetchLocalSourcePage } from "./omni-local-fetch.ts";
 import {
+  LOCAL_SCOPE_MIN_HUB_VERSION,
   LOCAL_SEARCH_DEBOUNCE_MS,
   SECTION_SOURCES,
   type FavoritesCoverage,
@@ -28,6 +31,14 @@ function sourcesForRequest(scope: OmniScope, search: string): LocalSearchSource[
     return [];
   }
   return [...SECTION_SOURCES[scope]];
+}
+
+function isUnsupportedLocalSearchSource(source: LocalSearchSource, error: unknown): boolean {
+  if (!Object.hasOwn(LOCAL_SCOPE_MIN_HUB_VERSION, source)) return false;
+  if (isUnsupportedHubRoute(error)) return true;
+  // `GET /favorites` and `GET /moments` existed in 4.1.0–4.16.0 with `deny_unknown_fields`,
+  // so those hubs reject `?search=` via Axum's plain-text 400 (`request_failed`) rather than a coded JSON error.
+  return (source === "favorites" || source === "moments") && error instanceof NativeApiError && error.status === 400 && error.code === "request_failed";
 }
 
 function pageLimitFor(scope: OmniScope, source: LocalSearchSource): number {
@@ -164,9 +175,10 @@ export function useOmniLocalSearch({
       } catch (error) {
         if (!abort.signal.aborted) {
           if (isInitial) initialRemaining = Math.max(0, initialRemaining - 1);
-          const staleCursor = isStaleCursorError(error);
-          if (staleCursor) cursors.set(source, null);
-          if (!replacedForKey) {
+          const unsupported = isUnsupportedLocalSearchSource(source, error);
+          const staleCursor = !unsupported && isStaleCursorError(error);
+          if (staleCursor || unsupported) cursors.set(source, null);
+          if (!replacedForKey && (!unsupported || initialRemaining === 0)) {
             replacedForKey = true;
             setHits([]);
           }
@@ -176,10 +188,11 @@ export function useOmniLocalSearch({
           setPages((current) => ({
             ...current,
             [source]: {
-              nextCursor: cursors.get(source) ?? null,
+              nextCursor: unsupported ? null : (cursors.get(source) ?? null),
               loading: false,
-              error: readableError(error),
-              scanComplete: staleCursor ? undefined : current[source]?.scanComplete,
+              error: unsupported ? "" : readableError(error),
+              unsupported,
+              scanComplete: staleCursor || unsupported ? undefined : current[source]?.scanComplete,
             },
           }));
         }

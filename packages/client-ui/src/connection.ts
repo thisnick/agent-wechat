@@ -250,7 +250,9 @@ export async function connect(
       typeof event.data.threadId === "string" &&
       REMINDER_NOTIFICATION_THREADS.has(event.data.threadId)
     ) {
-      void messageReminders.refresh(account);
+      if (!messageReminders.state(account).routeUnsupported) {
+        void messageReminders.refresh(account);
+      }
       return;
     }
     if (event.kind !== "contact.updated" || event.data.source !== "remote_sync") return;

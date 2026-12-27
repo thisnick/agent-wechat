@@ -330,3 +330,57 @@ test("refresh reports success with live status or failure with readable error", 
   assert.equal(res.ok, false);
   assert.ok(res.error.length > 0);
 });
+
+test("useOwnStatus marks plain 404 as routeUnsupported, preserves coded 404/5xx errors, and recovers after hub upgrade", async (t) => {
+  const active = makeStatus({ statusId: "v2_upgraded", iconLabel: "Coffee" });
+  let mode = "old_hub";
+
+  const client = {
+    async ownTextStatus() {
+      if (mode === "old_hub") throw new NativeApiError(404, "request_failed");
+      if (mode === "coded_404") throw new NativeApiError(404, "account_not_found");
+      if (mode === "server_500") throw new NativeApiError(500, "request_failed");
+      return { accountId: "acct-1", status: active };
+    },
+    async setOwnTextStatus() {
+      return active;
+    },
+    async clearOwnTextStatus() {
+      return { accountId: "acct-1", cleared: false, clearedStatusId: null };
+    },
+  };
+
+  const hook = await mountHook(t, client);
+  assert.equal(hook.current.routeUnsupported, true);
+  assert.equal(hook.current.error, "");
+  assert.equal(hook.current.status, null);
+
+  mode = "coded_404";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.ok(hook.current.error.length > 0);
+
+  mode = "server_500";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.ok(hook.current.error.length > 0);
+
+  mode = "old_hub";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, true);
+  assert.equal(hook.current.error, "");
+
+  mode = "upgraded";
+  await act(async () => {
+    await hook.current.refresh();
+  });
+  assert.equal(hook.current.routeUnsupported, false);
+  assert.equal(hook.current.error, "");
+  assert.equal(hook.current.status?.statusId, "v2_upgraded");
+});

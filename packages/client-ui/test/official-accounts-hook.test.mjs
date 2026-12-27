@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { NativeApiError } from "@agent-wechat/shared";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { OfficialAccountActionError, shouldResetFollowAttemptKey } from "../src/official-accounts/official-account-error.ts";
@@ -165,6 +166,9 @@ function createFakeConnection(client) {
     },
     emitEvent(event, account = "acc-1") {
       for (const fn of eventListeners) fn(event, account);
+    },
+    emitEventGap(account = "acc-1") {
+      for (const fn of gapListeners) fn(account);
     },
   };
 }
@@ -616,6 +620,134 @@ test("useOfficialAccounts handles follow, unfollow, star, rejected serviceCode, 
   });
   assert.equal(unfollowed, true);
   assert.ok(!latest.accounts.some((a) => a.id === "gh_alpha"));
+
+  await act(async () => {
+    root.unmount();
+  });
+});
+
+test("useOfficialAccounts distinguishes older hub 404s from coded 404s, 5xx errors, and per-item 404s, and recovers after upgrade", async () => {
+  const doc = installDom();
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  let mode = "old_hub";
+  let listCalls = 0;
+  let feedCalls = 0;
+  let itemCalls = 0;
+
+  const client = {
+    async officialAccounts() {
+      listCalls += 1;
+      if (mode === "old_hub") throw new NativeApiError(404, "request_failed");
+      if (mode === "coded_404") throw new NativeApiError(404, "account_not_found");
+      if (mode === "server_500") throw new NativeApiError(500, "request_failed");
+      if (mode === "empty_list") return { items: [], total: 0 };
+      return { items: [makeAccount("gh_alpha", "Alpha OA")], total: 1 };
+    },
+    async officialAccount(_account, id) {
+      itemCalls += 1;
+      if (mode === "empty_list") throw new NativeApiError(404, "request_failed");
+      return makeAccount(id, "Alpha OA");
+    },
+    async officialAccountsFeed() {
+      feedCalls += 1;
+      if (mode === "old_hub") throw new NativeApiError(404, "request_failed");
+      if (mode === "coded_404") throw new NativeApiError(404, "account_not_found");
+      if (mode === "server_500") throw new NativeApiError(500, "request_failed");
+      if (mode === "empty_list") return { items: [], nextCursor: undefined };
+      return { items: [makeFeedItem("m_1", "gh_alpha", "Post After Upgrade")], nextCursor: undefined };
+    },
+    async refreshOfficialAccount(_account, id) {
+      return makeAccount(id, id);
+    },
+  };
+
+  const connection = createFakeConnection(client);
+  let latest = null;
+  const onChange = (value) => {
+    latest = value;
+  };
+  const root = createRoot(container);
+
+  // 1. Plain 404 on an older hub (< 4.17.0) marks routeUnsupported without error cards or per-item lookup.
+  await act(async () => {
+    root.render(createElement(OfficialAccountsHarness, { connection, selectedId: "gh_alpha", onChange }));
+  });
+  assert.equal(latest.routeUnsupported, true);
+  assert.equal(latest.accountsError, null);
+  assert.equal(latest.feedError, null);
+  assert.deepEqual(latest.accounts, []);
+  assert.deepEqual(latest.feedItems, []);
+  assert.equal(itemCalls, 0);
+
+  // Live contact/message events must not spam 404s while routeUnsupported is set.
+  const listBeforeEvents = listCalls;
+  const feedBeforeEvents = feedCalls;
+  await act(async () => {
+    connection.emitEvent({ kind: "contact.updated", data: { contactId: "gh_alpha", source: "remote_sync" } });
+    connection.emitEvent({ kind: "message.committed", data: { threadId: "gh_alpha", messageId: "m_9", direction: "inbound", origin: "live" } });
+  });
+  assert.equal(listCalls, listBeforeEvents);
+  assert.equal(feedCalls, feedBeforeEvents);
+
+  // 2. Refresh after upgrading the hub recovers both list and feed.
+  mode = "upgraded";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(latest.accountsError, null);
+  assert.equal(latest.feedError, null);
+  assert.deepEqual(
+    latest.accounts.map((a) => a.id),
+    ["gh_alpha"],
+  );
+  assert.deepEqual(
+    latest.feedItems.map((item) => item.messageId),
+    ["m_1"],
+  );
+
+  // 3. Reconnecting via event gap after an upgrade also clears routeUnsupported.
+  mode = "old_hub";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, true);
+  mode = "upgraded";
+  await act(async () => {
+    connection.emitEventGap("acc-1");
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(latest.accounts.length, 1);
+  assert.equal(latest.feedItems.length, 1);
+
+  // 4. Coded 404 keeps ordinary error state (not treated as an older hub).
+  mode = "coded_404";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.ok(latest.accountsError);
+  assert.ok(latest.feedError);
+
+  // 5. 5xx errors keep ordinary error state (not treated as an older hub).
+  mode = "server_500";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(latest.routeUnsupported, false);
+  assert.ok(latest.accountsError);
+  assert.ok(latest.feedError);
+
+  // 6. A per-item 404 when the collection routes succeeded must never be treated as an older hub.
+  mode = "empty_list";
+  await act(async () => {
+    latest.reloadAll();
+  });
+  assert.equal(itemCalls > 0, true);
+  assert.equal(latest.routeUnsupported, false);
+  assert.equal(latest.selectedAccount, null);
 
   await act(async () => {
     root.unmount();

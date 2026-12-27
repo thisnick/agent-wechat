@@ -10,6 +10,7 @@ import {
 import type { Connection } from "../connection.ts";
 import { t } from "../i18n.ts";
 import { nextCursorGuard } from "../infinite-scroll-state.ts";
+import { isUnsupportedHubRoute } from "../readable-error.ts";
 import { readableError } from "../session.ts";
 import { OfficialAccountActionError } from "./official-account-error.ts";
 
@@ -25,6 +26,7 @@ export type OfficialAccountsState = {
   accounts: OfficialAccount[];
   accountsLoading: boolean;
   accountsError: string | null;
+  routeUnsupported: boolean;
   selectedAccount: OfficialAccount | null;
   selectedAccountLoading: boolean;
   filter: OfficialAccountFilterId;
@@ -114,7 +116,10 @@ export function useOfficialAccounts({
   const { session } = connection;
   const [accounts, setAccounts] = useState<OfficialAccount[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(false);
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
   const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [accountsUnsupported, setAccountsUnsupported] = useState(false);
+  const [feedUnsupported, setFeedUnsupported] = useState(false);
   const [fallbackAccount, setFallbackAccount] = useState<OfficialAccount | null>(null);
   const [fallbackLoading, setFallbackLoading] = useState(false);
   const [filter, setFilter] = useState<OfficialAccountFilterId>("all");
@@ -154,6 +159,9 @@ export function useOfficialAccounts({
   followedIdsRef.current = new Set(accounts.map((item) => item.id));
   const feedItemsRef = useRef<OfficialAccountFeedItem[]>([]);
   feedItemsRef.current = feedItems;
+  const routeUnsupported = accountsUnsupported || feedUnsupported;
+  const routeUnsupportedRef = useRef(routeUnsupported);
+  routeUnsupportedRef.current = routeUnsupported;
 
   const resetAll = useCallback(() => {
     generationRef.current += 1;
@@ -165,7 +173,10 @@ export function useOfficialAccounts({
     loadingMoreRef.current = false;
     setAccounts([]);
     setAccountsLoading(false);
+    setAccountsLoaded(false);
     setAccountsError(null);
+    setAccountsUnsupported(false);
+    setFeedUnsupported(false);
     setFallbackAccount(null);
     setFallbackLoading(false);
     setFilter("all");
@@ -220,10 +231,21 @@ export function useOfficialAccounts({
           cursor = next;
         }
         setAccounts(collected);
+        setAccountsLoaded(true);
         setAccountsError(null);
+        setAccountsUnsupported(false);
         setAccountsLoading(false);
       } catch (err) {
         if (generation !== generationRef.current || request !== accountsRequestRef.current) return;
+        if (isUnsupportedHubRoute(err)) {
+          setAccounts([]);
+          setAccountsLoaded(false);
+          setAccountsError(null);
+          setAccountsUnsupported(true);
+          setAccountsLoading(false);
+          return;
+        }
+        setAccountsUnsupported(false);
         setAccountsError(readableError(err));
         setAccountsLoading(false);
       }
@@ -266,11 +288,21 @@ export function useOfficialAccounts({
             setFeedItems((prev) => [...reply.items, ...prev.filter((item) => !incomingIds.has(item.messageId))]);
           }
           setFeedError(null);
+          setFeedUnsupported(false);
           setFeedLoading(false);
         } catch (err) {
           if (generation !== generationRef.current || baseFeedRequest !== feedRequestRef.current || silentRequest !== silentFeedRequestRef.current) {
             return;
           }
+          if (isUnsupportedHubRoute(err)) {
+            setFeedItems([]);
+            setFeedNextCursor(null);
+            setFeedError(null);
+            setFeedUnsupported(true);
+            setFeedLoading(false);
+            return;
+          }
+          setFeedUnsupported(false);
           if (feedItemsRef.current.length === 0) {
             setFeedError(readableError(err));
           }
@@ -300,9 +332,19 @@ export function useOfficialAccounts({
         setFeedItems(reply.items);
         setFeedNextCursor(reply.nextCursor ?? null);
         setFeedError(null);
+        setFeedUnsupported(false);
         setFeedLoading(false);
       } catch (err) {
         if (generation !== generationRef.current || request !== feedRequestRef.current) return;
+        if (isUnsupportedHubRoute(err)) {
+          setFeedItems([]);
+          setFeedNextCursor(null);
+          setFeedError(null);
+          setFeedUnsupported(true);
+          setFeedLoading(false);
+          return;
+        }
+        setFeedUnsupported(false);
         setFeedError(readableError(err));
         setFeedLoading(false);
       }
@@ -329,7 +371,7 @@ export function useOfficialAccounts({
 
   useEffect(() => {
     const request = ++fallbackRequestRef.current;
-    if (!active || !account || !selectedId || inListSelected || accountsLoading) {
+    if (!active || !account || !selectedId || inListSelected || accountsLoading || !accountsLoaded || routeUnsupported) {
       setFallbackAccount(null);
       setFallbackLoading(false);
       return;
@@ -349,13 +391,13 @@ export function useOfficialAccounts({
         setFallbackAccount(null);
         setFallbackLoading(false);
       });
-  }, [active, account, selectedId, inListSelected, accountsLoading, session.client]);
+  }, [active, account, selectedId, inListSelected, accountsLoading, accountsLoaded, routeUnsupported, session.client]);
 
   useEffect(() => {
     if (!account) return;
     const generation = generationRef.current;
     const offEvent = session.onEvent((event, eventAccount) => {
-      if (eventAccount !== account || !active) return;
+      if (eventAccount !== account || !active || routeUnsupportedRef.current) return;
       if (isEventKind(event, "message.committed")) {
         const target = selectedIdRef.current;
         const threadId = event.data.threadId;
@@ -592,6 +634,7 @@ export function useOfficialAccounts({
     accounts,
     accountsLoading,
     accountsError,
+    routeUnsupported,
     selectedAccount,
     selectedAccountLoading,
     filter,

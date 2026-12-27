@@ -16,6 +16,7 @@ import { OmniLocalSections } from "./omni-local-sections.tsx";
 import {
   ALL_SCOPE_SECTION_CAP,
   classifyWechatLookupTargets,
+  LOCAL_SCOPE_MIN_HUB_VERSION,
   LOCAL_SECTION_ORDER,
   normalizeOmniScope,
   type OmniWechatCache,
@@ -372,10 +373,20 @@ export function OmniSearchDialog({
   };
 
   const hasAnyError = Object.values(local.pages).some((page) => Boolean(page?.error));
+  const scopeUnsupported =
+    scope !== "all" && Boolean(LOCAL_SCOPE_MIN_HUB_VERSION[scope]) && SECTION_SOURCES[scope].some((source) => Boolean(local.pages[source]?.unsupported));
   const needsQueryForScope = !trimmed && (scope === "messages" || scope === "favorites" || scope === "moments" || scope === "otherPeople");
   const showLocalEmptyAboveWechat =
-    visibleSections.length === 0 && !merged.length && !local.anyLoading && !local.pending && !hasAnyError && !needsQueryForScope && wechatTargets.length > 0;
-  const showFullEmpty = visibleSections.length === 0 && !merged.length && !local.anyLoading && !local.pending && !hasAnyError && wechatTargets.length === 0;
+    visibleSections.length === 0 &&
+    !merged.length &&
+    !local.anyLoading &&
+    !local.pending &&
+    !hasAnyError &&
+    !scopeUnsupported &&
+    !needsQueryForScope &&
+    wechatTargets.length > 0;
+  const showFullEmpty =
+    visibleSections.length === 0 && !merged.length && !local.anyLoading && !local.pending && !hasAnyError && !scopeUnsupported && wechatTargets.length === 0;
 
   return (
     <Command.Dialog
