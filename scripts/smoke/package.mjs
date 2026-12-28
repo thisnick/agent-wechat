@@ -110,5 +110,12 @@ try {
   );
   console.log(`Tarball verified: ${packed.filename}; offline installation and native identity passed. No global installation or network download occurred.`);
 } finally {
-  await rm(temporary, { recursive: true, force: true });
+  try {
+    // wx.exe can stay locked briefly after its process exits on Windows (Defender,
+    // the indexer). Retry, and leave the runner's temp folder behind if still busy.
+    await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(error?.code)) throw error;
+    console.warn(`Warning: could not remove temporary folder ${temporary} (${error.code}); it is safe to ignore.`);
+  }
 }
