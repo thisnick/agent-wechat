@@ -85,11 +85,11 @@ impl FavoriteNoteMediaKind {
     }
 }
 
-/// One picture, video or file attachment in a note, matching its `<dataitem>`
+/// One picture, video, recording or file attachment in a note, matching its `<dataitem>`
 /// and `<object>` placeholder in the HTML body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteNoteMediaItem {
-    /// Attachment kind (picture, video or file).
+    /// Attachment kind (picture, video, recording or file).
     pub kind: FavoriteNoteMediaKind,
     /// The data item's ID (`dataid`), from [`crate::favorites::favorite_data_id`],
     /// or the stored ID when carried over from an earlier saved version.
@@ -112,8 +112,8 @@ pub struct FavoriteNoteMediaItem {
     /// length is written; on a carried-over item, an empty value leaves
     /// `<datadesc>` out.
     pub desc: String,
-    /// Video length in whole seconds (`<duration>`), or 0 to leave it out.
-    /// Written only for videos.
+    /// Length in whole seconds for video or milliseconds for a recording.
+    /// Other attachments omit `<duration>`.
     pub duration: u32,
     /// The main file on the Favorites CDN. Required to build the XML.
     pub data: Option<FavoriteCdnFile>,
@@ -173,7 +173,7 @@ pub enum FavoriteNotePart {
         /// Address displayed with the pin.
         label: String,
     },
-    /// One picture, video or file attachment, rendered as
+    /// One picture, video, recording or file attachment, rendered as
     /// `<div><object data-type="…" id="…" name="…" class="item item-"></object></div>`.
     Media(Box<FavoriteNoteMediaItem>),
 }
@@ -239,9 +239,8 @@ pub(super) fn check_media_html_id(html_id: &str) -> Result<()> {
 mod render;
 pub use render::{favorite_note_parts_abstract, favorite_note_parts_html};
 
-/// A note made in Favorites (favorite type 18) with text paragraphs and
-/// optional picture, video or file attachments, as the official note editor
-/// saves it.
+/// A note made in Favorites (favorite type 18) with ordered text, formatting,
+/// map pins and media attachments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteRichNoteItem {
     /// Ordered text and media blocks that form the note's HTML body and

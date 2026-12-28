@@ -770,7 +770,7 @@ text: string,
 /**
  * Initial completion state of the task.
  */
-checked: boolean, } | { "kind": "divider" } | { "kind": "location",
+checked: boolean, } | { "kind": "divider", } | { "kind": "location",
 /**
  * Latitude from -90,000,000 through 90,000,000.
  */

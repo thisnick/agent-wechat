@@ -668,7 +668,7 @@ For a formatted note, save a trusted document such as `trip.json` and run `wx fa
 }
 ```
 
-Use `ordered: false` for bullets. Each list line is one item. Tasks take one line each. Text is escaped, so put dates and URLs in `text` blocks as plain text. For `image`, `video` and `file`, give a local `path`. Use `message` with `messageId` for a saved chat attachment. A `location` uses signed millionths of a degree. Recordings and locations are creation-only and count toward the 30 attachments.
+Use `ordered: false` for bullets. Each list line is one item. A divider takes only `kind`. Put any surrounding text in separate blocks. Tasks take one line each. Text is escaped, so put dates and URLs in `text` blocks as plain text. For `image`, `video` and `file`, give a local `path`. Use `message` with `messageId` for a saved chat attachment. A `location` uses signed millionths of a degree. Recordings and locations are creation-only and count toward the 30 attachments.
 
 To insert an audio player, add a block such as `{"kind":"recording","path":"voice.wav","durationMs":12000}`. Use a WAV file and install FFmpeg with the `libspeex` encoder on the daemon host. The daemon encodes mono 16 kHz wideband Speex at constant quality 7, checks each frame and sets the duration from the frame count. Give a positive duration within 20 ms of that count. The encoder has a 32 MiB output limit and a 60-second processing timeout.
 

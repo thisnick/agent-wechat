@@ -265,7 +265,7 @@ impl Core {
                         checked: *checked,
                     }))
                 }
-                FavoriteNoteBlock::Divider => {
+                FavoriteNoteBlock::Divider {} => {
                     prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Divider))
                 }
                 FavoriteNoteBlock::Location {

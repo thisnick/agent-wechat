@@ -596,6 +596,15 @@ async fn chat_wxgf_corrupt_thumb_falls_back_to_generated_jpeg_thumbnail() {
 }
 
 #[test]
+fn divider_accepts_only_its_kind() {
+    let valid = serde_json::from_str::<FavoriteNoteBlock>(r#"{"kind":"divider"}"#).unwrap();
+    assert_eq!(valid, FavoriteNoteBlock::Divider {});
+    assert!(
+        serde_json::from_str::<FavoriteNoteBlock>(r#"{"kind":"divider","text":"lost"}"#).is_err()
+    );
+}
+
+#[test]
 fn creation_only_objects_and_formatted_input_are_checked_before_upload() {
     use super::super::note_media::check_note_blocks;
     use crate::FavoriteNoteBlock::*;
@@ -631,7 +640,7 @@ fn creation_only_objects_and_formatted_input_are_checked_before_upload() {
         Bold {
             text: "a".repeat(10_001),
         },
-        Divider,
+        Divider {},
     ] {
         assert!(check_note_blocks(&[invalid], false).is_err());
     }

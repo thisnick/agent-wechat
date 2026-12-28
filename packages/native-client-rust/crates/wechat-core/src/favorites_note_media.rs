@@ -49,7 +49,7 @@ pub enum FavoriteNoteBlock {
         checked: bool,
     },
     /// A horizontal rule.
-    Divider,
+    Divider {},
     /// A map pin for a new note, in millionths of a degree.
     #[serde(rename_all = "camelCase")]
     Location {
@@ -224,7 +224,7 @@ pub(super) fn check_note_blocks(blocks: &[FavoriteNoteBlock], allow_existing: bo
                 );
                 media_count += 1;
             }
-            FavoriteNoteBlock::Divider => {}
+            FavoriteNoteBlock::Divider {} => {}
             FavoriteNoteBlock::Bold { text }
             | FavoriteNoteBlock::Highlight { text }
             | FavoriteNoteBlock::Todo { text, .. }

@@ -30,7 +30,7 @@ enum Block {
         text: String,
         ordered: bool,
     },
-    Divider,
+    Divider {},
     #[serde(rename_all = "camelCase")]
     Location {
         latitude_e6: i32,
@@ -76,7 +76,7 @@ fn parse(bytes: &[u8], base: &Path) -> Result<Vec<NoteBlockArg>> {
             Block::Highlight { text } => Arg::Layout(Api::Highlight { text }),
             Block::Todo { text, checked } => Arg::Layout(Api::Todo { text, checked }),
             Block::List { text, ordered } => Arg::Layout(Api::List { text, ordered }),
-            Block::Divider => Arg::Layout(Api::Divider),
+            Block::Divider {} => Arg::Layout(Api::Divider {}),
             Block::Location {
                 latitude_e6,
                 longitude_e6,
@@ -98,6 +98,16 @@ fn parse(bytes: &[u8], base: &Path) -> Result<Vec<NoteBlockArg>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn divider_rejects_extra_fields() {
+        let base = Path::new(".");
+        assert_eq!(
+            parse(br#"{"blocks":[{"kind":"divider"}]}"#, base).unwrap(),
+            vec![NoteBlockArg::Layout(FavoriteNoteBlock::Divider {})]
+        );
+        assert!(parse(br#"{"blocks":[{"kind":"divider","text":"lost"}]}"#, base).is_err());
+    }
+
     #[test]
     fn resolves_attachments_in_order_and_rejects_unknown_fields() {
         let base = Path::new("trip");

@@ -1234,10 +1234,10 @@ field wechat_protocol::favorites::FavoriteNoteMediaItem::data | core::option::Op
 field wechat_protocol::favorites::FavoriteNoteMediaItem::data_id | alloc::string::String | The data item's ID (`dataid`), from [`crate::favorites::favorite_data_id`], or the stored ID when carried over from an earlier saved version.
 field wechat_protocol::favorites::FavoriteNoteMediaItem::data_source_id | alloc::string::String | The `datasourceid` attribute of the data item: the note's source ID for new items, or the stored value for carried-over items. When empty on a new item, the note's `source_id` is written; when empty on a carried-over item, the attribute is omitted.
 field wechat_protocol::favorites::FavoriteNoteMediaItem::desc | alloc::string::String | Human-readable file size (`<datadesc>`), such as `3.99KB`. When empty on a new item, [`favorite_note_size_desc`] of the main file's byte length is written; on a carried-over item, an empty value leaves `<datadesc>` out.
-field wechat_protocol::favorites::FavoriteNoteMediaItem::duration | u32 | Video length in whole seconds (`<duration>`), or 0 to leave it out. Written only for videos.
+field wechat_protocol::favorites::FavoriteNoteMediaItem::duration | u32 | Length in whole seconds for video or milliseconds for a recording. Other attachments omit `<duration>`.
 field wechat_protocol::favorites::FavoriteNoteMediaItem::format | alloc::string::String | File extension without a leading dot (`<datafmt>`), such as `jpg`, `mp4` or `pdf`, or empty to leave `<datafmt>` out.
 field wechat_protocol::favorites::FavoriteNoteMediaItem::html_id | alloc::string::String | The `htmlid` linking this data item to its `<object>` element in the HTML body (for example `WeNote_1`).
-field wechat_protocol::favorites::FavoriteNoteMediaItem::kind | wechat_protocol::favorites::add::note::media::FavoriteNoteMediaKind | Attachment kind (picture, video or file).
+field wechat_protocol::favorites::FavoriteNoteMediaItem::kind | wechat_protocol::favorites::add::note::media::FavoriteNoteMediaKind | Attachment kind (picture, video, recording or file).
 field wechat_protocol::favorites::FavoriteNoteMediaItem::thumb | core::option::Option<wechat_protocol::favorites::media_files::FavoriteCdnFile> | The thumbnail on the Favorites CDN, for a picture or video. Never written for a file attachment.
 field wechat_protocol::favorites::FavoriteNoteMediaItem::title | alloc::string::String | Original file name (`<datatitle>`), or empty to leave it out.
 field wechat_protocol::favorites::FavoriteNotePart::Bold::text | alloc::string::String | Plain text, with a new paragraph at each line break.
@@ -6415,11 +6415,11 @@ struct wechat_protocol::favorites::FavoriteMessageSource | struct { public field
 struct wechat_protocol::favorites::FavoriteNoteConflictCopy | struct { public fields } | A conflict copy of an edited plain-text note, ready to be sent with CGI 401 as a new note after a true [`EDIT_VERSION_CONFLICT`].
 struct wechat_protocol::favorites::FavoriteNoteEdit | struct { public fields } | An edited note of plain text ready to upload its body and send: the new note together with the tags carried over from the stored note.
 struct wechat_protocol::favorites::FavoriteNoteItem | struct { public fields } | A note of plain text, as the official editor sends it when the note is created.
-struct wechat_protocol::favorites::FavoriteNoteMediaItem | struct { public fields } | One picture, video or file attachment in a note, matching its `<dataitem>` and `<object>` placeholder in the HTML body.
+struct wechat_protocol::favorites::FavoriteNoteMediaItem | struct { public fields } | One picture, video, recording or file attachment in a note, matching its `<dataitem>` and `<object>` placeholder in the HTML body.
 struct wechat_protocol::favorites::FavoriteObject | struct { public fields } | One item detail returned by CGI 402.
 struct wechat_protocol::favorites::FavoriteRichNoteConflictCopy | struct { public fields } | A conflict copy of an edited rich note, ready to be sent with CGI 401 as a new note after a true [`EDIT_VERSION_CONFLICT`].
 struct wechat_protocol::favorites::FavoriteRichNoteEdit | struct { public fields } | An edited note with text and optional media attachments ready to upload its body and new files and send with CGI 426.
-struct wechat_protocol::favorites::FavoriteRichNoteItem | struct { public fields } | A note made in Favorites (favorite type 18) with text paragraphs and optional picture, video or file attachments, as the official note editor saves it.
+struct wechat_protocol::favorites::FavoriteRichNoteItem | struct { public fields } | A note made in Favorites (favorite type 18) with ordered text, formatting, map pins and media attachments.
 struct wechat_protocol::favorites::FavoriteSkippedCommand | struct { public fields } | A sync command that was not applied. The page and its key still apply.
 struct wechat_protocol::favorites::FavoriteSkippedObject | struct { public fields } | A detail record that was not used.
 struct wechat_protocol::favorites::FavoriteStoredMedia | struct { public fields } | A picture or video favorite read back from the XML stored for it, to send it again: its content and the time it was made.
@@ -6902,7 +6902,7 @@ variant wechat_protocol::favorites::FavoriteNotePart::Divider | - | A horizontal
 variant wechat_protocol::favorites::FavoriteNotePart::Highlight | { public fields } | Highlighted paragraphs.
 variant wechat_protocol::favorites::FavoriteNotePart::List | { public fields } | One list item per line.
 variant wechat_protocol::favorites::FavoriteNotePart::Location | { public fields } | A map pin. Coordinates are signed millionths of a degree.
-variant wechat_protocol::favorites::FavoriteNotePart::Media | (alloc::boxed::Box<wechat_protocol::favorites::add::note::media::FavoriteNoteMediaItem>) | One picture, video or file attachment, rendered as `<div><object data-type="…" id="…" name="…" class="item item-"></object></div>`.
+variant wechat_protocol::favorites::FavoriteNotePart::Media | (alloc::boxed::Box<wechat_protocol::favorites::add::note::media::FavoriteNoteMediaItem>) | One picture, video, recording or file attachment, rendered as `<div><object data-type="…" id="…" name="…" class="item item-"></object></div>`.
 variant wechat_protocol::favorites::FavoriteNotePart::Text | (alloc::string::String) | One or more lines of text. Each non-empty line becomes `<p>{line}</p>` and each empty line becomes `<br/>`, as in [`super::favorite_note_html`].
 variant wechat_protocol::favorites::FavoriteNotePart::Todo | { public fields } | A checkable task.
 variant wechat_protocol::favorites::FavoriteSkipReason::Duplicate | - | A second detail record for an id already returned in the same reply.
