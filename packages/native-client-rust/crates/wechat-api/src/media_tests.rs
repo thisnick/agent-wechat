@@ -375,6 +375,24 @@ fn message_cases() -> Vec<Case> {
             mismatch(),
         ),
         case(
+            ("POST", &route("/media-transfers?view=open")),
+            message(),
+            MEDIA,
+            found.clone(),
+        ),
+        case(
+            ("POST", &route("/media-transfers?view=other")),
+            message(),
+            MEDIA,
+            always((400, Value::Null)),
+        ),
+        case(
+            ("POST", &route("/items/0/media-transfers?view=screen")),
+            message(),
+            MEDIA,
+            found.clone(),
+        ),
+        case(
             ("GET", &route("/items/0/media")),
             None,
             MEDIA,

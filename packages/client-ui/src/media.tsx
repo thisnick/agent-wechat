@@ -33,7 +33,7 @@ import { PendingQuote } from "./quoted-reply.tsx";
 import { readableError } from "./session.ts";
 import { StreamingVideo } from "./streaming-video.tsx";
 import { Icon } from "./ui.tsx";
-import { useVisible } from "./visible.tsx";
+import { usePictureOnScreen, useVisible } from "./visible.tsx";
 
 export { MediaDownload } from "./chat-media-download.tsx";
 
@@ -421,6 +421,9 @@ export function MediaCard({
   useEffect(() => {
     if (visible || viewer) void model.load();
   }, [model, visible, viewer]);
+
+  usePictureOnScreen(element, image && !viewer ? model : undefined);
+  useEffect(() => (image && viewer ? model.show("open") : undefined), [model, image, viewer]);
 
   useEffect(() => {
     if ((visual || voice) && !opening && (visible || viewer) && asset && !streamableVideo && (!video || asset.variant !== "original")) {

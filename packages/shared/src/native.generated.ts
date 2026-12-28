@@ -5307,6 +5307,7 @@ export type MediaKind = "image" | "file" | "video" | "voice" | "sticker";
 export type MediaVariant = "best" | "thumbnail" | "standard" | "original" | "normal" | "encoded";
 export type VideoSendQuality = "normal" | "original";
 export type ImageSendQuality = "standard" | "original";
+export type MediaView = "screen" | "open";
 export type MediaTransferRequest = {
 /**
  * ID of the message to download from. It must match the message ID in the URL.

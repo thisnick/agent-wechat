@@ -8,6 +8,10 @@ const MEDIA_PREFIX: &str = "received-media:";
 /// Largest Favorites picture downloaded automatically when an item is shown (5 MiB),
 /// matching the official client's threshold.
 const FAVORITE_IMAGE_AUTO_DOWNLOAD_LIMIT: u64 = 5 * 1024 * 1024;
+/// Automatic downloads stop joining the queue while this many jobs wait, half of what it
+/// takes. A long backlog then leaves room for a picture someone is looking at, which a full
+/// queue refuses with `media_queue_full`.
+const AUTOMATIC_WAITING: usize = 50;
 
 pub(super) fn advertised_length(plan: &DownloadPlan) -> Option<u64> {
     match plan {
@@ -135,6 +139,9 @@ impl Core {
         let mut pending_rows = self.store.runtime_prefix(account, VOICE_PREFIX, 4)?;
         pending_rows.extend(self.store.runtime_prefix(account, MEDIA_PREFIX, 4)?);
         for (key, bytes) in pending_rows {
+            if self.store.queued_media_jobs(account)?.len() >= AUTOMATIC_WAITING {
+                break;
+            }
             let mut pending: PendingMedia = serde_json::from_slice(&bytes)?;
             let message_id = pending.request.message_id.clone();
             let outcome = (|| {

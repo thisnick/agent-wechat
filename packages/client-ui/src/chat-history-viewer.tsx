@@ -28,7 +28,7 @@ import { sharedLinkTarget } from "./shared-link-target.ts";
 import { Icon } from "./ui.tsx";
 import { Dialog } from "./primitives/dialog.tsx";
 import { ModalHeader } from "./primitives/modal-header.tsx";
-import { useVisible } from "./visible.tsx";
+import { usePictureOnScreen, useVisible } from "./visible.tsx";
 import "./chat-history.css";
 
 /**
@@ -258,6 +258,7 @@ function ItemThumbnail({ item, model, connection, open }: { item: ChatHistoryIte
   const state = useItemMedia(model, visible);
   const video = item.kind === "video";
   const asset = itemPreviewAsset(state.assets, item.kind);
+  usePictureOnScreen(element, video ? undefined : model);
   useEffect(() => {
     if (visible && asset) model.ensure(asset);
   }, [model, visible, asset]);
@@ -336,10 +337,12 @@ function LargeMedia({ item, model, connection }: { item: ChatHistoryItem; model:
   // Opening the screen asks for the full copy once. A cancelled or failed copy then waits for
   // Load or Retry instead of being requested again.
   const [asked, setAsked] = useState(false);
+  useEffect(() => (item.kind === "image" ? model.show("open") : undefined), [model, item.kind]);
   useEffect(() => {
-    if (asked || full?.state !== "pending" || !canRetrieve(full)) return;
+    // One the hub has already queued isn't retryable: say it is open, without running it again.
+    if (asked || full?.state !== "pending" || !(canRetrieve(full) || full.jobId)) return;
     setAsked(true);
-    void model.retrieve(full);
+    void model.retrieve(full, !canRetrieve(full));
   }, [model, full, asked]);
   const shown = full?.state === "available" ? full : thumbnail?.state === "available" ? thumbnail : undefined;
   const working = !!full && model.working(full);

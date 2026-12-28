@@ -5017,6 +5017,24 @@
         ],
         "type": "object"
       },
+      "MediaTransferQuery": {
+        "additionalProperties": false,
+        "description": "Options for starting a media download.",
+        "properties": {
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when a person sees the picture: `screen` when it comes on screen in a chat, `open`\nwhen they open it on its own. A download still waiting then starts before those nobody\nhas seen, nearest to what was seen last first. Repeat the request each time it is seen.\nWith this and `assetId` set, a download that has ended is returned as it is and never\nrun again."
+          }
+        },
+        "type": "object"
+      },
       "MediaTransferRequest": {
         "additionalProperties": false,
         "description": "Request to download an attachment of a message.",
@@ -5074,6 +5092,21 @@
           {
             "const": "encoded",
             "description": "A voice note in its original encoded form.",
+            "type": "string"
+          }
+        ]
+      },
+      "MediaView": {
+        "description": "How a person is looking at a picture whose download is requested. The nearer a picture is to\nwhat they look at now, the sooner its waiting download starts.",
+        "oneOf": [
+          {
+            "const": "screen",
+            "description": "On screen in the open chat.",
+            "type": "string"
+          },
+          {
+            "const": "open",
+            "description": "Opened on its own, one picture at a time. It starts first.",
             "type": "string"
           }
         ]
@@ -24649,6 +24682,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "mediaTransferQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MediaTransferQuery"
+            },
+            "style": "form"
           }
         ],
         "requestBody": {
@@ -24781,6 +24824,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The fields of this object are separate query parameters.",
+            "explode": true,
+            "in": "query",
+            "name": "mediaTransferQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MediaTransferQuery"
+            },
+            "style": "form"
           }
         ],
         "requestBody": {
