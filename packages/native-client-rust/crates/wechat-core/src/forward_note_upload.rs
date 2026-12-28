@@ -52,7 +52,7 @@ impl Core {
         cancel: &Arc<AtomicBool>,
     ) -> Result<String> {
         for part in &mut note.items {
-            let Some(kind) = part.kind()? else { continue };
+            let Some(kind) = part.kind() else { continue };
             self.check_forward_running(cancel)?;
             let core = self.clone();
             let (a, d, f) = (account.to_owned(), destination.to_owned(), fence.clone());

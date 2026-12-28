@@ -846,6 +846,22 @@ async fn favorites_media_multi_item_requires_item_flag_and_lists_items() {
                 Some("htm"),
                 Some(16),
             ),
+            make_data_item(
+                "d_recording",
+                FavoriteDataType::Voice,
+                Some("WeNote_2"),
+                Some("memo.speex"),
+                Some("speex"),
+                Some(120),
+            ),
+            make_data_item(
+                "d_chat",
+                FavoriteDataType::Voice,
+                None,
+                None,
+                Some("speex"),
+                Some(120),
+            ),
             make_data_item("d_txt", FavoriteDataType::Text, None, None, None, None),
             make_data_item(
                 "d_pdf",
@@ -883,6 +899,11 @@ async fn favorites_media_multi_item_requires_item_flag_and_lists_items() {
         .unwrap_err();
     assert_eq!(outcome::classify(&err).0, 2);
     let msg = format!("{err:#}");
+    assert!(
+        msg.contains("d_recording") && msg.contains("memo.speex"),
+        "{msg}"
+    );
+    assert!(!msg.contains("d_chat"), "{msg}");
     assert!(msg.contains("d_body") && msg.contains("note_body"), "{msg}");
     assert!(
         msg.contains("d_pdf") && msg.contains("itinerary.pdf"),

@@ -81,6 +81,19 @@ fn requires_inline_picture_upload_and_preserves_its_html_anchor() {
 }
 
 #[test]
+fn stored_plan_preserves_numeric_data_type_strings() {
+    let card = NoteCard::parse(3, SAMPLE, "wxid_me").unwrap();
+    let json = serde_json::to_string(&card).unwrap();
+    assert!(json.contains(r#""datatype":"8""#));
+    let restored: NoteCard = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.items[0].kind(), Some(MediaKind::File));
+    assert!(serde_json::from_str::<NoteCard>(
+        &json.replace(r#""datatype":"8""#, r#""datatype":"08""#)
+    )
+    .is_err());
+}
+
+#[test]
 fn verifies_source_and_body() {
     for bad in [
         SAMPLE.replace("</datalist>", "</datalist><datalist/>"),

@@ -595,7 +595,7 @@ Favorites are read from WeChat after the account connects, whenever WeChat repor
 
 Send a fully synced note you created as a native card. The card keeps the original formatting, inline pictures, videos, files, Speex recordings and locations. A note with multiple text previews can be sent even when the editor cannot replace it.
 
-Use `wx favorites get` to find the data IDs, then cache the HTML body and each attachment with `wx favorites media`. Each file must fit the ordinary chat upload limit. The recipient gets a copy. Later edits stay in Favorites. Delivery does not confirm that the note has appeared in Favorites on your other devices. Reuse the same key if you retry the same delivery.
+Use `wx favorites get` to find the data IDs, then cache the HTML body and each attachment with `wx favorites media --quality original`. The default can return a cached thumbnail. Each file must fit the ordinary chat upload limit. The recipient gets a copy. Later edits stay in Favorites. Delivery does not confirm that the note has appeared in Favorites on your other devices. If the CLI stops waiting, check `wx operations get OPERATION_ID`. Reuse the same key for the same delivery. If the operation failed before submission because an original was missing, cache it and start a new delivery with a new key.
 
 <Tabs syncKey="client">
 <TabItem label="App">
@@ -612,7 +612,7 @@ wx favorites add --note $'Packing list\nTent\nStove'
 wx favorites add --note "Trip photos" --image ./camp.jpg --file ./map.pdf
 wx favorites set FAVORITE_ID --note $'Packing list\nTent\nStove\nLamp'
 wx favorites set FAVORITE_ID --note "Updated trip" --keep DATA_ID --image ./view.jpg
-wx favorites media FAVORITE_ID --item DATA_ID --output ./body.htm
+wx favorites media FAVORITE_ID --item DATA_ID --quality original --output ./body.htm
 wx favorites send FAVORITE_ID --to filehelper --idempotency-key trip-1
 wx favorites remove FAVORITE_ID
 wx favorites set FAVORITE_ID --add-tag Recipes --remove-tag Work

@@ -1,6 +1,7 @@
 //! Build a native chat note from a complete, owned Favorites entry. Only
 //! presentation fields cross the boundary. Each file gets a fresh chat upload.
 use super::*;
+use crate::runtime::favorite_data_type as data_type;
 use crate::xml_writer::XmlWriter;
 use wechat_protocol::favorites::{parse_favorite_note, NOTE_BODY_HTML_ID, NOTE_MEDIA_LIMIT};
 use wechat_protocol::media::{UploadedMedia, MAX_NATIVE_UPLOAD_BYTES};
@@ -17,11 +18,49 @@ pub(super) struct NoteCard {
     pub(super) items: Vec<NotePart>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+#[repr(i32)]
+enum PartKind {
+    Text = data_type::TEXT,
+    Image = data_type::IMAGE,
+    Recording = data_type::VOICE,
+    Video = data_type::VIDEO,
+    Location = data_type::LOCATION,
+    File = data_type::FILE,
+}
+
+impl TryFrom<String> for PartKind {
+    type Error = anyhow::Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        let code = value
+            .parse::<i32>()
+            .context(codes::UNSUPPORTED_FAVORITE_NOTE)?;
+        ensure!(code.to_string() == value, codes::UNSUPPORTED_FAVORITE_NOTE);
+        match code {
+            data_type::TEXT => Ok(Self::Text),
+            data_type::IMAGE => Ok(Self::Image),
+            data_type::VOICE => Ok(Self::Recording),
+            data_type::VIDEO => Ok(Self::Video),
+            data_type::LOCATION => Ok(Self::Location),
+            data_type::FILE => Ok(Self::File),
+            _ => bail!(codes::UNSUPPORTED_FAVORITE_NOTE),
+        }
+    }
+}
+
+impl From<PartKind> for String {
+    fn from(kind: PartKind) -> Self {
+        (kind as i32).to_string()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct NotePart {
     pub(super) data_id: String,
     html_id: String,
-    datatype: String,
+    datatype: PartKind,
     fields: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     location: Vec<(String, String)>,
@@ -95,14 +134,14 @@ impl NoteCard {
         ensure!(
             items
                 .first()
-                .is_some_and(|p| p.html_id == NOTE_BODY_HTML_ID && p.datatype == "8"),
+                .is_some_and(|p| p.html_id == NOTE_BODY_HTML_ID && p.datatype == PartKind::File),
             codes::UNSUPPORTED_FAVORITE_NOTE
         );
         let mut ids = std::collections::HashSet::new();
         let mut anchors = std::collections::HashSet::new();
         for (index, part) in items.iter().enumerate() {
             ensure!(ids.insert(&part.data_id), codes::UNSUPPORTED_FAVORITE_NOTE);
-            if part.datatype == "1" {
+            if part.datatype == PartKind::Text {
                 ensure!(part.html_id == "-1", codes::UNSUPPORTED_FAVORITE_NOTE);
             } else if index != 0 {
                 ensure!(
@@ -117,7 +156,7 @@ impl NoteCard {
         // Image-only notes omit the text abstract.
         let preview = items
             .iter()
-            .find(|p| p.datatype == "1")
+            .find(|p| p.datatype == PartKind::Text)
             .and_then(|p| p.field("datadesc"))
             .unwrap_or_default()
             .chars()
@@ -134,10 +173,8 @@ impl NoteCard {
 
     pub(super) fn wire(&self, own: &str) -> Result<String> {
         ensure!(
-            self.items
-                .iter()
-                .all(|i| matches!(i.datatype.as_str(), "1" | "6")
-                    || i.field("cdndataurl").is_some() && i.field("cdndatakey").is_some()),
+            self.items.iter().all(|i| i.kind().is_none()
+                || i.field("cdndataurl").is_some() && i.field("cdndatakey").is_some()),
             codes::FORWARD_MEDIA_UNAVAILABLE
         );
         let mut record = XmlWriter::new();
@@ -201,7 +238,7 @@ impl NotePart {
                 .map(str::to_string)
                 .context(codes::FAVORITE_DETAILS_INCOMPLETE)
         };
-        let datatype = attr("datatype")?;
+        let datatype = PartKind::try_from(attr("datatype")?)?;
         let fields = [
             "datafmt",
             "fullmd5",
@@ -213,7 +250,7 @@ impl NotePart {
         .into_iter()
         .filter_map(|k| xml_field(item, k).map(|v| (k.to_string(), v)))
         .collect();
-        let location = if datatype == "6" {
+        let location = if datatype == PartKind::Location {
             location_fields(item)?
         } else {
             Vec::new()
@@ -225,7 +262,7 @@ impl NotePart {
             datatype,
             fields,
         };
-        if part.datatype == "3" {
+        if part.datatype == PartKind::Recording {
             ensure!(
                 part.field("datafmt") == Some("speex")
                     && part
@@ -235,7 +272,7 @@ impl NotePart {
                 codes::UNSUPPORTED_FAVORITE_NOTE
             );
         }
-        if part.kind()?.is_some() {
+        if part.kind().is_some() {
             let size = xml_field(item, "fullsize")
                 .and_then(|s| s.parse::<usize>().ok())
                 .context(codes::FAVORITE_DETAILS_INCOMPLETE)?;
@@ -254,17 +291,16 @@ impl NotePart {
             .map(|(_, v)| v.as_str())
     }
 
-    pub(super) fn kind(&self) -> Result<Option<MediaKind>> {
-        Ok(match self.datatype.as_str() {
-            "1" | "6" => None,
-            "2" => Some(MediaKind::Image),
-            "4" => Some(MediaKind::Video),
-            "3" | "8" => Some(MediaKind::File),
-            _ => bail!(codes::UNSUPPORTED_FAVORITE_NOTE),
-        })
+    pub(super) fn kind(&self) -> Option<MediaKind> {
+        match self.datatype {
+            PartKind::Text | PartKind::Location => None,
+            PartKind::Image => Some(MediaKind::Image),
+            PartKind::Video => Some(MediaKind::Video),
+            PartKind::Recording | PartKind::File => Some(MediaKind::File),
+        }
     }
     pub(super) fn name(&self) -> &str {
-        if self.datatype == "3" {
+        if self.datatype == PartKind::Recording {
             return "recording.speex";
         }
         self.field("datatitle").unwrap_or("attachment")
@@ -307,10 +343,10 @@ impl NotePart {
             &[
                 ("htmlid", &self.html_id),
                 ("dataid", &self.data_id),
-                ("datatype", &self.datatype),
+                ("datatype", &String::from(self.datatype)),
             ],
             |w| {
-                if self.datatype == "3" {
+                if self.datatype == PartKind::Recording {
                     w.text_element("filetype", "5");
                 }
                 if !self.location.is_empty() {
