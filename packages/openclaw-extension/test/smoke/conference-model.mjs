@@ -13,9 +13,20 @@ const root = resolve(dirname(new URL(import.meta.url).pathname), "../../../..");
 const { build } = createRequire(join(root, "packages/openclaw-extension/package.json"))("esbuild");
 const sdk = await realpath(process.env.OPENCLAW_TEST_SDK_ROOT ?? join(root, "packages/openclaw-extension/node_modules/openclaw"));
 assert.ok(
-  ["2026.10.9", "2026.10.10", "2026.11.1", "2026.11.2", "2026.11.4", "2026.11.7", "2026.11.12", "2026.12.4", "2026.12.11", "2026.12.17", "2026.12.20"].includes(
-    JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version,
-  ),
+  [
+    "2026.10.9",
+    "2026.10.10",
+    "2026.11.1",
+    "2026.11.2",
+    "2026.11.4",
+    "2026.11.7",
+    "2026.11.12",
+    "2026.12.4",
+    "2026.12.11",
+    "2026.12.17",
+    "2026.12.20",
+    "2026.12.22",
+  ].includes(JSON.parse(await readFile(join(sdk, "package.json"), "utf8")).version),
 );
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const temporary = await mkdtemp(join(tmpdir(), "native-conference-model-"));
