@@ -226,7 +226,7 @@ export class HubSession {
         this.persist();
       },
       refreshSelectedGroup: (account, threadId, generation) => this.refreshGroup(account, threadId, generation, this.threadGeneration),
-      fetchContacts: (account, cursor, signal) => this.client.contacts(account, { cursor, limit: 200, relation: "all" }, signal),
+      fetchContacts: (account, cursor, signal) => this.client.contacts(account, { cursor, limit: 200, relation: "friend" }, signal),
       fetchCapabilities: (account) => this.client.capabilities(account),
       fetchAccountsIfStale: () => (this.now() - this.accountsCheckedAt < 5000 ? Promise.resolve({ items: this.value.accounts }) : this.client.accounts()),
       captureCatalogPrivacy: (account) => this.contactQueries.captureCatalog(account),
@@ -518,7 +518,14 @@ export class HubSession {
       this.restoring = false;
       this.persist();
       void this.watch(account, generation, controller.signal);
-      void this.refreshCoordinator.scheduleCatalog(account, generation, "background").catch(() => {});
+      void this.refreshCoordinator
+        .scheduleCatalog(account, generation, "background")
+        .catch((error) => {
+          // A failed catalog load must surface; the catalog can retry through refresh().
+          if (!this.current(account, generation)) return;
+          if (error instanceof DOMException && error.name === "AbortError") return;
+          console.error("contact catalog load failed:", error);
+        });
       for (const send of this.value.sends) if (shouldCheckPendingSendOnActivate(send)) void this.checkSend(send.key);
     }
   }

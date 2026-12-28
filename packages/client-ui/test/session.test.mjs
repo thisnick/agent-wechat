@@ -706,9 +706,14 @@ test("history sorts decimal timestamps numerically and continues using the opaqu
 });
 
 test("inventories follow every page and remove tombstones", async (t) => {
+  const seenRelations = [];
   const hub = session(t, {
-    contacts: async (_a, options) =>
-      options.cursor ? page([{ id: "gone", deleted: true, version: "2" }, { id: "second" }]) : page([{ id: "first" }, { id: "gone" }], "20", "page2"),
+    contacts: async (_a, options) => {
+      seenRelations.push(options.relation);
+      return options.cursor
+        ? page([{ id: "gone", deleted: true, version: "2" }, { id: "second" }])
+        : page([{ id: "first" }, { id: "gone" }], "20", "page2");
+    },
   });
   await hub.activate("a");
   await eventually(() => hub.snapshot().contacts.length === 2);
@@ -716,6 +721,25 @@ test("inventories follow every page and remove tombstones", async (t) => {
     hub.snapshot().contacts.map((c) => c.id),
     ["first", "second"],
   );
+  // Issue #1560: the catalog walk fetches friends only, never every cached contact.
+  assert.deepEqual(seenRelations, ["friend", "friend"]);
+});
+
+test("a failed background contact catalog load is logged, not swallowed", async (t) => {
+  const original = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  try {
+    const hub = session(t, {
+      contacts: async () => {
+        throw new Error("catalog unavailable");
+      },
+    });
+    await hub.activate("a");
+    await eventually(() => logged.some((args) => args.some((value) => value instanceof Error && value.message === "catalog unavailable")));
+  } finally {
+    console.error = original;
+  }
 });
 
 test("late account activation and account-list responses cannot overwrite another account", async (t) => {
