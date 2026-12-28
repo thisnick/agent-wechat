@@ -3189,10 +3189,10 @@
           },
           {
             "additionalProperties": false,
-            "description": "A staged native Speex recording for a new note.",
+            "description": "A staged WAV or native Speex recording for a new note.",
             "properties": {
               "durationMs": {
-                "description": "Positive duration supplied by the caller, in milliseconds.",
+                "description": "Duration in milliseconds, within one 20 ms frame of the recording.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
@@ -3202,7 +3202,7 @@
                 "type": "string"
               },
               "sourceId": {
-                "description": "Staged native raw Speex file with the .speex extension.",
+                "description": "Upload ID for a .wav file or raw .speex with 60-byte wideband frames.",
                 "type": "string"
               }
             },

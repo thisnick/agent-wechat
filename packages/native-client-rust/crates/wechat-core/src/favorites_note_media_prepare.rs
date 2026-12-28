@@ -281,14 +281,17 @@ impl Core {
                     source_id,
                     duration_ms,
                 } => {
-                    let mut media = self
+                    let media = self
                         .prepare_staged_note_media(
                             account,
                             source_id,
                             FavoriteNoteMediaKind::Recording,
                         )
                         .await?;
-                    media.duration = *duration_ms;
+                    ensure!(
+                        media.duration.abs_diff(*duration_ms) < super::recording::FRAME_MS,
+                        codes::INVALID_FAVORITE_NOTE
+                    );
                     prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
                 }
                 FavoriteNoteBlock::Text { text } => {
@@ -417,21 +420,11 @@ impl Core {
                     source_message: None,
                 })
             }
-            FavoriteNoteMediaKind::File | FavoriteNoteMediaKind::Recording => {
-                if kind == FavoriteNoteMediaKind::Recording {
-                    use crate::media::voice::{detect_voice_format, VoiceFormatKind};
-                    ensure!(name_ext == "speex", codes::INVALID_FAVORITE_NOTE);
-                    // Raw WeChat Speex has no identifying container. Reject recognizable
-                    // conflicting formats without claiming to decode the recording.
-                    let mut header = Vec::new();
-                    file.open()?.take(64).read_to_end(&mut header)?;
-                    ensure!(
-                        detect_voice_format(&header, None) == VoiceFormatKind::Unknown
-                            && !header.starts_with(b"OggS")
-                            && image::guess_format(&header).is_err(),
-                        codes::INVALID_FAVORITE_NOTE
-                    );
-                }
+            FavoriteNoteMediaKind::Recording => {
+                let name = usable_name(Some(&meta.name)).context(codes::INVALID_FAVORITE_NOTE)?;
+                super::recording::prepare(file, &name)
+            }
+            FavoriteNoteMediaKind::File => {
                 let digest = file.favorite_digest()?;
                 let title = usable_name(Some(&meta.name)).unwrap_or_else(|| "file".into());
                 Ok(PreparedNoteMedia {

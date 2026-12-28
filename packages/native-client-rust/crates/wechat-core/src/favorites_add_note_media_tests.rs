@@ -641,7 +641,7 @@ fn creation_only_objects_and_formatted_input_are_checked_before_upload() {
 async fn structured_note_pin_does_not_consume_a_recording_upload() {
     let (_temporary, core, server) = fixture(vec![]);
     server.miss_all.store(true, Ordering::Release);
-    let input = |source_id| FavoriteNoteInput {
+    let input = |source_id, duration_ms| FavoriteNoteInput {
         text: None,
         blocks: Some(vec![
             FavoriteNoteBlock::Bold {
@@ -654,7 +654,7 @@ async fn structured_note_pin_does_not_consume_a_recording_upload() {
             },
             FavoriteNoteBlock::Recording {
                 source_id,
-                duration_ms: 1400,
+                duration_ms,
             },
         ]),
     };
@@ -662,15 +662,33 @@ async fn structured_note_pin_does_not_consume_a_recording_upload() {
         .upload_source("one", "bad.speex", "audio/x-speex", &tiny_jpeg(16, 16))
         .unwrap();
     assert!(core
-        .add_favorite_note_input("one", &input(bad.id))
+        .add_favorite_note_input("one", &input(bad.id, 1400))
+        .await
+        .is_err());
+    assert!(server.adds().is_empty());
+    let short = core
+        .upload_source(
+            "one",
+            "short.speex",
+            "audio/x-speex",
+            &super::super::note_media::recording::silence(),
+        )
+        .unwrap();
+    assert!(core
+        .add_favorite_note_input("one", &input(short.id, 40))
         .await
         .is_err());
     assert!(server.adds().is_empty());
     let audio = core
-        .upload_source("one", "voice.speex", "audio/x-speex", &[0xaa; 120])
+        .upload_source(
+            "one",
+            "voice.speex",
+            "audio/x-speex",
+            &super::super::note_media::recording::silence().repeat(70),
+        )
         .unwrap();
     let added = core
-        .add_favorite_note_input("one", &input(audio.id))
+        .add_favorite_note_input("one", &input(audio.id, 1399))
         .await
         .unwrap();
     assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
@@ -689,6 +707,7 @@ async fn structured_note_pin_does_not_consume_a_recording_upload() {
         ]
     );
     assert!(request.xml.contains("<duration>1400</duration>"));
+    assert!(request.xml.contains("<datatitle>voice.speex</datatitle>"));
     let uploads = server
         .sent()
         .iter()
@@ -698,5 +717,5 @@ async fn structured_note_pin_does_not_consume_a_recording_upload() {
         })
         .collect::<Vec<_>>();
     assert_eq!(uploads.len(), 2);
-    assert_eq!(uploads[1], 120);
+    assert_eq!(uploads[1], 4200);
 }

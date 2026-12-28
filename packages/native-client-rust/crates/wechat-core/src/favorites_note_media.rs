@@ -16,6 +16,8 @@ use wechat_protocol::favorites::{
 
 #[path = "favorites_note_media_prepare.rs"]
 mod prepare;
+#[path = "favorites_note_recording.rs"]
+pub(super) mod recording;
 
 /// One ordered block in a Favorites note's `blocks` list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
@@ -58,12 +60,12 @@ pub enum FavoriteNoteBlock {
         /// Address displayed with the pin.
         label: String,
     },
-    /// A staged native Speex recording for a new note.
+    /// A staged WAV or native Speex recording for a new note.
     #[serde(rename_all = "camelCase")]
     Recording {
-        /// Staged native raw Speex file with the .speex extension.
+        /// Upload ID for a .wav file or raw .speex with 60-byte wideband frames.
         source_id: String,
-        /// Positive duration supplied by the caller, in milliseconds.
+        /// Duration in milliseconds, within one 20 ms frame of the recording.
         duration_ms: u32,
     },
     /// Text paragraphs. Each line becomes a paragraph and empty lines are kept.

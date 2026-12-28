@@ -784,11 +784,11 @@ longitudeE6: number,
  */
 label: string, } | { "kind": "recording",
 /**
- * Staged native raw Speex file with the .speex extension.
+ * Upload ID for a .wav file or raw .speex with 60-byte wideband frames.
  */
 sourceId: string,
 /**
- * Positive duration supplied by the caller, in milliseconds.
+ * Duration in milliseconds, within one 20 ms frame of the recording.
  */
 durationMs: number, } | { "kind": "text",
 /**

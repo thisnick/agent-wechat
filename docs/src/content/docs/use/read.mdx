@@ -668,7 +668,15 @@ For a formatted note, save a trusted document such as `trip.json` and run `wx fa
 }
 ```
 
-Use `ordered: false` for bullets. Each list line is one item. Tasks take one line each. Text is escaped, so put dates and URLs in `text` blocks as plain text. For `image`, `video` and `file`, give a local `path`. Use `message` with `messageId` for a saved chat attachment. A `recording` takes a native `.speex` file and a positive `durationMs`. Supply the correct encoding and duration yourself. The uploader checks the extension and does not transcode audio. A `location` uses signed millionths of a degree. Recordings and locations are creation-only and count toward the 30 attachments.
+Use `ordered: false` for bullets. Each list line is one item. Tasks take one line each. Text is escaped, so put dates and URLs in `text` blocks as plain text. For `image`, `video` and `file`, give a local `path`. Use `message` with `messageId` for a saved chat attachment. A `location` uses signed millionths of a degree. Recordings and locations are creation-only and count toward the 30 attachments.
+
+To insert an audio player, add a block such as `{"kind":"recording","path":"voice.wav","durationMs":12000}`. Use a WAV file and install FFmpeg with the `libspeex` encoder on the daemon host. The daemon encodes mono 16 kHz wideband Speex at constant quality 7, checks each frame and sets the duration from the frame count. Give a positive duration within 20 ms of that count. The encoder has a 32 MiB output limit and a 60-second processing timeout.
+
+Already encoded `.speex` input must contain raw 60-byte frames, each covering 20 ms. An Ogg container or a stream of 70-byte quality 8 frames will fail validation. To prepare a compatible recording on another machine that has the encoder, run the following command.
+
+```bash
+ffmpeg -i voice.wav -map 0:a:0 -ar 16000 -ac 1 -c:a libspeex -cbr_quality 7 -frames_per_packet 1 -f data voice.speex
+```
 
 For HTTP, put the document under `note` and replace each local `path` with a staged `sourceId`. The API also accepts formatted text blocks on editable notes.
 
