@@ -64,7 +64,7 @@ wx events --watch
 openclaw plugins install @agent-wechat/agent-wechat
 ```
 
-按照 [OpenClaw 安装指南](https://thisnick.github.io/agent-wechat/zh-cn/start/openclaw/)选择账号并配置私聊/群聊白名单（默认禁用）。智能体可直接使用多模态文本、视觉图片、语音转写与原生语音回复、视频/文件附件、表情、语音通话、`@` 提醒门控，以及 19 个结构化工具（`wechat_history`、`wechat_search`、`wechat_media`、`wechat_forward`、`wechat_contacts`、`wechat_stickers`、`wechat_call`、可选的 `wechat_archive_*` 等）。详见[智能体工具](https://thisnick.github.io/agent-wechat/zh-cn/openclaw/tools/)与[访问策略](https://thisnick.github.io/agent-wechat/zh-cn/openclaw/access/)。
+按照 [OpenClaw 安装指南](https://thisnick.github.io/agent-wechat/zh-cn/start/openclaw/)选择账号并配置私聊/群聊白名单（默认禁用）。智能体可直接使用多模态文本、视觉图片、语音转写与原生语音回复、视频/文件附件、表情、语音通话、`@` 提醒门控，以及 21 个结构化工具（`wechat_history`、`wechat_search`、`wechat_media`、`wechat_forward`、`wechat_contacts`、`wechat_official_accounts`、`wechat_stickers`、`wechat_call`、可选的 `wechat_archive_*` 等）。详见[智能体工具](https://thisnick.github.io/agent-wechat/zh-cn/openclaw/tools/)与[访问策略](https://thisnick.github.io/agent-wechat/zh-cn/openclaw/access/)。
 
 ## 功能支持
 
