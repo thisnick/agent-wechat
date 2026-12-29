@@ -58,7 +58,7 @@ fn project_text(
     .unwrap();
 }
 
-fn setup_profile_api() -> (tempfile::TempDir, Arc<Core>, Router) {
+pub(crate) fn setup_profile_api() -> (tempfile::TempDir, Arc<Core>, Router) {
     let (temp, core, app) = tests::setup();
     let account = core.store.account("one").unwrap();
     let (location, keys, _) =

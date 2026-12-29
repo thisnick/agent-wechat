@@ -27,6 +27,7 @@ mod http_route_types;
 mod logout_local_tests;
 mod media;
 mod media_tickets;
+mod message_batch;
 mod message_reminders;
 #[cfg(test)]
 mod message_search_tests;
@@ -988,6 +989,7 @@ pub fn router(core: Arc<Core>, token: &str) -> Router {
         .merge(favorites::routes())
         .merge(actions::routes())
         .merge(recalls::routes())
+        .merge(message_batch::routes())
         .merge(transfers::routes())
         .merge(red_packets::routes())
         .merge(message_reminders::routes())
