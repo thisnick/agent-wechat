@@ -4786,6 +4786,33 @@ export type NativeRecallBatch = {
  * batch can end differently.
  */
 items: Array<NativeOperation>, };
+export type NativeMessageBatchRequest = {
+/**
+ * IDs of the saved messages to read, from 1 to 100, from `GET /messages`
+ * or `GET /threads/{thread}/messages`. Each ID is looked up on this account only.
+ */
+messageIds: Array<string>, };
+export type NativeMessageBatch = {
+/**
+ * The messages found, each in the same shape as `GET /messages/{id}` and in
+ * the order their IDs were first given in `messageIds`.
+ */
+items: Array<NativeMessage>,
+/**
+ * Requested IDs that could not be read from saved local history: not saved
+ * on this profile, no longer stored, or not a valid message ID of this
+ * profile. Listed once each, in their first requested position.
+ */
+missingIds: Array<string>,
+/**
+ * Fingerprint of the saved profile data this batch was read from, as on a
+ * message list page.
+ */
+sourceGeneration: string,
+/**
+ * Which saved databases this batch covered, as on a message list page.
+ */
+coverage: unknown, };
 export type TransferActionOutcome = "done" | "refused" | "settled" | "unknown";
 export type TransferActionResult = {
 /**

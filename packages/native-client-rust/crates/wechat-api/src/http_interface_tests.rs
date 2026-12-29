@@ -232,6 +232,8 @@ payloads! {
     "NativeSendIntent" => crate::contracts::NativeSendIntent,
     "NativeEvent" => crate::contracts::NativeEvent,
     "NativeMessage" => crate::contracts::NativeMessage,
+    "NativeMessageBatchRequest" => crate::message_batch::NativeMessageBatchRequest,
+    "NativeMessageBatch" => crate::message_batch::NativeMessageBatch,
     "NativeThread" => crate::contracts::NativeThread,
     "NativeContact" => crate::contracts::NativeContact,
     "NativeGroup" => crate::contracts::NativeGroup,

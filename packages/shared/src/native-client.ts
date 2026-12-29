@@ -6,6 +6,8 @@ export * from "./native-calls.ts";
 import type {
   NativeContactSearch,
   NativeContactSearchRequest,
+  NativeMessageBatch,
+  NativeMessageBatchRequest,
   NativeContactRequestPage,
   NativeContactRequest,
   NativeContactRequestSend,
@@ -488,6 +490,29 @@ export class NativeWeChatClient extends NativeProfileMethods {
       throw new Error("Invalid native message identity");
     validateMessageRecall(message);
     return message;
+  }
+  /** Read 1 to 100 saved messages by local ID in one request. Never starts a download; unfindable IDs come back in `missingIds`. */
+  async messagesBatch(accountId: string, input: NativeMessageBatchRequest, signal?: AbortSignal): Promise<NativeMessageBatch> {
+    if (!input || !Array.isArray(input.messageIds) || input.messageIds.length < 1 || input.messageIds.length > 100) {
+      throw new Error("messagesBatch requires 1 to 100 message IDs");
+    }
+    for (const messageId of input.messageIds) id(messageId);
+    const result = await this.request<NativeMessageBatch>(`v1/accounts/${id(accountId)}/messages/batch`, {
+      method: "POST",
+      body: JSON.stringify({ messageIds: input.messageIds }),
+      signal,
+    });
+    for (const msg of result.items) {
+      if (isNativeTombstone(msg)) continue;
+      if (
+        typeof msg.id !== "string" ||
+        msg.accountId !== accountId ||
+        (msg.serverId != null && (typeof msg.serverId !== "string" || !/^\d+$/.test(msg.serverId)))
+      )
+        throw new Error("Invalid native message identity");
+      validateMessageRecall(msg);
+    }
+    return result;
   }
   /** Account-wide local search, with the daemon's query-bound opaque cursor. */
   async searchMessages(accountId: string, options: NativeListOptions, signal?: AbortSignal): Promise<NativePage<NativeMessage>> {

@@ -519,6 +519,9 @@ async fn messages(
             output.message(&message)?;
             return Ok(None);
         }
+        MessageCommand::Batch(args) => {
+            return messages_batch_cli::run(r, args, output).await.map(|_| None);
+        }
         MessageCommand::Article(args) => {
             article_cli::run(r, &args.id, args.item, output).await?;
             return Ok(None);

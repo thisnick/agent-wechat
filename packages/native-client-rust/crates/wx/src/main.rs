@@ -38,6 +38,7 @@ mod job_commands;
 use job_commands::{MediaJobAction, MediaJobsCommand, OperationAction};
 mod login;
 mod me_cli;
+mod messages_batch_cli;
 mod messages_send_args;
 mod miniprogram_cli;
 mod moments_cli;
@@ -910,6 +911,8 @@ enum MessageCommand {
         /// Message ID from wx messages list, checked to belong to the chat.
         id: Option<String>,
     },
+    /// Read 1 to 100 saved messages in one request by local message ID.
+    Batch(messages_batch_cli::MessageBatchArgs),
     /// Print the Official Account article a message links to, as Markdown. The daemon fetches the page with the account's web session; only mp.weixin.qq.com links are read.
     Article(article_cli::MessageArticleArgs),
     /// Set, list or remove WeChat reminders about messages. Only this account sees them.

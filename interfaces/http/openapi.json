@@ -11165,6 +11165,56 @@
         ],
         "type": "object"
       },
+      "NativeMessageBatch": {
+        "description": "Saved messages found by a batch message read.",
+        "properties": {
+          "coverage": {
+            "description": "Which saved databases this batch covered, as on a message list page."
+          },
+          "items": {
+            "description": "The messages found, each in the same shape as `GET /messages/{id}` and in\nthe order their IDs were first given in `messageIds`.",
+            "items": {
+              "$ref": "#/components/schemas/NativeMessage"
+            },
+            "type": "array"
+          },
+          "missingIds": {
+            "description": "Requested IDs that could not be read from saved local history: not saved\non this profile, no longer stored, or not a valid message ID of this\nprofile. Listed once each, in their first requested position.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sourceGeneration": {
+            "description": "Fingerprint of the saved profile data this batch was read from, as on a\nmessage list page.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "missingIds",
+          "sourceGeneration",
+          "coverage"
+        ],
+        "type": "object"
+      },
+      "NativeMessageBatchRequest": {
+        "additionalProperties": false,
+        "description": "Saved messages to read in one snapshot.",
+        "properties": {
+          "messageIds": {
+            "description": "IDs of the saved messages to read, from 1 to 100, from `GET /messages`\nor `GET /threads/{thread}/messages`. Each ID is looked up on this account only.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "messageIds"
+        ],
+        "type": "object"
+      },
       "NativeMessagePage": {
         "description": "One page of a list. `items` holds the resources, `nextCursor` continues the list, and the other\nfields describe the saved data the list was read from.",
         "properties": {
@@ -24223,6 +24273,71 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/NativeMessagePage"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/messages/batch": {
+      "post": {
+        "operationId": "messagesBatch",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NativeMessageBatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeMessageBatch"
+                }
+              }
+            },
+            "description": "Success."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read"
+            ]
+          }
+        ],
+        "summary": "Read 1 to 100 saved messages by local ID from one profile snapshot without downloading anything. Found messages are returned in the order given; IDs not saved locally are listed in `missingIds`.",
+        "tags": [
+          "messages"
+        ],
+        "x-agent-wechat-sdk-request": [
+          {
+            "$ref": "#/components/schemas/NativeMessageBatchRequest"
+          }
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeMessageBatch"
           }
         ]
       }

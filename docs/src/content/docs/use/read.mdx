@@ -94,6 +94,27 @@ curl -H "Authorization: Bearer $TOKEN" "$WX/accounts/$ACCOUNT/threads/CHAT_ID/me
 </TabItem>
 </Tabs>
 
+Read specific messages again by their IDs (`id` from `--json` or a message list) without listing the whole chat. Pass 1 to 100 IDs; messages not saved on this device are listed under `missingIds` instead of failing the call:
+
+<Tabs syncKey="client">
+<TabItem label="CLI">
+
+```bash
+wx messages batch MESSAGE_ID_1 MESSAGE_ID_2
+```
+
+</TabItem>
+<TabItem label="HTTP API">
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"messageIds":["MESSAGE_ID_1","MESSAGE_ID_2"]}' \
+  "$WX/accounts/$ACCOUNT/messages/batch"
+```
+
+</TabItem>
+</Tabs>
+
 Search ignores letter case and full-width ASCII width, and every word must match, so `invoice march` finds messages containing both words. Message search scans newest first in fixed-size windows: when `nextCursor` is returned (`scanComplete: false`), pass it with the same search to continue scanning older history, even if the current window had no matches.
 
 ## Read a shared article

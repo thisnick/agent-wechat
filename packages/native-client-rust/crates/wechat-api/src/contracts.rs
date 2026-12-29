@@ -1120,6 +1120,8 @@ pub fn typescript() -> String {
         wechat_core::RecallTarget::decl(),
         crate::recalls::NativeRecallBatchRequest::decl(),
         crate::recalls::NativeRecallBatch::decl(),
+        crate::message_batch::NativeMessageBatchRequest::decl(),
+        crate::message_batch::NativeMessageBatch::decl(),
         wechat_core::TransferActionOutcome::decl(),
         wechat_core::TransferActionResult::decl(),
         wechat_core::TransferRefusal::decl(),

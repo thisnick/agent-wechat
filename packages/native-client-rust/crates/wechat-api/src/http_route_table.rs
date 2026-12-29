@@ -30,6 +30,7 @@ pub(crate) fn all_routes() -> impl Iterator<Item = &'static Route> {
         .chain(crate::mini_programs::ROUTES)
         .chain(crate::official_accounts::ROUTES)
         .chain(crate::message_reminders::ROUTES)
+        .chain(crate::message_batch::ROUTES)
         .chain(crate::message_translations::ROUTES)
         .chain(crate::voice_transcripts::ROUTES)
         .chain(crate::unsafe_projections::ROUTES)
