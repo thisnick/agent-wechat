@@ -7,6 +7,8 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoteBlockArg {
     Text(String),
+    Layout(wechat_core::FavoriteNoteBlock),
+    Recording(PathBuf, u32),
     Image(PathBuf),
     Video(PathBuf),
     File(PathBuf),
@@ -16,6 +18,9 @@ pub enum NoteBlockArg {
 
 #[derive(Args)]
 struct RawAddNoteArgs {
+    /// Create a note from a trusted JSON document. Resolve local attachments relative to the document.
+    #[arg(long,value_name="PATH",conflicts_with_all=["note","image","video","file","from_message"])]
+    note_json: Option<PathBuf>,
     /// Add text to the note: each line is a paragraph. Repeat with media flags in the order they appear in the note. Each add makes a new note.
     #[arg(long, value_name = "NOTE", action = clap::ArgAction::Append)]
     note: Vec<String>,
@@ -36,6 +41,7 @@ struct RawAddNoteArgs {
 /// Ordered note blocks parsed for `wx favorites add`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AddNoteArgs {
+    pub note_json: Option<PathBuf>,
     pub blocks: Vec<NoteBlockArg>,
 }
 
@@ -53,6 +59,7 @@ impl FromArgMatches for AddNoteArgs {
     fn from_arg_matches(matches: &ArgMatches) -> std::result::Result<Self, ClapError> {
         let raw = RawAddNoteArgs::from_arg_matches(matches)?;
         Ok(Self {
+            note_json: raw.note_json,
             blocks: collect_ordered_blocks(
                 matches,
                 raw.note,

@@ -3058,6 +3058,163 @@
         "oneOf": [
           {
             "additionalProperties": false,
+            "description": "Bold paragraphs.",
+            "properties": {
+              "kind": {
+                "const": "bold",
+                "type": "string"
+              },
+              "text": {
+                "description": "Plain text, with a new paragraph at each line break.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Highlighted paragraphs.",
+            "properties": {
+              "kind": {
+                "const": "highlight",
+                "type": "string"
+              },
+              "text": {
+                "description": "Plain text, with a new paragraph at each line break.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A numbered or bulleted list with one item per line.",
+            "properties": {
+              "kind": {
+                "const": "list",
+                "type": "string"
+              },
+              "ordered": {
+                "description": "Use numbers when true and bullets when false.",
+                "type": "boolean"
+              },
+              "text": {
+                "description": "Newline-separated items, without list markers.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "ordered"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A single checkable task.",
+            "properties": {
+              "checked": {
+                "description": "Initial completion state of the task.",
+                "type": "boolean"
+              },
+              "kind": {
+                "const": "todo",
+                "type": "string"
+              },
+              "text": {
+                "description": "Single-line task description.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "checked"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A horizontal rule.",
+            "properties": {
+              "kind": {
+                "const": "divider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A map pin for a new note, in millionths of a degree.",
+            "properties": {
+              "kind": {
+                "const": "location",
+                "type": "string"
+              },
+              "label": {
+                "description": "Address displayed with the pin.",
+                "type": "string"
+              },
+              "latitudeE6": {
+                "description": "Latitude from -90,000,000 through 90,000,000.",
+                "format": "int32",
+                "type": "integer"
+              },
+              "longitudeE6": {
+                "description": "Longitude from -180,000,000 through 180,000,000.",
+                "format": "int32",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "latitudeE6",
+              "longitudeE6",
+              "label"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A staged WAV or native Speex recording for a new note.",
+            "properties": {
+              "durationMs": {
+                "description": "Duration in milliseconds, within one 20 ms frame of the recording.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "recording",
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Upload ID for a .wav file or raw .speex with 60-byte wideband frames.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "sourceId",
+              "durationMs"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
             "description": "Text paragraphs. Each line becomes a paragraph and empty lines are kept.",
             "properties": {
               "kind": {

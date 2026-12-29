@@ -10,7 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use std::io::{BufReader, Read};
 use wechat_error::codes;
 use wechat_protocol::favorites::{
-    FavoriteNoteMediaKind, FAVORITE_V4_THRESHOLD, NOTE_FILE_SIZE_LIMIT,
+    FavoriteNoteMediaKind, FavoriteNotePart, FAVORITE_V4_THRESHOLD, NOTE_FILE_SIZE_LIMIT,
 };
 
 /// Maximum bytes of message XML inspected when reading a file attachment message.
@@ -243,6 +243,57 @@ impl Core {
         let mut prepared = Vec::with_capacity(blocks.len());
         for block in blocks {
             match block {
+                FavoriteNoteBlock::Bold { text } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Bold {
+                        text: text.clone(),
+                    }))
+                }
+                FavoriteNoteBlock::Highlight { text } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Highlight {
+                        text: text.clone(),
+                    }))
+                }
+                FavoriteNoteBlock::List { text, ordered } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::List {
+                        text: text.clone(),
+                        ordered: *ordered,
+                    }))
+                }
+                FavoriteNoteBlock::Todo { text, checked } => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Todo {
+                        text: text.clone(),
+                        checked: *checked,
+                    }))
+                }
+                FavoriteNoteBlock::Divider {} => {
+                    prepared.push(PreparedNoteBlock::Layout(FavoriteNotePart::Divider))
+                }
+                FavoriteNoteBlock::Location {
+                    latitude_e6,
+                    longitude_e6,
+                    label,
+                } => prepared.push(PreparedNoteBlock::Location {
+                    latitude_e6: *latitude_e6,
+                    longitude_e6: *longitude_e6,
+                    label: label.clone(),
+                }),
+                FavoriteNoteBlock::Recording {
+                    source_id,
+                    duration_ms,
+                } => {
+                    let media = self
+                        .prepare_staged_note_media(
+                            account,
+                            source_id,
+                            FavoriteNoteMediaKind::Recording,
+                        )
+                        .await?;
+                    ensure!(
+                        media.duration.abs_diff(*duration_ms) < super::recording::FRAME_MS,
+                        codes::INVALID_FAVORITE_NOTE
+                    );
+                    prepared.push(PreparedNoteBlock::NewMedia(Box::new(media)));
+                }
                 FavoriteNoteBlock::Text { text } => {
                     prepared.push(PreparedNoteBlock::Text(text.clone()));
                 }
@@ -368,6 +419,10 @@ impl Core {
                     thumb: Some(thumb),
                     source_message: None,
                 })
+            }
+            FavoriteNoteMediaKind::Recording => {
+                let name = usable_name(Some(&meta.name)).context(codes::INVALID_FAVORITE_NOTE)?;
+                super::recording::prepare(file, &name)
             }
             FavoriteNoteMediaKind::File => {
                 let digest = file.favorite_digest()?;

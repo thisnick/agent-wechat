@@ -684,3 +684,71 @@ fn rich_edit_conflict_copy_sets_copy_source_id_on_new_media_and_keeps_carried_ov
         .children()
         .any(|c| c.has_tag_name("dataitemsource")));
 }
+
+#[test]
+fn structured_note_keeps_plain_preview_and_ordered_objects() {
+    use FavoriteNotePart::*;
+    let mut recording = sample_file("WeNote_2", false);
+    recording.kind = FavoriteNoteMediaKind::Recording;
+    recording.format = "speex".into();
+    recording.duration = 1300;
+    let parts = vec![
+        Bold {
+            text: "A & B".into(),
+        },
+        Highlight { text: "<b>".into() },
+        List {
+            text: "a\r\nb".into(),
+            ordered: true,
+        },
+        List {
+            text: "c".into(),
+            ordered: false,
+        },
+        Divider,
+        Todo {
+            text: "check".into(),
+            checked: true,
+        },
+        Location {
+            data_id: "pin".into(),
+            html_id: "WeNote_1".into(),
+            latitude_e6: 40500000,
+            longitude_e6: -71000000,
+            label: "A & B".into(),
+        },
+        Media(Box::new(recording)),
+    ];
+    let html = favorite_note_parts_html(&parts).unwrap();
+    assert!(html.starts_with(concat!(
+        "<p><b>A &amp; B</b></p><p><mark>&lt;b&gt;</mark></p>",
+        "<ol><li>a</li><li>b</li></ol><ul><li>c</li></ul><hr/>",
+        r#"<wn-todo checked="1">check</wn-todo>"#
+    )));
+    assert!(html.contains(r#"data-type="6" id="WeNote_1""#));
+    assert!(html.contains(r#"data-type="3" id="WeNote_2""#));
+    assert_eq!(
+        favorite_note_parts_abstract(&parts),
+        "A & B\n<b>\na\nb\nc\ncheck\n"
+    );
+    let item = FavoriteRichNoteItem {
+        parts,
+        own_username: "example".into(),
+        device_id: String::new(),
+        source_id: "source".into(),
+        created_at: 1,
+        version: 1,
+        body_data_id: "body".into(),
+        body: Some(FavoriteCdnFile {
+            url: "cdn".into(),
+            key: "key".into(),
+            digest: favorite_note_body_digest(html.as_bytes()).unwrap(),
+        }),
+        text_data_id: "preview".into(),
+    };
+    let xml = item.xml().unwrap();
+    assert!(xml.contains("<label>A &amp; B</label>"));
+    assert!(xml.contains("<duration>1300</duration>"));
+    assert!(xml.find("WeNote_1").unwrap() < xml.find("WeNote_2").unwrap());
+    assert_eq!(item.media_items().count(), 1);
+}

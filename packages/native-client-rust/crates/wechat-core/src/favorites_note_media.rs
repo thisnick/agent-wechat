@@ -16,12 +16,58 @@ use wechat_protocol::favorites::{
 
 #[path = "favorites_note_media_prepare.rs"]
 mod prepare;
+#[path = "favorites_note_recording.rs"]
+pub(super) mod recording;
 
 /// One ordered block in a Favorites note's `blocks` list.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[ts(tag = "kind", rename_all = "snake_case")]
 pub enum FavoriteNoteBlock {
+    /// Bold paragraphs.
+    Bold {
+        /// Plain text, with a new paragraph at each line break.
+        text: String,
+    },
+    /// Highlighted paragraphs.
+    Highlight {
+        /// Plain text, with a new paragraph at each line break.
+        text: String,
+    },
+    /// A numbered or bulleted list with one item per line.
+    List {
+        /// Newline-separated items, without list markers.
+        text: String,
+        /// Use numbers when true and bullets when false.
+        ordered: bool,
+    },
+    /// A single checkable task.
+    Todo {
+        /// Single-line task description.
+        text: String,
+        /// Initial completion state of the task.
+        checked: bool,
+    },
+    /// A horizontal rule.
+    Divider {},
+    /// A map pin for a new note, in millionths of a degree.
+    #[serde(rename_all = "camelCase")]
+    Location {
+        /// Latitude from -90,000,000 through 90,000,000.
+        latitude_e6: i32,
+        /// Longitude from -180,000,000 through 180,000,000.
+        longitude_e6: i32,
+        /// Address displayed with the pin.
+        label: String,
+    },
+    /// A staged WAV or native Speex recording for a new note.
+    #[serde(rename_all = "camelCase")]
+    Recording {
+        /// Upload ID for a .wav file or raw .speex with 60-byte wideband frames.
+        source_id: String,
+        /// Duration in milliseconds, within one 20 ms frame of the recording.
+        duration_ms: u32,
+    },
     /// Text paragraphs. Each line becomes a paragraph and empty lines are kept.
     Text {
         /// The text to insert. Across all text blocks in the note, at most
@@ -109,6 +155,12 @@ pub(super) struct PreparedNoteMedia {
 /// One ordered block after resolving every staged upload and chat message.
 #[derive(Clone)]
 pub(super) enum PreparedNoteBlock {
+    Layout(FavoriteNotePart),
+    Location {
+        latitude_e6: i32,
+        longitude_e6: i32,
+        label: String,
+    },
     Text(String),
     NewMedia(Box<PreparedNoteMedia>),
     Existing(String),
@@ -147,7 +199,40 @@ pub(super) fn check_note_blocks(blocks: &[FavoriteNoteBlock], allow_existing: bo
     let mut seen_existing = BTreeSet::new();
     for block in blocks {
         match block {
-            FavoriteNoteBlock::Text { text } => {
+            FavoriteNoteBlock::Location {
+                latitude_e6,
+                longitude_e6,
+                label,
+            } => {
+                ensure!(
+                    !allow_existing
+                        && latitude_e6.unsigned_abs() <= 90_000_000
+                        && longitude_e6.unsigned_abs() <= 180_000_000
+                        && label.chars().count() <= NOTE_LINE_LIMIT
+                        && !label.contains('\0'),
+                    codes::INVALID_FAVORITE_NOTE
+                );
+                media_count += 1;
+            }
+            FavoriteNoteBlock::Recording {
+                source_id,
+                duration_ms,
+            } => {
+                ensure!(
+                    !allow_existing && *duration_ms > 0 && !source_id.trim().is_empty(),
+                    codes::INVALID_FAVORITE_NOTE
+                );
+                media_count += 1;
+            }
+            FavoriteNoteBlock::Divider {} => {}
+            FavoriteNoteBlock::Bold { text }
+            | FavoriteNoteBlock::Highlight { text }
+            | FavoriteNoteBlock::Todo { text, .. }
+            | FavoriteNoteBlock::List { text, .. }
+            | FavoriteNoteBlock::Text { text } => {
+                if matches!(block, FavoriteNoteBlock::Todo { .. }) {
+                    ensure!(!text.contains(['\r', '\n']), codes::INVALID_FAVORITE_TEXT);
+                }
                 ensure!(!text.contains('\0'), codes::INVALID_FAVORITE_TEXT);
                 total_chars = total_chars.saturating_add(text.chars().count());
                 ensure!(total_chars <= NOTE_TEXT_LIMIT, codes::INVALID_FAVORITE_TEXT);
@@ -473,6 +558,8 @@ pub(super) fn build_rich_edit(
             let mut media_bytes = Vec::new();
             for block in blocks {
                 match block {
+                    PreparedNoteBlock::Layout(part) => parts.push(part.clone()),
+                    PreparedNoteBlock::Location { .. } => bail!(codes::INVALID_FAVORITE_NOTE),
                     PreparedNoteBlock::Text(text) => {
                         parts.push(FavoriteNotePart::Text(text.clone()))
                     }
@@ -548,6 +635,11 @@ pub(super) fn edit_dedup_key(plan: &PreparedNoteEdit) -> Result<String> {
             };
             for block in blocks {
                 match block {
+                    PreparedNoteBlock::Layout(part) => {
+                        material.push(b'L');
+                        push(&mut material, &serde_json::to_vec(part)?);
+                    }
+                    PreparedNoteBlock::Location { .. } => bail!(codes::INVALID_FAVORITE_NOTE),
                     PreparedNoteBlock::Text(text) => {
                         material.push(b'T');
                         push(&mut material, text.as_bytes());

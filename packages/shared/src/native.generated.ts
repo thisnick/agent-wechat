@@ -746,7 +746,51 @@ serviceCode: number | null,
  * updates it.
  */
 profileError: string | null, };
-export type FavoriteNoteBlock = { "kind": "text",
+export type FavoriteNoteBlock = { "kind": "bold",
+/**
+ * Plain text, with a new paragraph at each line break.
+ */
+text: string, } | { "kind": "highlight",
+/**
+ * Plain text, with a new paragraph at each line break.
+ */
+text: string, } | { "kind": "list",
+/**
+ * Newline-separated items, without list markers.
+ */
+text: string,
+/**
+ * Use numbers when true and bullets when false.
+ */
+ordered: boolean, } | { "kind": "todo",
+/**
+ * Single-line task description.
+ */
+text: string,
+/**
+ * Initial completion state of the task.
+ */
+checked: boolean, } | { "kind": "divider", } | { "kind": "location",
+/**
+ * Latitude from -90,000,000 through 90,000,000.
+ */
+latitudeE6: number,
+/**
+ * Longitude from -180,000,000 through 180,000,000.
+ */
+longitudeE6: number,
+/**
+ * Address displayed with the pin.
+ */
+label: string, } | { "kind": "recording",
+/**
+ * Upload ID for a .wav file or raw .speex with 60-byte wideband frames.
+ */
+sourceId: string,
+/**
+ * Duration in milliseconds, within one 20 ms frame of the recording.
+ */
+durationMs: number, } | { "kind": "text",
 /**
  * The text to insert. Across all text blocks in the note, at most
  * 100,000 characters total and 10,000 characters per line.

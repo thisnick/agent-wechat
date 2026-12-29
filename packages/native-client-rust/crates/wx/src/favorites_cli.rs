@@ -10,6 +10,8 @@ pub(crate) mod download;
 pub(crate) mod media;
 #[path = "favorites_note_args.rs"]
 mod note_args;
+#[path = "favorites_note_json.rs"]
+mod note_json;
 use note_args::{AddNoteArgs, NoteBlockArg, SetNoteArgs};
 
 #[derive(Subcommand)]
@@ -59,12 +61,12 @@ pub enum FavoriteCommand {
     Add {
         /// Message ID from wx messages list --json (the id field). Leave out when giving --text or note flags.
         #[arg(
-            required_unless_present_any = ["text", "note", "image", "video", "file", "from_message"],
-            conflicts_with_all = ["text", "note", "image", "video", "file", "from_message"]
+            required_unless_present_any = ["text", "note", "image", "video", "file", "from_message","note_json"],
+            conflicts_with_all = ["text", "note", "image", "video", "file", "from_message","note_json"]
         )]
         message_id: Option<String>,
         /// Save this text as a favorite of its own, from no chat.
-        #[arg(long, conflicts_with_all = ["note", "image", "video", "file", "from_message"])]
+        #[arg(long, conflicts_with_all = ["note", "image", "video", "file", "from_message","note_json"])]
         text: Option<String>,
         #[command(flatten)]
         note_args: AddNoteArgs,
@@ -162,7 +164,13 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
             message_id,
             text,
             note_args,
-        } => run_add(remote, message_id, text, note_args.blocks).await,
+        } => {
+            let blocks = match note_args.note_json {
+                Some(path) => note_json::read(&path)?,
+                None => note_args.blocks,
+            };
+            run_add(remote, message_id, text, blocks).await
+        }
         FavoriteCommand::Set {
             id,
             note_args,
@@ -306,8 +314,10 @@ async fn stage_note_input(
         ));
     }
     for block in &blocks {
-        if let NoteBlockArg::Image(path) | NoteBlockArg::Video(path) | NoteBlockArg::File(path) =
-            block
+        if let NoteBlockArg::Recording(path, _)
+        | NoteBlockArg::Image(path)
+        | NoteBlockArg::Video(path)
+        | NoteBlockArg::File(path) = block
         {
             check_local_file_size(path)?;
         }
@@ -316,6 +326,16 @@ async fn stage_note_input(
     let mut uploaded = Vec::new();
     for block in blocks {
         let converted = match block {
+            NoteBlockArg::Layout(block) => Ok(block),
+            NoteBlockArg::Recording(path, duration_ms) => {
+                upload_local_file(remote, &path).await.map(|source_id| {
+                    uploaded.push(source_id.clone());
+                    FavoriteNoteBlock::Recording {
+                        source_id,
+                        duration_ms,
+                    }
+                })
+            }
             NoteBlockArg::Text(text) => Ok(FavoriteNoteBlock::Text { text }),
             NoteBlockArg::Message(message_id) => Ok(FavoriteNoteBlock::Message { message_id }),
             NoteBlockArg::Existing(data_id) => Ok(FavoriteNoteBlock::Existing { data_id }),

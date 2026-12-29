@@ -594,3 +594,137 @@ async fn chat_wxgf_corrupt_thumb_falls_back_to_generated_jpeg_thumbnail() {
     );
     assert!(!leaf("cdn_thumburl").is_empty());
 }
+
+#[test]
+fn divider_accepts_only_its_kind() {
+    let valid = serde_json::from_str::<FavoriteNoteBlock>(r#"{"kind":"divider"}"#).unwrap();
+    assert_eq!(valid, FavoriteNoteBlock::Divider {});
+    assert!(
+        serde_json::from_str::<FavoriteNoteBlock>(r#"{"kind":"divider","text":"lost"}"#).is_err()
+    );
+}
+
+#[test]
+fn creation_only_objects_and_formatted_input_are_checked_before_upload() {
+    use super::super::note_media::check_note_blocks;
+    use crate::FavoriteNoteBlock::*;
+    let objects = [
+        Location {
+            latitude_e6: -33800000,
+            longitude_e6: 151000000,
+            label: "Pier".into(),
+        },
+        Recording {
+            source_id: "source".into(),
+            duration_ms: 1000,
+        },
+    ];
+    assert!(check_note_blocks(&objects, false).is_ok());
+    for object in objects {
+        assert!(check_note_blocks(&[object], true).is_err());
+    }
+    for invalid in [
+        Location {
+            latitude_e6: 90_000_001,
+            longitude_e6: 0,
+            label: "".into(),
+        },
+        Recording {
+            source_id: "source".into(),
+            duration_ms: 0,
+        },
+        Todo {
+            text: "a\nb".into(),
+            checked: true,
+        },
+        Bold {
+            text: "a".repeat(10_001),
+        },
+        Divider {},
+    ] {
+        assert!(check_note_blocks(&[invalid], false).is_err());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn structured_note_pin_does_not_consume_a_recording_upload() {
+    let (_temporary, core, server) = fixture(vec![]);
+    server.miss_all.store(true, Ordering::Release);
+    let input = |source_id, duration_ms| FavoriteNoteInput {
+        text: None,
+        blocks: Some(vec![
+            FavoriteNoteBlock::Bold {
+                text: "A & B".into(),
+            },
+            FavoriteNoteBlock::Location {
+                latitude_e6: 40_000_000,
+                longitude_e6: -70_000_000,
+                label: "Pier".into(),
+            },
+            FavoriteNoteBlock::Recording {
+                source_id,
+                duration_ms,
+            },
+        ]),
+    };
+    let bad = core
+        .upload_source("one", "bad.speex", "audio/x-speex", &tiny_jpeg(16, 16))
+        .unwrap();
+    assert!(core
+        .add_favorite_note_input("one", &input(bad.id, 1400))
+        .await
+        .is_err());
+    assert!(server.adds().is_empty());
+    let short = core
+        .upload_source(
+            "one",
+            "short.speex",
+            "audio/x-speex",
+            &super::super::note_media::recording::silence(),
+        )
+        .unwrap();
+    assert!(core
+        .add_favorite_note_input("one", &input(short.id, 40))
+        .await
+        .is_err());
+    assert!(server.adds().is_empty());
+    let audio = core
+        .upload_source(
+            "one",
+            "voice.speex",
+            "audio/x-speex",
+            &super::super::note_media::recording::silence().repeat(70),
+        )
+        .unwrap();
+    let added = core
+        .add_favorite_note_input("one", &input(audio.id, 1399))
+        .await
+        .unwrap();
+    assert_eq!(added.outcome, FavoriteChangeOutcome::Applied);
+    let request = &server.adds()[0];
+    let items = data_items(&request.xml);
+    assert_eq!(
+        items
+            .iter()
+            .map(|(kind, _, anchor)| (kind.as_str(), anchor.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("8", "WeNoteHtmlFile"),
+            ("1", "-1"),
+            ("6", "WeNote_1"),
+            ("3", "WeNote_2")
+        ]
+    );
+    assert!(request.xml.contains("<duration>1400</duration>"));
+    assert!(request.xml.contains("<datatitle>voice.speex</datatitle>"));
+    let uploads = server
+        .sent()
+        .iter()
+        .filter_map(|s| match s {
+            Sent::Upload(_, _, size) => Some(*size),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(uploads.len(), 2);
+    assert_eq!(uploads[1], 4200);
+}

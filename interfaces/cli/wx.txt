@@ -517,6 +517,7 @@ wx favorites add --file | takes <PATH>, repeatable | Upload this local file and 
 wx favorites add --from-message | takes <MESSAGE_ID>, repeatable | Insert a picture, video or file from this chat message ID into the note in argument order. Repeat for more
 wx favorites add --image | takes <PATH>, repeatable | Upload this local picture and insert it into the note in argument order. Repeat for more
 wx favorites add --note | takes <NOTE>, repeatable | Add text to the note: each line is a paragraph. Repeat with media flags in the order they appear in the note. Each add makes a new note
+wx favorites add --note-json | takes <PATH> | Create a note from a trusted JSON document. Resolve local attachments relative to the document
 wx favorites add --text | takes <TEXT> | Save this text as a favorite of its own, from no chat
 wx favorites add --video | takes <PATH>, repeatable | Upload this local video and insert it into the note in argument order. Repeat for more
 wx favorites add <MESSAGE_ID> | position 1 | Message ID from wx messages list --json (the id field). Leave out when giving --text or note flags

@@ -17,9 +17,8 @@
 //! with `<dataitemsource/>`.
 use super::super::{FavoriteSourceType, Writer, MAX_ID, MAX_XML};
 use super::{
-    append_html_escaped, append_note_text_html, note_lines, FILE_DATA_TYPE, NOTE_ABSTRACT_LIMIT,
-    NOTE_BODY_FORMAT, NOTE_BODY_HTML_ID, NOTE_CONTROL_FLAGS, NOTE_TEXT_HTML_ID, NOTE_TYPE,
-    OBJECT_REPLACEMENT, TEXT_DATA_TYPE,
+    FILE_DATA_TYPE, NOTE_BODY_FORMAT, NOTE_BODY_HTML_ID, NOTE_CONTROL_FLAGS, NOTE_TEXT_HTML_ID,
+    NOTE_TYPE, TEXT_DATA_TYPE,
 };
 use crate::favorites::{FavoriteCdnFile, FavoriteFileType};
 use anyhow::{ensure, Context, Result};
@@ -39,11 +38,13 @@ pub const NOTE_MEDIA_LIMIT: usize = 30;
 /// `/uploadstoragev4` via [`crate::favorites::PreparedFavoriteSource`].
 pub const NOTE_FILE_SIZE_LIMIT: u64 = 200 * 1024 * 1024;
 
-/// The kind of one media attachment in a note: a picture, a video or a file.
+/// An uploaded picture, video, recording or file in a note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum FavoriteNoteMediaKind {
+    /// A native Speex recording with its duration in milliseconds.
+    Recording,
     /// A picture (`datatype="2"`, `data-type="2"`, CDN file type 10001).
     Image,
     /// A video (`datatype="4"`, `data-type="4"`, CDN file type 10002).
@@ -57,14 +58,14 @@ impl FavoriteNoteMediaKind {
     /// `<object data-type>`.
     pub fn data_type(self) -> u32 {
         match self {
+            Self::Recording => 3,
             Self::Image => IMAGE_DATA_TYPE,
             Self::Video => VIDEO_DATA_TYPE,
             Self::File => FILE_DATA_TYPE,
         }
     }
 
-    /// The media kind for a `<dataitem datatype>` number, or None for other
-    /// data item types.
+    /// An attachment that the edit parser can reconstruct from a stored data item.
     pub fn from_data_type(code: u32) -> Option<Self> {
         match code {
             IMAGE_DATA_TYPE => Some(Self::Image),
@@ -78,17 +79,17 @@ impl FavoriteNoteMediaKind {
     /// thumbnail files.
     pub fn file_type(self) -> FavoriteFileType {
         match self {
-            Self::Image | Self::File => FavoriteFileType::Image,
+            Self::Recording | Self::Image | Self::File => FavoriteFileType::Image,
             Self::Video => FavoriteFileType::Video,
         }
     }
 }
 
-/// One picture, video or file attachment in a note, matching its `<dataitem>`
+/// One picture, video, recording or file attachment in a note, matching its `<dataitem>`
 /// and `<object>` placeholder in the HTML body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteNoteMediaItem {
-    /// Attachment kind (picture, video or file).
+    /// Attachment kind (picture, video, recording or file).
     pub kind: FavoriteNoteMediaKind,
     /// The data item's ID (`dataid`), from [`crate::favorites::favorite_data_id`],
     /// or the stored ID when carried over from an earlier saved version.
@@ -111,8 +112,8 @@ pub struct FavoriteNoteMediaItem {
     /// length is written; on a carried-over item, an empty value leaves
     /// `<datadesc>` out.
     pub desc: String,
-    /// Video length in whole seconds (`<duration>`), or 0 to leave it out.
-    /// Written only for videos.
+    /// Length in whole seconds for video or milliseconds for a recording.
+    /// Other attachments omit `<duration>`.
     pub duration: u32,
     /// The main file on the Favorites CDN. Required to build the XML.
     pub data: Option<FavoriteCdnFile>,
@@ -125,7 +126,7 @@ pub struct FavoriteNoteMediaItem {
     pub carried_over: bool,
 }
 
-/// One ordered block in a note's body: text paragraphs or a media attachment.
+/// One ordered block in a note's body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -133,7 +134,46 @@ pub enum FavoriteNotePart {
     /// One or more lines of text. Each non-empty line becomes `<p>{line}</p>`
     /// and each empty line becomes `<br/>`, as in [`super::favorite_note_html`].
     Text(String),
-    /// One picture, video or file attachment, rendered as
+    /// Bold paragraphs.
+    Bold {
+        /// Plain text, with a new paragraph at each line break.
+        text: String,
+    },
+    /// Highlighted paragraphs.
+    Highlight {
+        /// Plain text, with a new paragraph at each line break.
+        text: String,
+    },
+    /// One list item per line.
+    List {
+        /// Newline-separated items, without list markers.
+        text: String,
+        /// Use numbers when true and bullets when false.
+        ordered: bool,
+    },
+    /// A checkable task.
+    Todo {
+        /// Single-line task description.
+        text: String,
+        /// Initial completion state of the task.
+        checked: bool,
+    },
+    /// A horizontal rule.
+    Divider,
+    /// A map pin. Coordinates are signed millionths of a degree.
+    Location {
+        /// Unique data item ID within the note.
+        data_id: String,
+        /// Anchor shared by the map object and its data item.
+        html_id: String,
+        /// Latitude from -90,000,000 through 90,000,000.
+        latitude_e6: i32,
+        /// Longitude from -180,000,000 through 180,000,000.
+        longitude_e6: i32,
+        /// Address displayed with the pin.
+        label: String,
+    },
+    /// One picture, video, recording or file attachment, rendered as
     /// `<div><object data-type="…" id="…" name="…" class="item item-"></object></div>`.
     Media(Box<FavoriteNoteMediaItem>),
 }
@@ -195,57 +235,12 @@ pub(super) fn check_media_html_id(html_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The note body HTML fragment the official editor saves for ordered text and
-/// media parts: `<p>{line}</p>` per non-empty text line, `<br/>` per empty
-/// line, `<div><object data-type="…" id="…" name="…" class="item item-"></object></div>`
-/// per media item, and a trailing `<br/>` when the last part is media.
-pub fn favorite_note_parts_html(parts: &[FavoriteNotePart]) -> Result<String> {
-    let mut html = String::with_capacity(128);
-    for part in parts {
-        match part {
-            FavoriteNotePart::Text(text) => append_note_text_html(&mut html, text),
-            FavoriteNotePart::Media(media) => {
-                check_media_html_id(&media.html_id)?;
-                html.push_str("<div><object data-type=\"");
-                html.push_str(&media.kind.data_type().to_string());
-                html.push_str("\" id=\"");
-                append_html_escaped(&mut html, &media.html_id);
-                html.push_str("\" name=\"");
-                append_html_escaped(&mut html, &media.html_id);
-                html.push_str("\" class=\"item item-\"></object></div>");
-            }
-        }
-    }
-    if matches!(parts.last(), Some(FavoriteNotePart::Media(_))) {
-        html.push_str("<br/>");
-    }
-    Ok(html)
-}
+#[path = "favorites_note_render.rs"]
+mod render;
+pub use render::{favorite_note_parts_abstract, favorite_note_parts_html};
 
-/// The text abstract the official editor repeats in a note's text data item:
-/// every non-empty line across all text parts followed by a line feed, with
-/// `\u{fffc}` written as a space and cut to [`NOTE_ABSTRACT_LIMIT`]
-/// characters. Empty when the note has no non-empty text line.
-pub fn favorite_note_parts_abstract(parts: &[FavoriteNotePart]) -> String {
-    let mut summary = String::new();
-    for part in parts {
-        if let FavoriteNotePart::Text(text) = part {
-            for line in note_lines(text).into_iter().filter(|line| !line.is_empty()) {
-                summary.push_str(line);
-                summary.push('\n');
-            }
-        }
-    }
-    summary
-        .chars()
-        .map(|c| if c == OBJECT_REPLACEMENT { ' ' } else { c })
-        .take(NOTE_ABSTRACT_LIMIT)
-        .collect()
-}
-
-/// A note made in Favorites (favorite type 18) with text paragraphs and
-/// optional picture, video or file attachments, as the official note editor
-/// saves it.
+/// A note made in Favorites (favorite type 18) with ordered text, formatting,
+/// map pins and media attachments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FavoriteRichNoteItem {
     /// Ordered text and media blocks that form the note's HTML body and
@@ -293,7 +288,7 @@ impl FavoriteRichNoteItem {
     pub fn media_items(&self) -> impl Iterator<Item = &FavoriteNoteMediaItem> {
         self.parts.iter().filter_map(|part| match part {
             FavoriteNotePart::Media(media) => Some(media.as_ref()),
-            FavoriteNotePart::Text(_) => None,
+            _ => None,
         })
     }
 
@@ -301,7 +296,7 @@ impl FavoriteRichNoteItem {
     pub fn media_items_mut(&mut self) -> impl Iterator<Item = &mut FavoriteNoteMediaItem> {
         self.parts.iter_mut().filter_map(|part| match part {
             FavoriteNotePart::Media(media) => Some(media.as_mut()),
-            FavoriteNotePart::Text(_) => None,
+            _ => None,
         })
     }
 
@@ -353,8 +348,36 @@ impl FavoriteRichNoteItem {
             xml.leaf("datadesc", &summary)?;
             xml.close("dataitem");
         }
-        for media in self.media_items() {
-            write_media_item(&mut xml, media, &self.source_id)?;
+        for part in &self.parts {
+            match part {
+                FavoriteNotePart::Media(media) => {
+                    write_media_item(&mut xml, media, &self.source_id)?
+                }
+                FavoriteNotePart::Location {
+                    data_id,
+                    html_id,
+                    latitude_e6,
+                    longitude_e6,
+                    label,
+                } => {
+                    xml.open(
+                        "dataitem",
+                        &[("datatype", "6"), ("dataid", data_id), ("htmlid", html_id)],
+                    )?;
+                    super::super::location_xml(
+                        &mut xml,
+                        &crate::favorites::FavoriteLocationContent {
+                            latitude: f64::from(*latitude_e6) / 1e6,
+                            longitude: f64::from(*longitude_e6) / 1e6,
+                            scale: 15,
+                            label: label.clone(),
+                            ..Default::default()
+                        },
+                    )?;
+                    xml.close("dataitem");
+                }
+                _ => {}
+            }
         }
         xml.close("datalist");
         write_tags(&mut xml, tags, tag_ids)?;
@@ -402,13 +425,39 @@ impl FavoriteRichNoteItem {
         }
         let mut html_ids = BTreeSet::new();
         let mut media_count = 0usize;
-        for media in self.media_items() {
+        for part in &self.parts {
+            match part {
+                FavoriteNotePart::Media(media) => {
+                    validate_media_item(media, &mut data_ids, &mut html_ids)?
+                }
+                FavoriteNotePart::Location {
+                    data_id,
+                    html_id,
+                    latitude_e6,
+                    longitude_e6,
+                    ..
+                } => {
+                    check_media_html_id(html_id)?;
+                    ensure!(
+                        !data_id.is_empty()
+                            && data_id.len() <= MAX_ID
+                            && data_ids.insert(data_id)
+                            && html_ids.insert(html_id),
+                        "Invalid location IDs"
+                    );
+                    ensure!(
+                        latitude_e6.unsigned_abs() <= 90_000_000
+                            && longitude_e6.unsigned_abs() <= 180_000_000,
+                        "Invalid note coordinates"
+                    );
+                }
+                _ => continue,
+            }
             media_count += 1;
             ensure!(
                 media_count <= NOTE_MEDIA_LIMIT,
                 "Favorite note exceeds {NOTE_MEDIA_LIMIT} attachments"
             );
-            validate_media_item(media, &mut data_ids, &mut html_ids)?;
         }
         ensure!(
             !summary.is_empty() || media_count > 0,
@@ -448,7 +497,12 @@ fn validate_media_item<'a>(
         !data.url.is_empty() && !data.key.is_empty() && data.digest.size != 0,
         "Favorite note media file is incomplete"
     );
-    if media.kind == FavoriteNoteMediaKind::File {
+    if media.kind == FavoriteNoteMediaKind::Recording {
+        ensure!(
+            media.format == "speex" && media.duration > 0 && media.thumb.is_none(),
+            "Invalid note recording"
+        );
+    } else if media.kind == FavoriteNoteMediaKind::File {
         ensure!(
             media.thumb.is_none() && media.duration == 0,
             "Favorite note file cannot carry a thumbnail or duration"
@@ -556,7 +610,10 @@ fn write_media_item(
         &text(thumb.map(|t| t.digest.full_md5.as_str())),
     )?;
     xml.optional("fullsize", &number(data.digest.size))?;
-    if media.kind == FavoriteNoteMediaKind::Video {
+    if matches!(
+        media.kind,
+        FavoriteNoteMediaKind::Video | FavoriteNoteMediaKind::Recording
+    ) {
         xml.optional("duration", &number(media.duration))?;
     }
     if media.carried_over {

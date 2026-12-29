@@ -119,6 +119,22 @@ pub(super) fn rich_note_draft(
     let mut media_bytes = Vec::new();
     for block in prepared {
         match block {
+            PreparedNoteBlock::Layout(part) => parts.push(part.clone()),
+            PreparedNoteBlock::Location {
+                latitude_e6,
+                longitude_e6,
+                label,
+            } => {
+                let html_id = next_favorite_note_html_id(used_html_ids.iter().map(String::as_str));
+                used_html_ids.insert(html_id.clone());
+                parts.push(FavoriteNotePart::Location {
+                    data_id: unique_data_id(now, &mut used_data_ids),
+                    html_id,
+                    latitude_e6: *latitude_e6,
+                    longitude_e6: *longitude_e6,
+                    label: label.clone(),
+                });
+            }
             PreparedNoteBlock::Text(text) => parts.push(FavoriteNotePart::Text(text.clone())),
             PreparedNoteBlock::NewMedia(media) => {
                 let data_id = unique_data_id(now, &mut used_data_ids);

@@ -2739,7 +2739,7 @@ fn run_ffmpeg(
     run_ffmpeg_file(&input_path, output, input_formats, options, cancelled)
 }
 /// [`run_ffmpeg`] for an input already in a private file.
-fn run_ffmpeg_file(
+pub(crate) fn run_ffmpeg_file(
     input_path: &std::path::Path,
     output: &str,
     input_formats: &str,
