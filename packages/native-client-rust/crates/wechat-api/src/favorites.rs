@@ -22,6 +22,7 @@ pub(super) fn routes() -> Router<App> {
             get(item).patch(update).delete(delete),
         )
         .api_route("/v1/accounts/{a}/favorites/{id}/note", put(set_note))
+        .api_route("/v1/accounts/{a}/favorites/{id}/send", post(send_note))
         .api_route(
             "/v1/accounts/{a}/favorites/{id}/channels/content",
             get(channels_content),
@@ -152,6 +153,57 @@ async fn add(
         _ => return Err(anyhow::Error::from(codes::INVALID_REQUEST).into()),
     };
     Ok(Json(add))
+}
+
+#[cfg(test)]
+pub(crate) const SEND_ROUTES: &[crate::http_route_types::Route] = {
+    use crate::http_route_types::{Body, Idempotency, Route, Scope};
+    &[Route {
+        method: "POST",
+        path: "/v1/accounts/{a}/favorites/{id}/send",
+        id: "sendFavoriteNote",
+        tag: "favorites",
+        scope: Scope::All(&["read", "send", "media"]),
+        idempotency: Idempotency::Required,
+        request: Body::Type("FavoriteSendInput"),
+        query: Body::None,
+        response: Body::Type("NativeOperation"),
+        status: 202,
+        sdk: &[("response", "NativeOperation")],
+        summary: "Send a saved note as a native card to one chat.",
+    }]
+};
+
+/// Send one synced Favorites note as a native card to a single chat.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FavoriteSendInput {
+    /// Chat ID that will receive the note card.
+    destination: String,
+}
+
+async fn send_note(
+    State(app): State<App>,
+    Extension(c): Extension<Claims>,
+    Path((a, id)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<FavoriteSendInput>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    for scope in ["read", "send", "media"] {
+        c.require(Some(&a), scope)?;
+    }
+    let id = path_id(&id, codes::FAVORITE_NOT_FOUND)?;
+    let op = app
+        .core
+        .forwards(&a)
+        .send_note(idempotency_key(&headers)?, id, input.destination)
+        .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        checked::<contracts::NativeOperation>(
+            serde_json::to_value(op).map_err(anyhow::Error::from)?,
+        )?,
+    ))
 }
 
 async fn item(

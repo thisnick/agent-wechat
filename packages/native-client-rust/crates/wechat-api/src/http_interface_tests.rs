@@ -139,6 +139,7 @@ payloads! {
     "RoomQuery" => crate::groups::RoomQuery,
     "EventQuery" => crate::EventQuery,
     "SendKeyQuery" => crate::actions::SendKeyQuery,
+    "FavoriteSendInput" => crate::favorites::FavoriteSendInput,
     "ForwardKeyQuery" => crate::forwards::ForwardKeyQuery,
     "ContentQuery" => crate::media::ContentQuery,
     "OfficialProfileRequest" => wechat_core::OfficialProfileRequest,

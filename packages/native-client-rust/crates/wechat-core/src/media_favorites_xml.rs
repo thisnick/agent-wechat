@@ -511,6 +511,23 @@ pub(super) fn discover_favorite_copies(item: &ParsedFavoriteDataItem) -> Vec<Pla
                 copies.push(orig);
             }
         }
+        Some(data_type::VOICE)
+            if item.format.as_deref() == Some("speex")
+                && item
+                    .html_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("WeNote_")) =>
+        {
+            if let Some(copy) = build_copy(
+                item,
+                MediaKind::File,
+                MediaVariant::Original,
+                FavoriteDownloadKind::File,
+                false,
+            ) {
+                copies.push(copy);
+            }
+        }
         Some(data_type::FILE) => {
             let dl_kind = if item.is_note_body() {
                 FavoriteDownloadKind::NoteBody
@@ -609,7 +626,8 @@ impl NoteBodyPrefixChecker {
                     }
                     return Ok(());
                 }
-            } else if self.prefix[..XML_PI.len()].eq_ignore_ascii_case(XML_PI) {
+            } else if self.prefix.as_bytes()[..XML_PI.len()].eq_ignore_ascii_case(XML_PI.as_bytes())
+            {
                 let after_pi = self.prefix.as_bytes().get(XML_PI.len()).copied();
                 if after_pi.is_none()
                     || matches!(after_pi, Some(b' ' | b'\t' | b'\r' | b'\n' | b'?'))
@@ -632,7 +650,7 @@ impl NoteBodyPrefixChecker {
                 self.prefix.clear();
                 return Ok(());
             }
-            if self.prefix[..FAVITEM.len()].eq_ignore_ascii_case(FAVITEM) {
+            if self.prefix.as_bytes()[..FAVITEM.len()].eq_ignore_ascii_case(FAVITEM.as_bytes()) {
                 bail!(codes::MEDIA_INTEGRITY_FAILED);
             }
             self.decided_ok = true;

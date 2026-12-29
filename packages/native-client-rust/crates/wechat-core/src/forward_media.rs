@@ -9,6 +9,8 @@
 //! references into the item. An item whose bytes can't be downloaded or uploaded is sent as a
 //! text item with its placeholder instead. The record never carries the WeCom addresses or keys.
 //! The source bytes come from `forward_source.rs`.
+#[path = "forward_note_upload.rs"]
+mod note_upload;
 use super::combine::downgrade_record_item;
 use super::*;
 use crate::account_network::AccountNetworkPermit;
@@ -210,6 +212,19 @@ fn read_record_source(
     asset: &crate::MediaAsset,
     kind: MediaKind,
 ) -> Result<Vec<u8>> {
+    let (raw, wxgf) = read_record_original(core, account, asset)?;
+    if kind == MediaKind::Image && wxgf {
+        return Ok(wechat_media::wxgf_preview(&raw)?.bytes);
+    }
+    Ok(raw)
+}
+
+// Note anchors refer to the original bytes even when a thumbnail needs a decoded preview.
+fn read_record_original(
+    core: &Core,
+    account: &str,
+    asset: &crate::MediaAsset,
+) -> Result<(Vec<u8>, bool)> {
     let mut stream = core.media_content_stream(account, &asset.id, |_, _| None)?;
     let mut raw = Vec::new();
     (&mut stream.body)
@@ -219,10 +234,7 @@ fn read_record_source(
         raw.len() as u64 <= RECORD_UPLOAD_LIMIT,
         codes::FORWARD_MEDIA_UNAVAILABLE
     );
-    if kind == MediaKind::Image && stream.content_type == "image/x-wxgf" {
-        raw = wechat_media::wxgf_preview(&raw)?.bytes;
-    }
-    Ok(raw)
+    Ok((raw, stream.content_type == "image/x-wxgf"))
 }
 
 /// The thumbnail uploaded with an image or video item, made from its bytes as an image or video
@@ -270,6 +282,14 @@ impl Core {
         receipts: &mut ForwardReceipts,
         cancel: &Arc<AtomicBool>,
     ) -> Result<RecordReady> {
+        if let ForwardStepPayload::AppMsg {
+            favorite: Some(_), ..
+        } = &plan.steps[idx].payload
+        {
+            return self
+                .prepare_favorite(account, id, plan, idx, receipts, cancel)
+                .await;
+        }
         let pending = match &mut plan.steps[idx].payload {
             ForwardStepPayload::AppMsg { pending, .. } => pending.take(),
             _ => None,
@@ -329,6 +349,17 @@ impl Core {
                 ));
             }
         };
+        self.save_card(account, id, plan, idx, wire).await
+    }
+
+    async fn save_card(
+        self: &Arc<Self>,
+        account: &str,
+        id: &str,
+        plan: &mut ForwardPlan,
+        idx: usize,
+        wire: String,
+    ) -> Result<RecordReady> {
         if let ForwardStepPayload::AppMsg { wire_xml, .. } = &mut plan.steps[idx].payload {
             *wire_xml = wire;
         }

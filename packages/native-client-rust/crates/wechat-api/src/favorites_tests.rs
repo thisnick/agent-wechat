@@ -76,6 +76,23 @@ async fn an_add_takes_exactly_one_of_a_message_a_text_and_a_note() {
 }
 
 #[tokio::test]
+async fn sending_a_note_requires_an_idempotency_key_before_account_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
+    store.create_account("one").unwrap();
+    let app = router(Core::new(store, None).unwrap(), OWNER);
+    let (status, value) = send(
+        &app,
+        "POST",
+        "/v1/accounts/one/favorites/7/send",
+        r#"{"destination":"filehelper"}"#,
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(value["error"]["code"], "idempotency_key_required");
+}
+
+#[tokio::test]
 async fn note_edit_uses_its_own_sub_resource_and_patch_takes_tags_or_a_star() {
     let temp = tempfile::tempdir().unwrap();
     let store = Arc::new(Store::open(&temp.path().join("data")).unwrap());
