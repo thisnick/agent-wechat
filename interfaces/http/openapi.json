@@ -3325,6 +3325,20 @@
         },
         "type": "object"
       },
+      "FavoriteSendInput": {
+        "additionalProperties": false,
+        "description": "Send one synced Favorites note as a native card to a single chat.",
+        "properties": {
+          "destination": {
+            "description": "Chat ID that will receive the note card.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "destination"
+        ],
+        "type": "object"
+      },
       "FavoriteSource": {
         "description": "Where a favorite was saved from, with account IDs as stored.",
         "properties": {
@@ -21359,6 +21373,88 @@
         "x-agent-wechat-sdk-response": [
           {
             "$ref": "#/components/schemas/FavoriteNoteChange"
+          }
+        ]
+      }
+    },
+    "/v1/accounts/{a}/favorites/{id}/send": {
+      "post": {
+        "operationId": "sendFavoriteNote",
+        "parameters": [
+          {
+            "description": "Account ID or alias.",
+            "in": "path",
+            "name": "a",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Favorite ID, from the Favorites list.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Repeating a request with the same key returns the original result instead of repeating the work.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteSendInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeOperation"
+                }
+              }
+            },
+            "description": "Accepted. The work continues in the background."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          },
+          "5XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "read",
+              "send",
+              "media"
+            ]
+          }
+        ],
+        "summary": "Send a saved note as a native card to one chat.",
+        "tags": [
+          "favorites"
+        ],
+        "x-agent-wechat-sdk-response": [
+          {
+            "$ref": "#/components/schemas/NativeOperation"
           }
         ]
       }

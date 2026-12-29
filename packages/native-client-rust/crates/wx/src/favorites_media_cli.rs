@@ -399,12 +399,22 @@ async fn resolve_single_item_id(
     ))
 }
 
+fn is_note_recording(item: &FavoriteDataItem) -> bool {
+    item.data_type == FavoriteDataType::Voice
+        && item.format.as_deref() == Some("speex")
+        && item
+            .html_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("WeNote_"))
+}
+
 fn is_attachment_candidate(item: &FavoriteDataItem) -> bool {
     match item.data_type {
         FavoriteDataType::Image
         | FavoriteDataType::Video
         | FavoriteDataType::Sight
         | FavoriteDataType::File => true,
+        FavoriteDataType::Voice => is_note_recording(item),
         FavoriteDataType::Other => item.size.is_some() || item.format.is_some(),
         _ => false,
     }
@@ -444,6 +454,7 @@ pub(super) fn classify_item_kind(item: &FavoriteDataItem) -> FavoriteDownloadIte
         FavoriteDataType::Video => FavoriteDownloadItemKind::Video,
         FavoriteDataType::Sight => FavoriteDownloadItemKind::Sight,
         FavoriteDataType::File => FavoriteDownloadItemKind::File,
+        FavoriteDataType::Voice if is_note_recording(item) => FavoriteDownloadItemKind::File,
         _ => FavoriteDownloadItemKind::Other,
     }
 }

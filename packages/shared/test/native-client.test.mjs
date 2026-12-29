@@ -1400,6 +1400,21 @@ test("issueCallTicket posts to the account ticket endpoint for control and media
   ]);
 });
 
+test("sendFavoriteNote binds the note, destination and key to one forward operation", async () => {
+  const client = new NativeWeChatClient({
+    ...options,
+    fetch: async (url, init) => {
+      assert.equal(new URL(url).pathname, "/v1/accounts/a/favorites/7/send");
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers.get("Idempotency-Key"), "note-key");
+      assert.deepEqual(JSON.parse(init.body), { destination: "filehelper" });
+      return Response.json({ accountId: "a", id: "op-note", kind: "message_forward", state: "queued" });
+    },
+  });
+  await assert.rejects(client.sendFavoriteNote("a", 7, "filehelper", ""), /idempotency/);
+  assert.equal((await client.sendFavoriteNote("a", 7, "filehelper", "note-key")).id, "op-note");
+});
+
 test("forwardMessages and forwardByKey hit the forward routes with idempotency key and identity checks", async () => {
   const requests = [];
   const client = new NativeWeChatClient({

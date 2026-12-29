@@ -228,6 +228,18 @@ async fn logout_cancelled_queued_job_and_expired_then_adopted_asset_do_not_block
     );
 }
 
+#[test]
+fn streaming_note_body_ascii_probes_can_end_inside_a_utf8_character() {
+    for html in ["<p>中文</p>", "<p>ABCD知</p>", "<p>📝</p>"] {
+        for chunk in 1..=html.len() {
+            let (mime, _) =
+                validate_note_body_reader_chunked(&mut Cursor::new(html.as_bytes()), false, chunk)
+                    .unwrap();
+            assert_eq!(mime, "text/html");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn streaming_note_body_validation_checks_utf8_bom_prolog_favitem_binary_and_markdown() {
     // 1. Direct streaming validator checks with small chunks (64 bytes and 13 bytes):

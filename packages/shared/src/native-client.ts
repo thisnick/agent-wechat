@@ -606,9 +606,22 @@ export class NativeWeChatClient extends NativeProfileMethods {
   }
   /** Forward one or more local messages to a single destination chat (one by one or combined). */
   async forwardMessages(accountId: string, input: MessageForwardRequest, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.submitForward(accountId, "forwards", input, key, signal);
+  }
+  /** Send a complete Favorites note with cached media as a native card. Reuse the same key on retry. */
+  async sendFavoriteNote(accountId: string, favoriteId: number, destination: string, key: string, signal?: AbortSignal): Promise<NativeOperation> {
+    return this.submitForward(accountId, `favorites/${id(String(favoriteId))}/send`, { destination }, key, signal);
+  }
+  private async submitForward(
+    accountId: string,
+    path: string,
+    input: MessageForwardRequest | { destination: string },
+    key: string,
+    signal?: AbortSignal,
+  ): Promise<NativeOperation> {
     if (typeof key !== "string" || !key || key.length > 200 || /[\u0000-\u001f\u007f]/.test(key))
       throw new Error("A stable forward idempotency key is required");
-    const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/forwards`, {
+    const operation = await this.request<NativeOperation>(`v1/accounts/${id(accountId)}/${path}`, {
       method: "POST",
       headers: { "Idempotency-Key": key },
       body: JSON.stringify(input),

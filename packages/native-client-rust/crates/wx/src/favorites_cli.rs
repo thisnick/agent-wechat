@@ -2,6 +2,7 @@
 //! (plain text or ordered blocks with pictures, videos and files), edit notes,
 //! star and remove favorites, and change tags.
 use super::*;
+use serde::Deserialize;
 use wechat_core::{FavoriteNoteBlock, FavoriteNoteInput};
 
 #[path = "favorites_download_cli.rs"]
@@ -14,6 +15,17 @@ use note_args::{AddNoteArgs, NoteBlockArg, SetNoteArgs};
 
 #[derive(Subcommand)]
 pub enum FavoriteCommand {
+    /// Send a saved note as a native card. Cache the note body and attachments with favorites media first.
+    Send {
+        /// ID of a complete note you created in Favorites.
+        id: u32,
+        /// Destination chat ID.
+        #[arg(long)]
+        to: String,
+        /// Repeat this key for retries of the same delivery.
+        #[arg(long)]
+        idempotency_key: String,
+    },
     /// List favorites, newest change first, or search saved favorites locally with --search without syncing from WeChat. Without --search, listing the first page starts reading changes from WeChat in the background. Starred is unknown (null with --json) while a favorite is pending, or when its stored copy doesn't say.
     List {
         /// Only favorites of this type, such as text, image, link, file, location or chat_history.
@@ -149,6 +161,25 @@ pub async fn run(remote: &Remote, command: FavoriteCommand) -> Result<Value> {
                     ],
                 ))
                 .await
+        }
+        FavoriteCommand::Send {
+            id,
+            to,
+            idempotency_key,
+        } => {
+            let op = remote
+                .request(
+                    reqwest::Method::POST,
+                    &remote.path(&format!("favorites/{id}/send"))?,
+                    Some(json!({"destination": to})),
+                    Some(&idempotency_key),
+                )
+                .await?;
+            let operation_id = wechat_api::contracts::NativeOperation::deserialize(&op)?.id;
+            wait_operation_checked(remote, op, 60, |value| {
+                client_actions::validate_forward_operation(remote, value, &to, Some(&operation_id))
+            })
+            .await
         }
         FavoriteCommand::Get { id } => remote.get(&remote.path(&format!("favorites/{id}"))?).await,
         FavoriteCommand::Article { id } => {
