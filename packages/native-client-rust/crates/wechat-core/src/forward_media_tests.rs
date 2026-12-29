@@ -469,6 +469,7 @@ async fn a_record_saves_its_final_xml_before_submission() {
             source_message_ids: vec!["m0".into(), "m1".into()],
             client_id: "fwd_0".into(),
             payload: ForwardStepPayload::AppMsg {
+                favorite: None,
                 subtype: 19,
                 wire_xml: String::new(),
                 summary: "[Chat History]".into(),

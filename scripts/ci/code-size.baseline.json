@@ -64,7 +64,7 @@
     "longLines": 5
   },
   "packages/native-client-rust/crates/wechat-core/src/forwards.rs": {
-    "lines": 2497,
+    "lines": 2359,
     "longLines": 0
   },
   "packages/native-client-rust/crates/wechat-core/src/incoming_recall_tests.rs": {
