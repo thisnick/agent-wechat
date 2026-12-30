@@ -3,15 +3,6 @@ name: Deploy docs to GitHub Pages
 on:
   push:
     branches: [main]
-    paths:
-      - 'docs/**'
-      - 'interfaces/**'
-      - 'packages/native-client-rust/crates/*/Cargo.toml'
-      - '.node-version'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'package.json'
-      - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -24,40 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v6
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile --filter @agent-wechat/docs
-
-      # Preview images for translated pages need CJK glyphs.
-      - name: Install fonts
-        uses: ./.github/actions/apt-install
-        with:
-          packages: fonts-noto-cjk
-
-      - name: Build docs
-        run: pnpm --filter @agent-wechat/docs build
-
-      - uses: actions/upload-pages-artifact@v5
-        with:
-          path: docs/dist
-
   deploy:
-    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
       - id: deployment
         uses: actions/deploy-pages@v5
