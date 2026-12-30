@@ -250,6 +250,15 @@ async fn streaming_note_body_validation_checks_utf8_bom_prolog_favitem_binary_an
         "text/html"
     );
 
+    // Non-ASCII text must not panic while checking the ASCII XML prefixes.
+    let unicode_html = "中文正文<p>ok</p>";
+    assert_eq!(
+        validate_note_body_reader_chunked(&mut Cursor::new(unicode_html.as_bytes()), false, 13)
+            .unwrap()
+            .0,
+        "text/html"
+    );
+
     //    - BOM / prolog + `<favitem`, raw `<favitem>`, binary bytes, and truncated UTF-8 fail.
     let bad_inputs: &[Vec<u8>] = &[
         b"<favitem type=\"18\"><desc>raw</desc></favitem>".to_vec(),
